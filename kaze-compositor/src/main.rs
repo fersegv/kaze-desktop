@@ -8,6 +8,7 @@
 #![allow(irrefutable_let_patterns)]
 
 mod animacion;
+mod cierre;
 mod handlers;
 
 mod grabs;

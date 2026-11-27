@@ -5,9 +5,10 @@ use smithay::{
         renderer::{
             damage::OutputDamageTracker,
             element::{
-                AsRenderElements, surface::WaylandSurfaceRenderElement, utils::RescaleRenderElement,
+                AsRenderElements, surface::WaylandSurfaceRenderElement, texture::TextureRenderElement,
+                utils::RescaleRenderElement,
             },
-            gles::GlesRenderer,
+            gles::{GlesRenderer, GlesTexture},
         },
         winit::{self, WinitEvent},
     },
@@ -23,6 +24,7 @@ smithay::backend::renderer::element::render_elements! {
     /// Todo lo que Kaze sabe dibujar. De momento: ventanas (que pueden crecer y desvanecerse).
     pub KazeElemento<=GlesRenderer>;
     Ventana=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Cierre=RescaleRenderElement<TextureRenderElement<GlesTexture>>,
 }
 
 /// Color de fondo del escritorio de Kaze (gris casi negro, como el logo).
@@ -38,7 +40,7 @@ pub fn init_winit(
         .with_title("Kaze")
         .with_surface_size(smithay::reexports::winit::dpi::LogicalSize::new(1280.0, 800.0))
         .with_visible(true);
-    let (mut backend, winit) = winit::init_from_attributes(atributos)?;
+    let (backend, winit) = winit::init_from_attributes(atributos)?;
 
     let mode = Mode {
         size: backend.window_size(),
@@ -63,6 +65,10 @@ pub fn init_winit(
 
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
 
+    // El backend (ventana + GPU) vive en el estado de Kaze, para que otras partes
+    // (como la animación de cierre) puedan usar la GPU.
+    state.backend = Some(backend);
+
     event_loop.handle().insert_source(winit, move |event, _, state| {
         match event {
             WinitEvent::Resized { size, .. } => {
@@ -78,6 +84,7 @@ pub fn init_winit(
             }
             WinitEvent::Input(event) => state.process_input_event(event),
             WinitEvent::Redraw => {
+                let Some(backend) = state.backend.as_mut() else { return };
                 let size = backend.window_size();
                 let damage = Rectangle::from_size(size);
 
@@ -85,10 +92,17 @@ pub fn init_winit(
                     let (renderer, mut framebuffer) = backend.bind().unwrap();
                     let escala_pantalla = output.current_scale().fractional_scale();
                     state.aperturas.limpiar(&state.space);
+                    state.cierres.retain(|cierre| !cierre.terminado());
 
-                    // Se dibuja de delante hacia atrás: la ventana de arriba, primero
+                    // Se dibuja de delante hacia atrás: primero lo que está más arriba.
+                    // Las ventanas que se están cerrando van por encima de todo.
+                    let mut elementos: Vec<KazeElemento> = state
+                        .cierres
+                        .iter()
+                        .rev()
+                        .map(|cierre| KazeElemento::Cierre(cierre.elemento()))
+                        .collect();
                     let ventanas: Vec<Window> = state.space.elements().rev().cloned().collect();
-                    let mut elementos: Vec<KazeElemento> = Vec::new();
 
                     for ventana in ventanas {
                         let estado = state.aperturas.progreso(&ventana);

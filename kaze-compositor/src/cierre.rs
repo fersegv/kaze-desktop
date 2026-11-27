@@ -1,0 +1,153 @@
+//! Animación de cierre de ventanas.
+//!
+//! Cuando una app cierra su ventana, sus imágenes desaparecen al instante.
+//! Para poder animar la salida, justo antes de que se vaya le hacemos una
+//! "foto" con la GPU (la pintamos en una textura aparte) y es esa foto la que
+//! se encoge y se desvanece. Es la misma técnica que usan compositores como niri.
+
+use std::time::{Duration, Instant};
+
+use smithay::{
+    backend::{
+        allocator::Fourcc,
+        renderer::{
+            Bind, Offscreen,
+            damage::OutputDamageTracker,
+            element::{
+                AsRenderElements, Kind,
+                surface::WaylandSurfaceRenderElement,
+                texture::{TextureBuffer, TextureRenderElement},
+                utils::RescaleRenderElement,
+            },
+            gles::{GlesRenderer, GlesTexture},
+        },
+    },
+    desktop::Window,
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Physical, Point, Size, Transform},
+};
+
+use crate::Kaze;
+
+/// Cuánto dura la animación de cerrar. Cerrar debe ser más rápido que abrir:
+/// cuando quieres que algo se vaya, que se vaya ya.
+const DURACION_CIERRE: Duration = Duration::from_millis(200);
+/// Tamaño final de la ventana al desaparecer (0.92 = se encoge hasta el 92%).
+const ESCALA_FINAL: f64 = 0.92;
+
+/// Una ventana que se está cerrando: su foto y desde cuándo.
+pub struct Cierre {
+    /// La ventana fotografiada (para no hacerle dos fotos)
+    ventana: Window,
+    foto: TextureBuffer<GlesTexture>,
+    /// Dónde va la esquina de la foto en pantalla
+    posicion: Point<f64, Physical>,
+    /// Centro de la ventana: se encoge hacia aquí
+    centro: Point<i32, Physical>,
+    inicio: Instant,
+}
+
+impl Cierre {
+    /// Hace la foto de una ventana que está a punto de cerrarse.
+    /// `posicion` es donde está la ventana en el escritorio.
+    pub fn foto(
+        renderer: &mut GlesRenderer,
+        ventana: &Window,
+        posicion: Point<i32, Logical>,
+        escala: f64,
+    ) -> Option<Self> {
+        let geometria = ventana.geometry();
+        // Todo lo que pinta la ventana, incluidos menús y sombras
+        let caja = smithay::desktop::space::SpaceElement::bbox(ventana);
+        if caja.size.is_empty() {
+            return None;
+        }
+
+        let tamano: Size<i32, Physical> = caja.size.to_physical_precise_round(escala);
+        // Pintamos la ventana de forma que su caja empiece en la esquina (0,0) de la foto
+        let origen = Point::<i32, Logical>::from((-caja.loc.x, -caja.loc.y)).to_physical_precise_round(escala);
+        let superficies: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            ventana.render_elements(renderer, origen, escala.into(), 1.0);
+
+        let mut textura: GlesTexture = renderer
+            .create_buffer(Fourcc::Abgr8888, (tamano.w, tamano.h).into())
+            .ok()?;
+        {
+            let mut lienzo = renderer.bind(&mut textura).ok()?;
+            let mut pintor = OutputDamageTracker::new(tamano, escala, Transform::Normal);
+            pintor
+                .render_output(renderer, &mut lienzo, 0, &superficies, [0.0, 0.0, 0.0, 0.0])
+                .ok()?;
+        }
+        let foto = TextureBuffer::from_texture(renderer, textura, 1, Transform::Normal, None);
+
+        // Dónde estaba en pantalla la esquina de la caja
+        let esquina = posicion - geometria.loc + caja.loc;
+        let centro = posicion + Point::from((geometria.size.w / 2, geometria.size.h / 2));
+
+        Some(Cierre {
+            ventana: ventana.clone(),
+            foto,
+            posicion: esquina.to_physical_precise_round::<f64, i32>(escala).to_f64(),
+            centro: centro.to_physical_precise_round(escala),
+            inicio: Instant::now(),
+        })
+    }
+
+    /// ¿Ha terminado ya la animación?
+    pub fn terminado(&self) -> bool {
+        self.inicio.elapsed() >= DURACION_CIERRE
+    }
+
+    /// Cómo se ve la foto en este fotograma: cada vez más pequeña y transparente.
+    pub fn elemento(&self) -> RescaleRenderElement<TextureRenderElement<GlesTexture>> {
+        let t = (self.inicio.elapsed().as_secs_f64() / DURACION_CIERRE.as_secs_f64()).clamp(0.0, 1.0);
+        // Empieza rápido y frena al final
+        let avance = 1.0 - (1.0 - t).powi(3);
+        let opacidad = (1.0 - avance) as f32;
+        let escala = 1.0 + (ESCALA_FINAL - 1.0) * avance;
+
+        let imagen = TextureRenderElement::from_texture_buffer(
+            self.posicion,
+            &self.foto,
+            Some(opacidad),
+            None,
+            None,
+            Kind::Unspecified,
+        );
+        RescaleRenderElement::from_element(imagen, self.centro, escala)
+    }
+}
+
+impl Kaze {
+    /// Hace la foto de despedida de la ventana de `superficie` y empieza su animación de cierre.
+    pub fn fotografiar_cierre(&mut self, superficie: &WlSurface) {
+        let Some(ventana) = self
+            .space
+            .elements()
+            .find(|v| v.toplevel().map(|t| t.wl_surface() == superficie).unwrap_or(false))
+            .cloned()
+        else {
+            return;
+        };
+        // Ya tiene foto: no repetimos
+        if self.cierres.iter().any(|cierre| cierre.ventana == ventana) {
+            return;
+        }
+        let Some(posicion) = self.space.element_location(&ventana) else {
+            return;
+        };
+        let escala = self
+            .space
+            .outputs()
+            .next()
+            .map(|salida| salida.current_scale().fractional_scale())
+            .unwrap_or(1.0);
+        let Some(backend) = self.backend.as_mut() else {
+            return;
+        };
+        if let Some(cierre) = Cierre::foto(backend.renderer(), &ventana, posicion, escala) {
+            self.cierres.push(cierre);
+        }
+    }
+}

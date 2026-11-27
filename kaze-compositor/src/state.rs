@@ -43,6 +43,12 @@ pub struct Kaze {
 
     /// Animaciones de apertura de ventanas
     pub aperturas: crate::animacion::Aperturas,
+    /// Ventanas que se están cerrando (sus "fotos" animándose)
+    pub cierres: Vec<crate::cierre::Cierre>,
+    /// La ventana de desarrollo y la GPU
+    pub backend: Option<
+        smithay::backend::winit::WinitGraphicsBackend<smithay::backend::renderer::gles::GlesRenderer>,
+    >,
 }
 
 impl Kaze {
@@ -113,6 +119,8 @@ impl Kaze {
             popups,
             seat,
             aperturas: Default::default(),
+            cierres: Vec::new(),
+            backend: None,
         }
     }
 

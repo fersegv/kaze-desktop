@@ -13,7 +13,7 @@ use smithay::{
     },
     utils::{Rectangle, Serial},
     wayland::{
-        compositor::with_states,
+        compositor::{BufferAssignment, SurfaceAttributes, add_pre_commit_hook, with_states},
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
             XdgToplevelSurfaceData,
@@ -32,8 +32,32 @@ impl XdgShellHandler for Kaze {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        // Muchas apps "vacían" su ventana (quitan su imagen) justo antes de cerrarla.
+        // Este gancho se ejecuta ANTES de aplicar cada cambio de la ventana: si viene
+        // vacía, le hacemos la foto de despedida mientras todavía tiene imagen.
+        add_pre_commit_hook::<Self, _>(surface.wl_surface(), |estado, _, superficie| {
+            let se_vacia = with_states(superficie, |states| {
+                matches!(
+                    states.cached_state.get::<SurfaceAttributes>().pending().buffer,
+                    Some(BufferAssignment::Removed)
+                )
+            });
+            if se_vacia {
+                estado.fotografiar_cierre(superficie);
+            }
+        });
+
         let window = Window::new_wayland_window(surface);
         self.space.map_element(window, (0, 0), false);
+    }
+
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        // Si la app cierra la ventana sin vaciarla antes, la foto se hace aquí
+        self.fotografiar_cierre(surface.wl_surface());
+        let ventana = self.space.elements().find(|v| v.toplevel() == Some(&surface)).cloned();
+        if let Some(ventana) = ventana {
+            self.space.unmap_elem(&ventana);
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
