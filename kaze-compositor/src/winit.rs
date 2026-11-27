@@ -22,7 +22,12 @@ pub fn init_winit(
     event_loop: &mut EventLoop<Kaze>,
     state: &mut Kaze,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (mut backend, winit) = winit::init()?;
+    // La ventana de desarrollo donde vive Kaze: título y tamaño inicial
+    let atributos = smithay::reexports::winit::window::WindowAttributes::default()
+    .with_title("Kaze")
+    .with_surface_size(smithay::reexports::winit::dpi::LogicalSize::new(1280.0, 800.0))
+    .with_visible(true);
+    let (mut backend, winit) = winit::init_from_attributes(atributos)?;
 
     let mode = Mode {
         size: backend.window_size(),
