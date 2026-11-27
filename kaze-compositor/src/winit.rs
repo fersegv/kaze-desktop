@@ -3,16 +3,27 @@ use std::time::Duration;
 use smithay::{
     backend::{
         renderer::{
-            damage::OutputDamageTracker, element::surface::WaylandSurfaceRenderElement, gles::GlesRenderer,
+            damage::OutputDamageTracker,
+            element::{
+                AsRenderElements, surface::WaylandSurfaceRenderElement, utils::RescaleRenderElement,
+            },
+            gles::GlesRenderer,
         },
         winit::{self, WinitEvent},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::calloop::EventLoop,
-    utils::{Rectangle, Transform},
+    desktop::Window,
+    utils::{Point, Rectangle, Transform},
 };
 
 use crate::Kaze;
+
+smithay::backend::renderer::element::render_elements! {
+    /// Todo lo que Kaze sabe dibujar. De momento: ventanas (que pueden crecer y desvanecerse).
+    pub KazeElemento<=GlesRenderer>;
+    Ventana=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+}
 
 /// Color de fondo del escritorio de Kaze (gris casi negro, como el logo).
 /// Formato: [rojo, verde, azul, opacidad], cada uno de 0.0 a 1.0.
@@ -24,9 +35,9 @@ pub fn init_winit(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // La ventana de desarrollo donde vive Kaze: título y tamaño inicial
     let atributos = smithay::reexports::winit::window::WindowAttributes::default()
-    .with_title("Kaze")
-    .with_surface_size(smithay::reexports::winit::dpi::LogicalSize::new(1280.0, 800.0))
-    .with_visible(true);
+        .with_title("Kaze")
+        .with_surface_size(smithay::reexports::winit::dpi::LogicalSize::new(1280.0, 800.0))
+        .with_visible(true);
     let (mut backend, winit) = winit::init_from_attributes(atributos)?;
 
     let mode = Mode {
@@ -72,23 +83,53 @@ pub fn init_winit(
 
                 {
                     let (renderer, mut framebuffer) = backend.bind().unwrap();
-                    smithay::desktop::space::render_output::<
-                        _,
-                        WaylandSurfaceRenderElement<GlesRenderer>,
-                        _,
-                        _,
-                    >(
-                        &output,
-                        renderer,
-                        &mut framebuffer,
-                        1.0,
-                        0,
-                        [&state.space],
-                        &[],
-                        &mut damage_tracker,
-                        KAZE_FONDO,
-                    )
-                    .unwrap();
+                    let escala_pantalla = output.current_scale().fractional_scale();
+                    state.aperturas.limpiar(&state.space);
+
+                    // Se dibuja de delante hacia atrás: la ventana de arriba, primero
+                    let ventanas: Vec<Window> = state.space.elements().rev().cloned().collect();
+                    let mut elementos: Vec<KazeElemento> = Vec::new();
+
+                    for ventana in ventanas {
+                        let estado = state.aperturas.progreso(&ventana);
+
+                        // Las ventanas nuevas se colocan en el centro de la pantalla
+                        if estado.recien_abierta {
+                            let pantalla = output
+                                .current_mode()
+                                .map(|modo| modo.size.to_f64().to_logical(escala_pantalla).to_i32_round::<i32>())
+                                .unwrap_or_default();
+                            let tamano = ventana.geometry().size;
+                            let centrada: Point<i32, smithay::utils::Logical> = (
+                                ((pantalla.w - tamano.w) / 2).max(0),
+                                ((pantalla.h - tamano.h) / 2).max(0),
+                            )
+                                .into();
+                            state.space.map_element(ventana.clone(), centrada, true);
+                        }
+
+                        let Some(posicion) = state.space.element_location(&ventana) else {
+                            continue;
+                        };
+                        let geometria = ventana.geometry();
+                        let (opacidad, escala) = (estado.opacidad, estado.escala);
+
+                        // Las ventanas crecen desde su centro
+                        let centro = (posicion
+                            + Point::from((geometria.size.w / 2, geometria.size.h / 2)))
+                        .to_physical_precise_round(escala_pantalla);
+                        let donde_pintar = (posicion - geometria.loc).to_physical_precise_round(escala_pantalla);
+
+                        let superficies: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                            ventana.render_elements(renderer, donde_pintar, escala_pantalla.into(), opacidad);
+                        elementos.extend(superficies.into_iter().map(|superficie| {
+                            KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, centro, escala))
+                        }));
+                    }
+
+                    damage_tracker
+                        .render_output(renderer, &mut framebuffer, 0, &elementos, KAZE_FONDO)
+                        .unwrap();
                 }
                 backend.submit(Some(&[damage])).unwrap();
 

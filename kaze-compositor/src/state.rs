@@ -40,6 +40,9 @@ pub struct Kaze {
     pub popups: PopupManager,
 
     pub seat: Seat<Self>,
+
+    /// Animaciones de apertura de ventanas
+    pub aperturas: crate::animacion::Aperturas,
 }
 
 impl Kaze {
@@ -68,9 +71,14 @@ impl Kaze {
         let mut seat_state = SeatState::new();
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "winit");
 
-        // Notify clients that we have a keyboard, for the sake of the example we assume that keyboard is always present.
-        // You may want to track keyboard hot-plug in real compositor.
-        seat.add_keyboard(Default::default(), 200, 25).unwrap();
+        // Teclado: español por defecto. Se puede cambiar con la variable KAZE_TECLADO (ej: "us", "es,us").
+        // 200 = ms antes de que una tecla mantenida empiece a repetirse; 25 = repeticiones por segundo.
+        let distribucion = std::env::var("KAZE_TECLADO").unwrap_or_else(|_| "es".to_string());
+        let teclado = smithay::input::keyboard::XkbConfig {
+            layout: &distribucion,
+            ..Default::default()
+        };
+        seat.add_keyboard(teclado, 200, 25).unwrap();
 
         // Notify clients that we have a pointer (mouse)
         // Here we assume that there is always pointer plugged in
@@ -104,6 +112,7 @@ impl Kaze {
             data_device_state,
             popups,
             seat,
+            aperturas: Default::default(),
         }
     }
 

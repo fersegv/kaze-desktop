@@ -94,6 +94,7 @@ kaze-compositor/src/
 ├── state.rs       → el "estado" de Kaze: ventanas abiertas, teclado, ratón…
 ├── winit.rs       → modo desarrollo: Kaze dentro de una ventana, y aquí se dibuja cada fotograma
 ├── input.rs       → qué pasa al pulsar teclas, mover el ratón o hacer clic
+├── animacion.rs   → física de muelle y animación de apertura de ventanas
 ├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
 │   ├── compositor.rs → recibir lo que pintan las apps
 │   └── xdg_shell.rs  → ventanas: abrir, cerrar, maximizar, menús emergentes
@@ -105,7 +106,10 @@ kaze-compositor/src/
 ## Hoja de ruta
 
 - [x] **0. Compositor base**: abre ventanas y apps dentro de Kaze
-- [ ] **1. Animaciones propias**: abrir, cerrar y minimizar con física de muelle
+- [x] **1a. Animación de apertura**: las ventanas aparecen con fundido y crecen con física de muelle (`animacion.rs`)
+- [x] **1b. Teclado en español** (cámbialo con `KAZE_TECLADO=us cargo run`)
+- [x] **1c. Ventanas centradas** al abrirse
+- [ ] **1d. Animaciones de cerrar y minimizar** (con "foto" de la ventana antes de que desaparezca)
 - [ ] **2. Atajos**: alt-tab, cerrar ventana, lanzar terminal
 - [ ] **3. XWayland**: apps antiguas, Steam y juegos
 - [ ] **4. Shell**: dock, lanzador, notificaciones, pantalla de bloqueo
