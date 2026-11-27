@@ -1,0 +1,16 @@
+[package]
+name = "kaze-compositor"
+version = "0.1.0"
+edition = "2024"
+description = "El compositor de Kaze OS"
+license = "MIT"
+
+[dependencies]
+tracing-subscriber = { version = "0.3.16", features = ["env-filter"] }
+bitflags = "2.2.1"
+
+[dependencies.smithay]
+git = "https://github.com/Smithay/smithay"
+rev = "46643d204d61eef18bfb17faa814559af70504ed"
+default-features = false
+features = ["backend_winit", "wayland_frontend", "desktop"]

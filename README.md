@@ -1,0 +1,121 @@
+# Kaze Desktop 風
+
+El escritorio de **Kaze OS**: compositor, shell, apps e instalador, hechos por nosotros.
+
+Ahora mismo contiene **Kaze Compositor**, el corazón visual: el programa que dibuja las ventanas, recibe el teclado y el ratón y, más adelante, hará todas las animaciones. Está escrito en **Rust** sobre **Smithay**, la misma base que usan COSMIC y niri.
+
+---
+
+## Paso a paso: hacerlo funcionar
+
+### En Windows: subir el proyecto a GitHub
+1. Crea en GitHub un repo **público** llamado `kaze-desktop`, vacío.
+2. Abre PowerShell dentro de esta carpeta (la que contiene este `README.md`) y ejecuta:
+   ```powershell
+   git init -b main
+   git add .
+   git commit -m "Kaze Desktop: primer compositor"
+   git remote add origin https://github.com/fersegv/kaze-desktop.git
+   git push -u origin main
+   ```
+
+### En la máquina virtual con Kaze OS: compilar y ejecutar
+Abre la **Konsole** (la terminal) y ejecuta los comandos de uno en uno.
+
+**1. Crea tu "caja de desarrollo"** (solo la primera vez).
+Kaze OS no deja ensuciar el sistema, así que programamos dentro de un contenedor:
+```bash
+toolbox create kaze-dev
+```
+Si pregunta si descargar la imagen, responde `y`.
+
+**2. Entra en la caja**
+```bash
+toolbox enter kaze-dev
+```
+El prompt cambiará: eso significa que estás dentro.
+
+**3. Instala las herramientas** (solo la primera vez)
+```bash
+sudo dnf install -y rust cargo gcc git foot libxkbcommon-devel wayland-devel mesa-libEGL-devel
+```
+
+**4. Descarga el proyecto**
+```bash
+git clone https://github.com/fersegv/kaze-desktop.git
+cd kaze-desktop
+```
+
+**5. ¡Ejecuta Kaze!**
+```bash
+cargo run
+```
+La primera vez tarda unos minutos porque descarga y compila todo. Las siguientes, segundos.
+
+Se abrirá **una ventana con fondo casi negro y una terminal dentro**. Ese es tu compositor funcionando. La terminal no la dibuja KDE: la dibuja Kaze.
+
+**6. Abre más apps dentro de Kaze**
+- Desde la terminal que hay **dentro** de Kaze, escribe `foot` y se abrirá otra.
+- Desde una Konsole **fuera** de Kaze, también puedes enviarle apps de tu sistema:
+  ```bash
+  WAYLAND_DISPLAY=wayland-1 dolphin
+  ```
+  El nombre exacto (`wayland-1`) sale en la terminal al arrancar Kaze: `🌬 Kaze está en marcha en "wayland-1"`.
+
+**Para cerrar Kaze**, cierra su ventana.
+
+**Para volver otro día**, solo necesitas:
+```bash
+toolbox enter kaze-dev
+cd kaze-desktop
+git pull
+cargo run
+```
+
+---
+
+## Tu primera modificación
+
+Abre `kaze-compositor/src/winit.rs` y busca esto:
+```rust
+const KAZE_FONDO: [f32; 4] = [0.055, 0.055, 0.063, 1.0];
+```
+Es el color de fondo: `[rojo, verde, azul, opacidad]`, de 0.0 a 1.0. Cámbialo, por ejemplo a `[0.2, 0.0, 0.3, 1.0]`, guarda y vuelve a hacer `cargo run`. Acabas de cambiar tu sistema operativo.
+
+Para editar código dentro de la VM: `kate archivo.rs` (el editor de KDE) o instala VS Code desde Discover.
+
+---
+
+## Qué hay en cada archivo
+
+```
+kaze-compositor/src/
+├── main.rs        → arranque: crea Kaze, abre la ventana y lanza la primera app
+├── state.rs       → el "estado" de Kaze: ventanas abiertas, teclado, ratón…
+├── winit.rs       → modo desarrollo: Kaze dentro de una ventana, y aquí se dibuja cada fotograma
+├── input.rs       → qué pasa al pulsar teclas, mover el ratón o hacer clic
+├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
+│   ├── compositor.rs → recibir lo que pintan las apps
+│   └── xdg_shell.rs  → ventanas: abrir, cerrar, maximizar, menús emergentes
+└── grabs/         → arrastrar y redimensionar ventanas con el ratón
+```
+
+---
+
+## Hoja de ruta
+
+- [x] **0. Compositor base**: abre ventanas y apps dentro de Kaze
+- [ ] **1. Animaciones propias**: abrir, cerrar y minimizar con física de muelle
+- [ ] **2. Atajos**: alt-tab, cerrar ventana, lanzar terminal
+- [ ] **3. XWayland**: apps antiguas, Steam y juegos
+- [ ] **4. Shell**: dock, lanzador, notificaciones, pantalla de bloqueo
+- [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo
+- [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana
+- [ ] **7. Apps Kaze**: ajustes, archivos (con comprimir/descomprimir), bienvenida
+- [ ] **8. Instalador Kaze y primer arranque**
+
+---
+
+## Créditos
+
+Kaze Compositor parte del ejemplo mínimo *smallvil* de [Smithay](https://github.com/Smithay/smithay) (licencia MIT, ver `LICENSE-smithay.txt`).
