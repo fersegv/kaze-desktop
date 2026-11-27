@@ -4,3 +4,8 @@ members = ["kaze-compositor"]
 
 [profile.release]
 lto = "thin"
+
+# En modo desarrollo, las librerías se compilan optimizadas (nuestro código no):
+# así Kaze va fluido y carga el fondo rápido, pero nuestros cambios compilan en segundos.
+[profile.dev.package."*"]
+opt-level = 2

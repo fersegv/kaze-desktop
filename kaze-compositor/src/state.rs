@@ -49,6 +49,8 @@ pub struct Kaze {
     pub atajos: crate::atajos::Atajos,
     /// true = Kaze corre dentro de una ventana (desarrollo); Ctrl+Alt hace de tecla Windows
     pub modo_ventana: bool,
+    /// Fondo de pantalla (se carga en la GPU con el primer fotograma)
+    pub fondo: Option<crate::fondo::Fondo>,
     /// La ventana de desarrollo y la GPU
     pub backend: Option<
         smithay::backend::winit::WinitGraphicsBackend<smithay::backend::renderer::gles::GlesRenderer>,
@@ -126,6 +128,7 @@ impl Kaze {
             cierres: Vec::new(),
             atajos: Default::default(),
             modo_ventana: true,
+            fondo: None,
             backend: None,
         }
     }

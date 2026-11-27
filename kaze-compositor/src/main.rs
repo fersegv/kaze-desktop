@@ -10,6 +10,7 @@
 mod animacion;
 mod atajos;
 mod cierre;
+mod fondo;
 mod handlers;
 
 mod grabs;

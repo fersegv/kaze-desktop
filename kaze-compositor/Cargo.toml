@@ -8,6 +8,7 @@ license = "MIT"
 [dependencies]
 tracing-subscriber = { version = "0.3.16", features = ["env-filter"] }
 bitflags = "2.2.1"
+png = "0.18.1"
 
 [dependencies.smithay]
 git = "https://github.com/Smithay/smithay"

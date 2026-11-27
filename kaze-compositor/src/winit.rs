@@ -26,9 +26,10 @@ smithay::backend::renderer::element::render_elements! {
     Ventana=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Cierre=RescaleRenderElement<TextureRenderElement<GlesTexture>>,
     Forma=smithay::backend::renderer::gles::element::PixelShaderElement,
+    Fondo=TextureRenderElement<GlesTexture>,
 }
 
-/// Color de fondo del escritorio de Kaze (gris casi negro, como el logo).
+/// Color de fondo de reserva, si la imagen de fondo no se pudiera cargar (gris casi negro).
 /// Formato: [rojo, verde, azul, opacidad], cada uno de 0.0 a 1.0.
 const KAZE_FONDO: [f32; 4] = [0.055, 0.055, 0.063, 1.0];
 
@@ -149,6 +150,14 @@ pub fn init_winit(
                         elementos.extend(superficies.into_iter().map(|superficie| {
                             KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, centro, escala))
                         }));
+                    }
+
+                    // Al fondo de todo: el fondo de pantalla
+                    if state.fondo.is_none() {
+                        state.fondo = crate::fondo::Fondo::cargar(renderer);
+                    }
+                    if let (Some(fondo), Some(modo)) = (&state.fondo, output.current_mode()) {
+                        elementos.push(KazeElemento::Fondo(fondo.elemento(modo.size, escala_pantalla)));
                     }
 
                     damage_tracker
