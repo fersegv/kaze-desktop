@@ -49,6 +49,10 @@ pub struct Kaze {
     pub atajos: crate::atajos::Atajos,
     /// true = Kaze corre dentro de una ventana (desarrollo); Ctrl+Alt hace de tecla Windows
     pub modo_ventana: bool,
+    /// Ventana que se está arrastrando (si hay alguna)
+    pub arrastre: Option<crate::arrastre::Arrastre>,
+    /// Ventanas recién soltadas que están "aterrizando"
+    pub aterrizajes: Vec<(Window, std::time::Instant)>,
     /// Fondo de pantalla (se carga en la GPU con el primer fotograma)
     pub fondo: Option<crate::fondo::Fondo>,
     /// La ventana de desarrollo y la GPU
@@ -129,6 +133,8 @@ impl Kaze {
             atajos: Default::default(),
             modo_ventana: true,
             fondo: None,
+            arrastre: None,
+            aterrizajes: Vec::new(),
             backend: None,
         }
     }

@@ -65,7 +65,7 @@ pub struct Atajos {
     /// Ventanas escondidas con "Mostrar escritorio" y dónde estaban
     escondidas: Vec<(Window, Point<i32, Logical>)>,
     /// Tamaño y posición de las ventanas antes de maximizarlas o pegarlas a un lado
-    antes: Vec<(Window, Rectangle<i32, Logical>)>,
+    pub antes: Vec<(Window, Rectangle<i32, Logical>)>,
     /// Shader de rectángulos con esquinas redondeadas (se compila una vez)
     pub forma_redondeada: Option<GlesPixelProgram>,
 }
@@ -226,27 +226,37 @@ impl Kaze {
     }
 
     fn colocar(&mut self, colocacion: Colocacion) {
-        let (Some(ventana), Some(pantalla)) = (self.ventana_activa(), self.zona_pantalla()) else {
-            return;
-        };
-        let Some(toplevel) = ventana.toplevel() else { return };
+        if let Some(ventana) = self.ventana_activa() {
+            self.colocar_ventana(&ventana, colocacion);
+        }
+    }
 
-        // Recordamos cómo estaba, para poder restaurarla
-        if !self.atajos.antes.iter().any(|(v, _)| v == &ventana)
-            && let Some(posicion) = self.space.element_location(&ventana) {
-                let tamano = ventana.geometry().size;
-                self.atajos.antes.push((ventana.clone(), Rectangle::new(posicion, tamano)));
-            }
-
+    /// El rectángulo de pantalla que corresponde a cada colocación.
+    pub fn zona_de(&self, colocacion: Colocacion) -> Option<Rectangle<i32, Logical>> {
+        let pantalla = self.zona_pantalla()?;
         let mitad = pantalla.size.w / 2;
-        let destino = match colocacion {
+        Some(match colocacion {
             Colocacion::Maximizada => pantalla,
             Colocacion::Izquierda => Rectangle::new(pantalla.loc, Size::from((mitad, pantalla.size.h))),
             Colocacion::Derecha => Rectangle::new(
                 pantalla.loc + Point::from((mitad, 0)),
                 Size::from((pantalla.size.w - mitad, pantalla.size.h)),
             ),
-        };
+        })
+    }
+
+    /// Maximiza una ventana o la pega a media pantalla.
+    pub fn colocar_ventana(&mut self, ventana: &Window, colocacion: Colocacion) {
+        let Some(destino) = self.zona_de(colocacion) else { return };
+        let Some(toplevel) = ventana.toplevel() else { return };
+
+        // Recordamos cómo estaba, para poder restaurarla
+        if !self.atajos.antes.iter().any(|(v, _)| v == ventana)
+            && let Some(posicion) = self.space.element_location(ventana)
+        {
+            let tamano = ventana.geometry().size;
+            self.atajos.antes.push((ventana.clone(), Rectangle::new(posicion, tamano)));
+        }
 
         toplevel.with_pending_state(|estado| {
             estado.size = Some(destino.size);
@@ -257,7 +267,7 @@ impl Kaze {
             }
         });
         toplevel.send_configure();
-        self.space.map_element(ventana, destino.loc, true);
+        self.space.map_element(ventana.clone(), destino.loc, true);
     }
 
     fn restaurar(&mut self) {
@@ -276,20 +286,28 @@ impl Kaze {
         self.space.map_element(ventana, antes.loc, true);
     }
 
+    /// Prepara el shader de formas redondeadas (solo la primera vez).
+    pub fn asegurar_forma(&mut self, renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
+        if self.atajos.forma_redondeada.is_none() {
+            self.atajos.forma_redondeada = compilar_forma_redondeada(renderer);
+        }
+        self.atajos.forma_redondeada.clone()
+    }
+
     /// Dibuja el selector de Alt+Tab: un panel con miniaturas de todas las ventanas.
     /// Devuelve los elementos de delante hacia atrás.
     pub fn dibujar_selector(&mut self, renderer: &mut GlesRenderer, escala: f64) -> Vec<KazeElemento> {
         let mut elementos = Vec::new();
+        if self.atajos.selector.is_none() {
+            return elementos;
+        }
+        let Some(forma) = self.asegurar_forma(renderer) else {
+            return elementos;
+        };
         let Some(selector) = &self.atajos.selector else {
             return elementos;
         };
         let Some(pantalla) = self.zona_pantalla() else {
-            return elementos;
-        };
-        if self.atajos.forma_redondeada.is_none() {
-            self.atajos.forma_redondeada = compilar_forma_redondeada(renderer);
-        }
-        let Some(forma) = self.atajos.forma_redondeada.clone() else {
             return elementos;
         };
 
@@ -358,8 +376,8 @@ impl Kaze {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Colocacion {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Colocacion {
     Maximizada,
     Izquierda,
     Derecha,
@@ -400,7 +418,7 @@ void main() {
 }
 "#;
 
-fn compilar_forma_redondeada(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
+pub fn compilar_forma_redondeada(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
     renderer
         .compile_custom_pixel_shader(
             SHADER_FORMA_REDONDEADA,
@@ -414,7 +432,7 @@ fn compilar_forma_redondeada(renderer: &mut GlesRenderer) -> Option<GlesPixelPro
 }
 
 /// Un rectángulo redondeado. `color` es [r, g, b, opacidad].
-fn rectangulo_redondeado(
+pub fn rectangulo_redondeado(
     forma: &GlesPixelProgram,
     zona: Rectangle<i32, Logical>,
     color: [f32; 4],

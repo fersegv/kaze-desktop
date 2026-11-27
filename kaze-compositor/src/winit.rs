@@ -137,7 +137,10 @@ pub fn init_winit(
                             continue;
                         };
                         let geometria = ventana.geometry();
-                        let (opacidad, escala) = (estado.opacidad, estado.escala);
+                        // Apertura × efecto de levantar/aterrizar al arrastrar
+                        let (opacidad_arrastre, escala_arrastre) = state.efecto_arrastre(&ventana);
+                        let opacidad = estado.opacidad * opacidad_arrastre;
+                        let escala = estado.escala * escala_arrastre;
 
                         // Las ventanas crecen desde su centro
                         let centro = (posicion
@@ -150,6 +153,22 @@ pub fn init_winit(
                         elementos.extend(superficies.into_iter().map(|superficie| {
                             KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, centro, escala))
                         }));
+
+                        // Justo debajo de la ventana que arrastras: dónde va a encajar
+                        let es_la_arrastrada =
+                            state.arrastre.as_ref().map(|a| a.ventana == ventana).unwrap_or(false);
+                        if es_la_arrastrada
+                            && let Some((zona, aparicion)) = state.vista_previa_encaje()
+                            && let Some(forma) = state.asegurar_forma(renderer)
+                        {
+                            let a = aparicion as f32;
+                            elementos.push(KazeElemento::Forma(crate::atajos::rectangulo_redondeado(
+                                &forma,
+                                zona,
+                                [0.85, 0.85, 0.9, 0.16 * a],
+                                16.0,
+                            )));
+                        }
                     }
 
                     // Al fondo de todo: el fondo de pantalla

@@ -95,10 +95,12 @@ impl XdgShellHandler for Kaze {
                 .clone();
             let initial_window_location = self.space.element_location(&window).unwrap();
 
+            self.empezar_arrastre(&window);
             let grab = MoveSurfaceGrab {
                 start_data,
                 window,
                 initial_window_location,
+                desencajada: false,
             };
 
             pointer.set_grab(self, grab, serial, Focus::Clear);

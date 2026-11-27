@@ -117,6 +117,7 @@ kaze-compositor/src/
 ├── cierre.rs      → animación de cierre (la "foto de despedida")
 ├── atajos.rs      → atajos de teclado, Alt+Tab y colocar ventanas
 ├── fondo.rs       → el fondo de pantalla (la imagen está en recursos/fondo.png)
+├── arrastre.rs    → arrastrar ventanas: levantar, encajar al borde y aterrizar
 ├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
 │   ├── compositor.rs → recibir lo que pintan las apps
 │   └── xdg_shell.rs  → ventanas: abrir, cerrar, maximizar, menús emergentes
@@ -134,6 +135,7 @@ kaze-compositor/src/
 - [x] **1d. Animación de cierre**: foto de la ventana con la GPU justo antes de que desaparezca, que se encoge y se desvanece (`cierre.rs`)
 - [ ] **1e. Minimizar** (cuando exista el dock)
 - [x] **Fondo de pantalla de Kaze** dentro del compositor (`fondo.rs`); otro con `KAZE_FONDO_IMAGEN=/ruta/imagen.png cargo run`
+- [x] **Arrastrar ventanas**: efecto "levantar", encajar al borde con vista previa (izquierda, derecha y arriba para maximizar), desencajar al volver a arrastrar y "aterrizaje" suave (`arrastre.rs`)
 - [x] **2. Atajos de Windows** y selector Alt+Tab con miniaturas reales (`atajos.rs`)
 - [ ] **3. XWayland**: apps antiguas, Steam y juegos
 - [ ] **4. Shell**: dock, lanzador, notificaciones, pantalla de bloqueo

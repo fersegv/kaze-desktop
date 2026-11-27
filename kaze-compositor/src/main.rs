@@ -8,6 +8,7 @@
 #![allow(irrefutable_let_patterns)]
 
 mod animacion;
+mod arrastre;
 mod atajos;
 mod cierre;
 mod fondo;

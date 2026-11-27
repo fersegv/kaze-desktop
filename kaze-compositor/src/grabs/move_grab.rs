@@ -20,6 +20,8 @@ pub struct MoveSurfaceGrab {
     pub start_data: PointerGrabStartData<Kaze>,
     pub window: Window,
     pub initial_window_location: Point<i32, Logical>,
+    /// Ya hemos comprobado si había que desencajarla
+    pub desencajada: bool,
 }
 
 impl PointerGrab<Kaze> for MoveSurfaceGrab {
@@ -33,10 +35,21 @@ impl PointerGrab<Kaze> for MoveSurfaceGrab {
         // While the grab is active, no client has pointer focus
         handle.motion(data, None, event);
 
+        // Si estaba maximizada o encajada, recupera su tamaño al empezar a moverla
+        if !self.desencajada {
+            self.desencajada = true;
+            if let Some(nueva) = data.desencajar(&self.window, event.location) {
+                self.initial_window_location = nueva;
+                self.start_data.location = event.location;
+            }
+        }
+
         let delta = event.location - self.start_data.location;
         let new_location = self.initial_window_location.to_f64() + delta;
         data.space
             .map_element(self.window.clone(), new_location.to_i32_round(), true);
+        // ¿Estamos en un borde de la pantalla? (para encajar al soltar)
+        data.mover_arrastre(event.location);
     }
 
     fn relative_motion(
@@ -156,5 +169,8 @@ impl PointerGrab<Kaze> for MoveSurfaceGrab {
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut Kaze) {}
+    fn unset(&mut self, data: &mut Kaze) {
+        // Se ha soltado: encaja si estaba en un borde y "aterriza"
+        data.terminar_arrastre();
+    }
 }
