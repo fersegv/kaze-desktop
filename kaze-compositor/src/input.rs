@@ -4,7 +4,6 @@ use smithay::{
         KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
     },
     input::{
-        keyboard::FilterResult,
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -20,14 +19,18 @@ impl Kaze {
                 let serial = SERIAL_COUNTER.next_serial();
                 let time = Event::time(&event);
 
-                self.seat.get_keyboard().unwrap().input::<(), _>(
+                let estado_tecla = event.state();
+                let modo_ventana = self.modo_ventana;
+                // Cada tecla pasa primero por los atajos de Kaze; si no es un atajo, va a la app
+                let accion = self.seat.get_keyboard().unwrap().input(
                     self,
                     event.key_code(),
-                    event.state(),
+                    estado_tecla,
                     serial,
                     time,
-                    |_, _, _| FilterResult::Forward,
+                    |kaze, mods, tecla| kaze.filtrar_tecla(mods, tecla, estado_tecla, modo_ventana),
                 );
+                self.despues_de_tecla(accion);
             }
             InputEvent::PointerMotion { .. } => {}
             InputEvent::PointerMotionAbsolute { event, .. } => {

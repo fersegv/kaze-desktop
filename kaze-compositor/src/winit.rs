@@ -25,6 +25,7 @@ smithay::backend::renderer::element::render_elements! {
     pub KazeElemento<=GlesRenderer>;
     Ventana=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Cierre=RescaleRenderElement<TextureRenderElement<GlesTexture>>,
+    Forma=smithay::backend::renderer::gles::element::PixelShaderElement,
 }
 
 /// Color de fondo del escritorio de Kaze (gris casi negro, como el logo).
@@ -84,7 +85,8 @@ pub fn init_winit(
             }
             WinitEvent::Input(event) => state.process_input_event(event),
             WinitEvent::Redraw => {
-                let Some(backend) = state.backend.as_mut() else { return };
+                // Sacamos el backend del estado mientras dibujamos (y lo devolvemos al final)
+                let Some(mut backend) = state.backend.take() else { return };
                 let size = backend.window_size();
                 let damage = Rectangle::from_size(size);
 
@@ -96,12 +98,15 @@ pub fn init_winit(
 
                     // Se dibuja de delante hacia atrás: primero lo que está más arriba.
                     // Las ventanas que se están cerrando van por encima de todo.
-                    let mut elementos: Vec<KazeElemento> = state
-                        .cierres
-                        .iter()
-                        .rev()
-                        .map(|cierre| KazeElemento::Cierre(cierre.elemento()))
-                        .collect();
+                    // Delante de todo: el selector de Alt+Tab (si está abierto)
+                    let mut elementos: Vec<KazeElemento> = state.dibujar_selector(renderer, escala_pantalla);
+                    elementos.extend(
+                        state
+                            .cierres
+                            .iter()
+                            .rev()
+                            .map(|cierre| KazeElemento::Cierre(cierre.elemento())),
+                    );
                     let ventanas: Vec<Window> = state.space.elements().rev().cloned().collect();
 
                     for ventana in ventanas {
@@ -114,12 +119,17 @@ pub fn init_winit(
                                 .map(|modo| modo.size.to_f64().to_logical(escala_pantalla).to_i32_round::<i32>())
                                 .unwrap_or_default();
                             let tamano = ventana.geometry().size;
+                            // En cascada: cada ventana nueva un poco más abajo y a la derecha
+                            let otras = (state.space.elements().count() as i32 - 1).max(0);
+                            let desplazamiento = (otras % 8) * 32;
                             let centrada: Point<i32, smithay::utils::Logical> = (
-                                ((pantalla.w - tamano.w) / 2).max(0),
-                                ((pantalla.h - tamano.h) / 2).max(0),
+                                ((pantalla.w - tamano.w) / 2).max(0) + desplazamiento,
+                                ((pantalla.h - tamano.h) / 2).max(0) + desplazamiento,
                             )
                                 .into();
                             state.space.map_element(ventana.clone(), centrada, true);
+                            // La ventana nueva recibe el teclado
+                            state.enfocar(&ventana);
                         }
 
                         let Some(posicion) = state.space.element_location(&ventana) else {
@@ -160,8 +170,9 @@ pub fn init_winit(
                 state.popups.cleanup();
                 let _ = state.display_handle.flush_clients();
 
-                // Ask for redraw to schedule new frame.
+                // Pedimos el siguiente fotograma
                 backend.window().request_redraw();
+                state.backend = Some(backend);
             }
             WinitEvent::CloseRequested => {
                 state.loop_signal.stop();

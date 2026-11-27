@@ -58,6 +58,10 @@ impl XdgShellHandler for Kaze {
         if let Some(ventana) = ventana {
             self.space.unmap_elem(&ventana);
         }
+        // El teclado pasa a la ventana que queda arriba
+        if let Some(siguiente) = self.space.elements().last().cloned() {
+            self.enfocar(&siguiente);
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

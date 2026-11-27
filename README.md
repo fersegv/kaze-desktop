@@ -74,6 +74,25 @@ cargo run
 
 ---
 
+## Atajos de teclado
+
+Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 y la tecla Windows, así que en ese modo **Ctrl+Alt hace de tecla Windows**. Cuando Kaze sea la sesión real, funcionarán los de la primera columna.
+
+| Acción | Sesión real | En ventana (desarrollo) |
+|---|---|---|
+| Cambiar de ventana (con miniaturas) | Alt+Tab · Alt+Mayús+Tab | Ctrl+Alt+Tab (suelta Alt para elegir) |
+| Cancelar el selector | Esc | Esc |
+| Cerrar ventana | Alt+F4 · Win+Q | Ctrl+Alt+Q |
+| Abrir terminal | Win+Intro | Ctrl+Alt+Intro |
+| Explorador de archivos | Win+E | Ctrl+Alt+E |
+| Mostrar escritorio (y volver) | Win+D | Ctrl+Alt+D |
+| Maximizar / restaurar | Win+↑ / Win+↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
+| Media pantalla izquierda / derecha | Win+← / Win+→ | Ctrl+Alt+← / Ctrl+Alt+→ |
+
+Ctrl+C, Ctrl+V, Ctrl+Tab, Ctrl+Z… no son del sistema: los gestiona cada app, y Kaze se los pasa tal cual.
+
+---
+
 ## Tu primera modificación
 
 Abre `kaze-compositor/src/winit.rs` y busca esto:
@@ -96,6 +115,7 @@ kaze-compositor/src/
 ├── input.rs       → qué pasa al pulsar teclas, mover el ratón o hacer clic
 ├── animacion.rs   → física de muelle y animación de apertura de ventanas
 ├── cierre.rs      → animación de cierre (la "foto de despedida")
+├── atajos.rs      → atajos de teclado, Alt+Tab y colocar ventanas
 ├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
 │   ├── compositor.rs → recibir lo que pintan las apps
 │   └── xdg_shell.rs  → ventanas: abrir, cerrar, maximizar, menús emergentes
@@ -112,7 +132,7 @@ kaze-compositor/src/
 - [x] **1c. Ventanas centradas** al abrirse
 - [x] **1d. Animación de cierre**: foto de la ventana con la GPU justo antes de que desaparezca, que se encoge y se desvanece (`cierre.rs`)
 - [ ] **1e. Minimizar** (cuando exista el dock)
-- [ ] **2. Atajos**: alt-tab, cerrar ventana, lanzar terminal
+- [x] **2. Atajos de Windows** y selector Alt+Tab con miniaturas reales (`atajos.rs`)
 - [ ] **3. XWayland**: apps antiguas, Steam y juegos
 - [ ] **4. Shell**: dock, lanzador, notificaciones, pantalla de bloqueo
 - [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo

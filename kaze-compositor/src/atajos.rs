@@ -1,0 +1,436 @@
+//! Atajos de teclado del sistema (los de Windows) y el selector de ventanas (Alt+Tab).
+//!
+//! Ojo: Ctrl+C, Ctrl+V, Ctrl+Tab, Ctrl+Z… NO son del sistema: los gestiona cada
+//! app. Kaze se los pasa tal cual. Aquí solo están los que son del escritorio.
+//!
+//! En modo desarrollo (Kaze dentro de una ventana de KDE), KDE se queda con
+//! Alt+Tab, Alt+F4 y las combinaciones con la tecla Windows antes de que lleguen
+//! a Kaze. Por eso, en ese modo, Ctrl+Alt hace de tecla Windows:
+//!
+//! | Acción                     | Sesión real          | En ventana (desarrollo) |
+//! |----------------------------|----------------------|-------------------------|
+//! | Cambiar de ventana         | Alt+Tab (+Mayús)     | Ctrl+Alt+Tab (+Mayús)   |
+//! | Cerrar ventana             | Alt+F4 · Win+Q       | Ctrl+Alt+Q              |
+//! | Abrir terminal             | Win+Intro            | Ctrl+Alt+Intro          |
+//! | Explorador de archivos     | Win+E                | Ctrl+Alt+E              |
+//! | Mostrar escritorio         | Win+D                | Ctrl+Alt+D              |
+//! | Maximizar / restaurar      | Win+↑ / Win+↓        | Ctrl+Alt+↑ / ↓          |
+//! | Media pantalla izq. / der. | Win+← / Win+→        | Ctrl+Alt+← / →          |
+
+use smithay::{
+    backend::{
+        input::KeyState,
+        renderer::{
+            element::{AsRenderElements, Kind, surface::WaylandSurfaceRenderElement, utils::RescaleRenderElement},
+            gles::{GlesPixelProgram, GlesRenderer, Uniform, UniformName, UniformType, UniformValue, element::PixelShaderElement},
+        },
+    },
+    desktop::Window,
+    input::keyboard::{FilterResult, Keysym, KeysymHandle, ModifiersState},
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+};
+
+use crate::{Kaze, winit::KazeElemento};
+
+/// Lo que puede hacer un atajo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Accion {
+    CambiarVentana { hacia_atras: bool },
+    CancelarSelector,
+    CerrarVentana,
+    AbrirTerminal,
+    AbrirArchivos,
+    MostrarEscritorio,
+    Maximizar,
+    Restaurar,
+    MitadIzquierda,
+    MitadDerecha,
+}
+
+/// El selector de Alt+Tab mientras está abierto.
+pub struct Selector {
+    /// Ventanas en orden: la de arriba primero
+    pub ventanas: Vec<Window>,
+    /// La que está elegida ahora mismo
+    pub elegida: usize,
+}
+
+/// Estado de los atajos que Kaze necesita recordar.
+#[derive(Default)]
+pub struct Atajos {
+    pub selector: Option<Selector>,
+    /// Se ha soltado Alt: hay que confirmar el selector al acabar de procesar la tecla
+    confirmar_pendiente: bool,
+    /// Ventanas escondidas con "Mostrar escritorio" y dónde estaban
+    escondidas: Vec<(Window, Point<i32, Logical>)>,
+    /// Tamaño y posición de las ventanas antes de maximizarlas o pegarlas a un lado
+    antes: Vec<(Window, Rectangle<i32, Logical>)>,
+    /// Shader de rectángulos con esquinas redondeadas (se compila una vez)
+    pub forma_redondeada: Option<GlesPixelProgram>,
+}
+
+impl Kaze {
+    /// Decide qué hacer con cada tecla: ¿es un atajo de Kaze o es para la app?
+    pub fn filtrar_tecla(
+        &mut self,
+        mods: &ModifiersState,
+        tecla: KeysymHandle<'_>,
+        estado_tecla: KeyState,
+        modo_ventana: bool,
+    ) -> FilterResult<Accion> {
+        // La tecla "sin modificar" (Tab y no ISO_Left_Tab, 'e' y no 'E'…)
+        let sym = tecla.raw_latin_sym_or_raw_current_sym().unwrap_or(tecla.modified_sym());
+
+        if estado_tecla == KeyState::Released {
+            // Al soltar Alt con el selector abierto, se elige la ventana marcada
+            if self.atajos.selector.is_some() && !mods.alt {
+                self.atajos.confirmar_pendiente = true;
+            }
+            return FilterResult::Forward;
+        }
+
+        let tecla_windows = mods.logo || (modo_ventana && mods.ctrl && mods.alt);
+
+        let accion = if sym == Keysym::Tab && mods.alt {
+            Some(Accion::CambiarVentana { hacia_atras: mods.shift })
+        } else if sym == Keysym::Escape && self.atajos.selector.is_some() {
+            Some(Accion::CancelarSelector)
+        } else if sym == Keysym::F4 && mods.alt && !mods.ctrl {
+            Some(Accion::CerrarVentana)
+        } else if !tecla_windows {
+            None
+        } else if sym == Keysym::q {
+            Some(Accion::CerrarVentana)
+        } else if sym == Keysym::Return || sym == Keysym::KP_Enter {
+            Some(Accion::AbrirTerminal)
+        } else if sym == Keysym::e {
+            Some(Accion::AbrirArchivos)
+        } else if sym == Keysym::d {
+            Some(Accion::MostrarEscritorio)
+        } else if sym == Keysym::Up {
+            Some(Accion::Maximizar)
+        } else if sym == Keysym::Down {
+            Some(Accion::Restaurar)
+        } else if sym == Keysym::Left {
+            Some(Accion::MitadIzquierda)
+        } else if sym == Keysym::Right {
+            Some(Accion::MitadDerecha)
+        } else {
+            None
+        };
+
+        match accion {
+            Some(accion) => FilterResult::Intercept(accion),
+            None => FilterResult::Forward,
+        }
+    }
+
+    /// Hace lo que toque después de procesar una tecla.
+    pub fn despues_de_tecla(&mut self, accion: Option<Accion>) {
+        if let Some(accion) = accion {
+            self.ejecutar(accion);
+        }
+        if std::mem::take(&mut self.atajos.confirmar_pendiente)
+            && let Some(selector) = self.atajos.selector.take()
+                && let Some(ventana) = selector.ventanas.get(selector.elegida).cloned() {
+                    self.enfocar(&ventana);
+                }
+    }
+
+    fn ejecutar(&mut self, accion: Accion) {
+        match accion {
+            Accion::CambiarVentana { hacia_atras } => self.mover_selector(hacia_atras),
+            Accion::CancelarSelector => self.atajos.selector = None,
+            Accion::CerrarVentana => {
+                if let Some(ventana) = self.ventana_activa()
+                    && let Some(toplevel) = ventana.toplevel() {
+                        // Pedimos a la app que se cierre (puede preguntar "¿guardar cambios?")
+                        toplevel.send_close();
+                    }
+            }
+            Accion::AbrirTerminal => lanzar(&[&["foot"], &["konsole"]], "konsole", &self.socket_name),
+            Accion::AbrirArchivos => lanzar(&[&["dolphin"], &["nautilus"]], "dolphin", &self.socket_name),
+            Accion::MostrarEscritorio => self.mostrar_escritorio(),
+            Accion::Maximizar => self.colocar(Colocacion::Maximizada),
+            Accion::Restaurar => self.restaurar(),
+            Accion::MitadIzquierda => self.colocar(Colocacion::Izquierda),
+            Accion::MitadDerecha => self.colocar(Colocacion::Derecha),
+        }
+    }
+
+    /// La ventana que tiene el foco del teclado ahora mismo.
+    fn ventana_activa(&self) -> Option<Window> {
+        let foco = self.seat.get_keyboard()?.current_focus()?;
+        self.space
+            .elements()
+            .find(|v| v.toplevel().map(|t| t.wl_surface() == &foco).unwrap_or(false))
+            .cloned()
+    }
+
+    /// Sube una ventana arriba del todo y le da el teclado.
+    pub fn enfocar(&mut self, ventana: &Window) {
+        self.space.raise_element(ventana, true);
+        if let (Some(teclado), Some(toplevel)) = (self.seat.get_keyboard(), ventana.toplevel()) {
+            let superficie = toplevel.wl_surface().clone();
+            teclado.set_focus(self, Some(superficie), SERIAL_COUNTER.next_serial());
+        }
+        self.space.elements().for_each(|v| {
+            if let Some(toplevel) = v.toplevel() {
+                toplevel.send_pending_configure();
+            }
+        });
+    }
+
+    fn mover_selector(&mut self, hacia_atras: bool) {
+        let selector = self.atajos.selector.get_or_insert_with(|| Selector {
+            ventanas: self.space.elements().rev().cloned().collect(),
+            elegida: 0,
+        });
+        let total = selector.ventanas.len();
+        if total == 0 {
+            self.atajos.selector = None;
+            return;
+        }
+        selector.elegida = if hacia_atras {
+            (selector.elegida + total - 1) % total
+        } else {
+            (selector.elegida + 1) % total
+        };
+    }
+
+    fn mostrar_escritorio(&mut self) {
+        if self.atajos.escondidas.is_empty() {
+            let ventanas: Vec<Window> = self.space.elements().cloned().collect();
+            for ventana in ventanas {
+                if let Some(posicion) = self.space.element_location(&ventana) {
+                    self.space.unmap_elem(&ventana);
+                    self.atajos.escondidas.push((ventana, posicion));
+                }
+            }
+        } else {
+            // Volvemos a mostrarlas en el mismo orden en que estaban
+            for (ventana, posicion) in std::mem::take(&mut self.atajos.escondidas) {
+                self.space.map_element(ventana, posicion, false);
+            }
+            if let Some(ventana) = self.space.elements().last().cloned() {
+                self.enfocar(&ventana);
+            }
+        }
+    }
+
+    /// Zona útil de la pantalla.
+    fn zona_pantalla(&self) -> Option<Rectangle<i32, Logical>> {
+        let salida = self.space.outputs().next()?;
+        self.space.output_geometry(salida)
+    }
+
+    fn colocar(&mut self, colocacion: Colocacion) {
+        let (Some(ventana), Some(pantalla)) = (self.ventana_activa(), self.zona_pantalla()) else {
+            return;
+        };
+        let Some(toplevel) = ventana.toplevel() else { return };
+
+        // Recordamos cómo estaba, para poder restaurarla
+        if !self.atajos.antes.iter().any(|(v, _)| v == &ventana)
+            && let Some(posicion) = self.space.element_location(&ventana) {
+                let tamano = ventana.geometry().size;
+                self.atajos.antes.push((ventana.clone(), Rectangle::new(posicion, tamano)));
+            }
+
+        let mitad = pantalla.size.w / 2;
+        let destino = match colocacion {
+            Colocacion::Maximizada => pantalla,
+            Colocacion::Izquierda => Rectangle::new(pantalla.loc, Size::from((mitad, pantalla.size.h))),
+            Colocacion::Derecha => Rectangle::new(
+                pantalla.loc + Point::from((mitad, 0)),
+                Size::from((pantalla.size.w - mitad, pantalla.size.h)),
+            ),
+        };
+
+        toplevel.with_pending_state(|estado| {
+            estado.size = Some(destino.size);
+            if colocacion == Colocacion::Maximizada {
+                estado.states.set(xdg_toplevel::State::Maximized);
+            } else {
+                estado.states.unset(xdg_toplevel::State::Maximized);
+            }
+        });
+        toplevel.send_configure();
+        self.space.map_element(ventana, destino.loc, true);
+    }
+
+    fn restaurar(&mut self) {
+        let Some(ventana) = self.ventana_activa() else { return };
+        let Some(indice) = self.atajos.antes.iter().position(|(v, _)| v == &ventana) else {
+            return;
+        };
+        let (_, antes) = self.atajos.antes.remove(indice);
+        if let Some(toplevel) = ventana.toplevel() {
+            toplevel.with_pending_state(|estado| {
+                estado.size = Some(antes.size);
+                estado.states.unset(xdg_toplevel::State::Maximized);
+            });
+            toplevel.send_configure();
+        }
+        self.space.map_element(ventana, antes.loc, true);
+    }
+
+    /// Dibuja el selector de Alt+Tab: un panel con miniaturas de todas las ventanas.
+    /// Devuelve los elementos de delante hacia atrás.
+    pub fn dibujar_selector(&mut self, renderer: &mut GlesRenderer, escala: f64) -> Vec<KazeElemento> {
+        let mut elementos = Vec::new();
+        let Some(selector) = &self.atajos.selector else {
+            return elementos;
+        };
+        let Some(pantalla) = self.zona_pantalla() else {
+            return elementos;
+        };
+        if self.atajos.forma_redondeada.is_none() {
+            self.atajos.forma_redondeada = compilar_forma_redondeada(renderer);
+        }
+        let Some(forma) = self.atajos.forma_redondeada.clone() else {
+            return elementos;
+        };
+
+        const HUECO_ANCHO: i32 = 240;
+        const HUECO_ALTO: i32 = 160;
+        const SEPARACION: i32 = 20;
+        const MARGEN: i32 = 28;
+
+        let total = selector.ventanas.len() as i32;
+        let ancho_panel = total * HUECO_ANCHO + (total - 1).max(0) * SEPARACION + 2 * MARGEN;
+        let alto_panel = HUECO_ALTO + 2 * MARGEN;
+        let panel = Rectangle::new(
+            pantalla.loc
+                + Point::from(((pantalla.size.w - ancho_panel) / 2, (pantalla.size.h - alto_panel) / 2)),
+            Size::from((ancho_panel, alto_panel)),
+        );
+
+        let mut marco = None;
+        for (i, ventana) in selector.ventanas.iter().enumerate() {
+            let hueco = panel.loc
+                + Point::from((MARGEN + i as i32 * (HUECO_ANCHO + SEPARACION), MARGEN));
+            let geometria = ventana.geometry();
+            if geometria.size.is_empty() {
+                continue;
+            }
+            // Miniatura: la ventana real, encogida para caber en su hueco
+            let reduccion = (HUECO_ANCHO as f64 / geometria.size.w as f64)
+                .min(HUECO_ALTO as f64 / geometria.size.h as f64)
+                .min(1.0);
+            let ancho = (geometria.size.w as f64 * reduccion) as i32;
+            let alto = (geometria.size.h as f64 * reduccion) as i32;
+            let esquina = hueco + Point::from(((HUECO_ANCHO - ancho) / 2, (HUECO_ALTO - alto) / 2));
+
+            let donde_pintar = (esquina - geometria.loc).to_physical_precise_round(escala);
+            let origen = esquina.to_physical_precise_round(escala);
+            let superficies: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                ventana.render_elements(renderer, donde_pintar, escala.into(), 1.0);
+            elementos.extend(superficies.into_iter().map(|superficie| {
+                KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, origen, reduccion))
+            }));
+
+            if i == selector.elegida {
+                marco = Some(Rectangle::new(
+                    hueco - Point::from((10, 10)),
+                    Size::from((HUECO_ANCHO + 20, HUECO_ALTO + 20)),
+                ));
+            }
+        }
+
+        // Detrás de las miniaturas: el marco de la elegida y, al fondo, el panel
+        if let Some(marco) = marco {
+            elementos.push(KazeElemento::Forma(rectangulo_redondeado(
+                &forma,
+                marco,
+                [1.0, 1.0, 1.0, 0.14],
+                12.0,
+            )));
+        }
+        elementos.push(KazeElemento::Forma(rectangulo_redondeado(
+            &forma,
+            panel,
+            [0.07, 0.07, 0.08, 0.88],
+            20.0,
+        )));
+        elementos
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Colocacion {
+    Maximizada,
+    Izquierda,
+    Derecha,
+}
+
+/// Abre un programa. Prueba varias opciones en orden; si estamos dentro de la
+/// "caja" de desarrollo y no existe, lo lanza desde el sistema principal.
+fn lanzar(opciones: &[&[&str]], del_sistema: &str, socket: &std::ffi::OsStr) {
+    for opcion in opciones {
+        if std::process::Command::new(opcion[0]).args(&opcion[1..]).spawn().is_ok() {
+            return;
+        }
+    }
+    let _ = std::process::Command::new("flatpak-spawn")
+        .arg("--host")
+        .arg(format!("--env=WAYLAND_DISPLAY={}", socket.to_string_lossy()))
+        .arg(del_sistema)
+        .spawn();
+}
+
+/// Shader (programa de la GPU) que pinta rectángulos con esquinas redondeadas
+/// y bordes suavizados.
+const SHADER_FORMA_REDONDEADA: &str = r#"
+precision mediump float;
+uniform float alpha;
+uniform vec2 size;
+varying vec2 v_coords;
+uniform vec4 color;
+uniform float radio;
+
+void main() {
+    vec2 p = v_coords * size;
+    vec2 mitad = size * 0.5;
+    vec2 q = abs(p - mitad) - (mitad - vec2(radio));
+    float distancia = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radio;
+    float cobertura = clamp(0.5 - distancia, 0.0, 1.0);
+    gl_FragColor = color * cobertura * alpha;
+}
+"#;
+
+fn compilar_forma_redondeada(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
+    renderer
+        .compile_custom_pixel_shader(
+            SHADER_FORMA_REDONDEADA,
+            &[
+                UniformName::new("color", UniformType::_4f),
+                UniformName::new("radio", UniformType::_1f),
+            ],
+        )
+        .map_err(|error| eprintln!("Kaze: no se pudo compilar el shader de formas: {error:?}"))
+        .ok()
+}
+
+/// Un rectángulo redondeado. `color` es [r, g, b, opacidad].
+fn rectangulo_redondeado(
+    forma: &GlesPixelProgram,
+    zona: Rectangle<i32, Logical>,
+    color: [f32; 4],
+    radio: f32,
+) -> PixelShaderElement {
+    let [r, g, b, a] = color;
+    PixelShaderElement::new(
+        forma.clone(),
+        zona,
+        None,
+        1.0,
+        vec![
+            // Colores "premultiplicados": así es como la GPU mezcla transparencias
+            Uniform::new("color", UniformValue::_4f(r * a, g * a, b * a, a)),
+            Uniform::new("radio", UniformValue::_1f(radio)),
+        ],
+        Kind::Unspecified,
+    )
+}

@@ -8,13 +8,14 @@
 #![allow(irrefutable_let_patterns)]
 
 mod animacion;
+mod atajos;
 mod cierre;
 mod handlers;
 
 mod grabs;
 mod input;
 mod state;
-mod winit;
+pub mod winit;
 
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
 pub use state::Kaze;

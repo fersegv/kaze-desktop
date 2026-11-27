@@ -45,6 +45,10 @@ pub struct Kaze {
     pub aperturas: crate::animacion::Aperturas,
     /// Ventanas que se están cerrando (sus "fotos" animándose)
     pub cierres: Vec<crate::cierre::Cierre>,
+    /// Atajos de teclado y selector de ventanas (Alt+Tab)
+    pub atajos: crate::atajos::Atajos,
+    /// true = Kaze corre dentro de una ventana (desarrollo); Ctrl+Alt hace de tecla Windows
+    pub modo_ventana: bool,
     /// La ventana de desarrollo y la GPU
     pub backend: Option<
         smithay::backend::winit::WinitGraphicsBackend<smithay::backend::renderer::gles::GlesRenderer>,
@@ -120,6 +124,8 @@ impl Kaze {
             seat,
             aperturas: Default::default(),
             cierres: Vec::new(),
+            atajos: Default::default(),
+            modo_ventana: true,
             backend: None,
         }
     }
