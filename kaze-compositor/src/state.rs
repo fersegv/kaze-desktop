@@ -57,8 +57,12 @@ pub struct Kaze {
     pub aterrizajes: Vec<(Window, std::time::Instant)>,
     /// Canal con la shell y ventanas minimizadas
     pub ipc: crate::ipc::Ipc,
-    /// Fondo de pantalla (se carga en la GPU con el primer fotograma)
-    pub fondo: Option<crate::fondo::Fondo>,
+    /// Fondo de pantalla (imagen o color, con fundido al cambiar)
+    pub fondos: crate::fondo::Fondos,
+    /// Resoluciones posibles y pantalla completa
+    pub pantalla: crate::pantalla::Pantalla,
+    /// Quién tenía el teclado antes de que un menú se lo quedara (para devolvérselo)
+    pub foco_previo: Option<WlSurface>,
     /// La ventana de desarrollo y la GPU
     pub backend: Option<
         smithay::backend::winit::WinitGraphicsBackend<smithay::backend::renderer::gles::GlesRenderer>,
@@ -138,7 +142,9 @@ impl Kaze {
             cierres: Vec::new(),
             atajos: Default::default(),
             modo_ventana: true,
-            fondo: None,
+            fondos: Default::default(),
+            pantalla: Default::default(),
+            foco_previo: None,
             ipc: Default::default(),
             arrastre: None,
             aterrizajes: Vec::new(),
@@ -193,6 +199,33 @@ impl Kaze {
         let mapa = layer_map_for_output(salida);
         let local = pos - pantalla.loc.to_f64();
         mapa.layer_under(Layer::Overlay, local).is_some() || mapa.layer_under(Layer::Top, local).is_some()
+    }
+
+    /// La capa de abajo (el escritorio) que hay bajo el ratón, si quiere teclado.
+    pub fn escritorio_bajo(&self, pos: Point<f64, Logical>) -> Option<WlSurface> {
+        use smithay::{
+            desktop::layer_map_for_output,
+            wayland::shell::wlr_layer::{KeyboardInteractivity, Layer},
+        };
+        let salida = self.space.outputs().next()?;
+        let pantalla = self.space.output_geometry(salida)?;
+        let mapa = layer_map_for_output(salida);
+        let local = pos - pantalla.loc.to_f64();
+        let capa = mapa
+            .layer_under(Layer::Bottom, local)
+            .or_else(|| mapa.layer_under(Layer::Background, local))?;
+        (capa.cached_state().keyboard_interactivity != KeyboardInteractivity::None)
+            .then(|| capa.wl_surface().clone())
+    }
+
+    /// Ninguna ventana queda activa (por ejemplo, al hacer clic en el escritorio).
+    pub fn desactivar_ventanas(&mut self) {
+        self.space.elements().for_each(|window| {
+            window.set_activated(false);
+            if let Some(toplevel) = window.toplevel() {
+                toplevel.send_pending_configure();
+            }
+        });
     }
 
     /// ¿Tiene el teclado una capa (un menú) en vez de una ventana?

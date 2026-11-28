@@ -24,6 +24,41 @@ pub struct InfoVentana {
     pub minimizada: bool,
 }
 
+/// Qué hay de fondo de pantalla.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub enum Fondo {
+    /// El fondo de Kaze que viene de serie
+    #[default]
+    Kaze,
+    /// Una imagen (PNG, JPG o WebP)
+    Imagen { ruta: String },
+    /// Un color liso
+    Color { rojo: u8, verde: u8, azul: u8 },
+}
+
+/// Una resolución de pantalla.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Modo {
+    pub ancho: i32,
+    pub alto: i32,
+}
+
+/// Cómo está la pantalla ahora mismo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InfoPantalla {
+    /// Resolución actual
+    pub actual: Modo,
+    /// Resoluciones que se pueden elegir
+    pub modos: Vec<Modo>,
+    /// El fondo de pantalla puesto
+    pub fondo: Fondo,
+    /// Kaze corre dentro de una ventana (modo desarrollo)
+    pub en_ventana: bool,
+    /// La ventana de desarrollo ocupa toda la pantalla
+    pub pantalla_completa: bool,
+}
+
 /// Lo que el compositor le cuenta a la shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "evento", rename_all = "snake_case")]
@@ -34,6 +69,8 @@ pub enum Evento {
     AlternarMenu,
     /// Se ha hecho clic fuera del menú: cerrarlo
     CerrarMenu,
+    /// La pantalla o el fondo han cambiado (se manda al conectar y con cada cambio)
+    Pantalla { info: InfoPantalla },
 }
 
 /// Lo que la shell le pide al compositor.
@@ -47,6 +84,12 @@ pub enum Orden {
     CerrarVentana { id: u64 },
     /// Cerrar la sesión de Kaze (botón de apagar del menú inicio)
     CerrarSesion,
+    /// Poner otro fondo de pantalla (se guarda para la próxima vez)
+    CambiarFondo { fondo: Fondo },
+    /// Cambiar la resolución de la pantalla
+    CambiarResolucion { modo: Modo },
+    /// Modo desarrollo: que la ventana de Kaze ocupe (o no) toda la pantalla
+    PantallaCompleta { activar: bool },
 }
 
 /// Convierte un mensaje en una línea de texto lista para enviar.
@@ -71,5 +114,17 @@ mod pruebas {
         let linea = a_linea(&orden);
         assert_eq!(linea, "{\"orden\":\"pulsar_ventana\",\"id\":7}\n");
         assert_eq!(de_linea::<Orden>(&linea), Some(orden));
+    }
+
+    #[test]
+    fn fondos() {
+        let orden = Orden::CambiarFondo { fondo: Fondo::Color { rojo: 1, verde: 2, azul: 3 } };
+        let linea = a_linea(&orden);
+        assert_eq!(
+            linea,
+            "{\"orden\":\"cambiar_fondo\",\"fondo\":{\"tipo\":\"color\",\"rojo\":1,\"verde\":2,\"azul\":3}}\n"
+        );
+        assert_eq!(de_linea::<Orden>(&linea), Some(orden));
+        assert_eq!(de_linea::<Fondo>("{\"tipo\":\"kaze\"}"), Some(Fondo::Kaze));
     }
 }

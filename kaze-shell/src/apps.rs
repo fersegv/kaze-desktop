@@ -98,6 +98,11 @@ pub fn todas() -> Vec<App> {
     apps
 }
 
+/// Un acceso directo (archivo `.desktop`) suelto, por ejemplo en el escritorio.
+pub fn desde_archivo(ruta: &Path) -> Option<App> {
+    leer_desktop(ruta, crate::sistema::en_caja())
+}
+
 /// Lee un archivo `.desktop`. Devuelve None si no es una app que deba salir en el menú.
 fn leer_desktop(ruta: &Path, del_sistema: bool) -> Option<App> {
     let texto = std::fs::read_to_string(ruta).ok()?;

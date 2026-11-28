@@ -106,6 +106,11 @@ impl Kaze {
                 }
             });
             if let Some(teclado) = self.seat.get_keyboard() {
+                // Apuntamos quién lo tenía, para devolvérselo cuando el menú se cierre
+                let anterior = teclado.current_focus().filter(|foco| foco != superficie);
+                if anterior.is_some() {
+                    self.foco_previo = anterior;
+                }
                 teclado.set_focus(self, Some(superficie.clone()), smithay::utils::SERIAL_COUNTER.next_serial());
             }
         } else if !tiene_imagen && dado {
@@ -121,11 +126,33 @@ impl Kaze {
 }
 
 impl Kaze {
-    /// Si `superficie` tiene el teclado, se lo pasamos a la ventana de arriba (o a nadie).
+    /// Si `superficie` tiene el teclado, se lo devolvemos a quien lo tenía antes
+    /// (la ventana o el escritorio) o, si ya no existe, a la ventana de arriba.
     fn devolver_teclado_si_lo_tiene(&mut self, superficie: &WlSurface) {
+        let previo = self.foco_previo.take();
         let Some(teclado) = self.seat.get_keyboard() else { return };
         if teclado.current_focus().as_ref() != Some(superficie) {
             return;
+        }
+        if let Some(previo) = previo.filter(|p| p != superficie && smithay::reexports::wayland_server::Resource::is_alive(p)) {
+            let ventana = self
+                .space
+                .elements()
+                .find(|v| v.toplevel().map(|t| t.wl_surface() == &previo).unwrap_or(false))
+                .cloned();
+            if let Some(ventana) = ventana {
+                self.enfocar(&ventana);
+                return;
+            }
+            let es_capa_visible = self.space.outputs().any(|salida| {
+                layer_map_for_output(salida)
+                    .layer_for_surface(&previo, WindowSurfaceType::TOPLEVEL)
+                    .is_some()
+            });
+            if es_capa_visible {
+                teclado.set_focus(self, Some(previo), smithay::utils::SERIAL_COUNTER.next_serial());
+                return;
+            }
         }
         match self.space.elements().last().cloned() {
             Some(ventana) => self.enfocar(&ventana),

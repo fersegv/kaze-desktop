@@ -97,6 +97,23 @@ Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 
 
 Ctrl+C, Ctrl+V, Ctrl+Tab, Ctrl+Z… no son del sistema: los gestiona cada app, y Kaze se los pasa tal cual.
 
+### En el escritorio
+Haz clic en el escritorio (en un hueco o en un icono) y estos atajos funcionan como en Windows:
+
+| Acción | Atajo |
+|---|---|
+| Abrir lo seleccionado | Doble clic · Intro |
+| Seleccionar varios | Ctrl+clic · Mayús+clic · arrastrar en un hueco (rectángulo) |
+| Seleccionar todo | Ctrl+A |
+| Copiar / Cortar / Pegar | Ctrl+C / Ctrl+X / Ctrl+V |
+| Cambiar nombre | F2 |
+| Enviar a la papelera | Supr |
+| Nueva carpeta | Ctrl+Mayús+N |
+| Actualizar | F5 |
+| Quitar la selección | Esc |
+
+Los iconos se mueven arrastrándolos y se quedan donde los sueltes. El click derecho abre el menú del escritorio (Ver, Ordenar por, Actualizar, Pegar, Nuevo, Abrir terminal aquí, Configuración de pantalla, Personalizar) o el de los iconos (Abrir, Cortar, Copiar, Copiar ruta, Cambiar nombre, Eliminar).
+
 ---
 
 ## Tu primera modificación
@@ -122,12 +139,29 @@ kaze-compositor/src/
 ├── animacion.rs   → física de muelle y animación de apertura de ventanas
 ├── cierre.rs      → animación de cierre (la "foto de despedida")
 ├── atajos.rs      → atajos de teclado, Alt+Tab y colocar ventanas
-├── fondo.rs       → el fondo de pantalla (la imagen está en recursos/fondo.png)
+├── fondo.rs       → el fondo de pantalla: imagen o color, fundido al cambiar y se guarda en ~/.config/kaze/fondo.json
+├── pantalla.rs    → resoluciones y pantalla completa
+├── ipc.rs         → el canal con la shell (ventanas, pantalla, fondo)
 ├── arrastre.rs    → arrastrar ventanas: levantar, encajar al borde y aterrizar
 ├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
 │   ├── compositor.rs → recibir lo que pintan las apps
+│   ├── capas.rs      → barras, menús y escritorio (layer-shell) y a quién va el teclado
 │   └── xdg_shell.rs  → ventanas: abrir, cerrar, maximizar, menús emergentes
 └── grabs/         → arrastrar y redimensionar ventanas con el ratón
+
+kaze-shell/src/
+├── main.rs            → arranque: barra de tareas y lo que cuenta el compositor
+├── menu.rs            → menú inicio con buscador
+├── apps.rs            → lector de apps instaladas (.desktop) y buscador
+├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
+├── menu_contextual.rs → el menú de click derecho (con submenús)
+├── personalizar.rs    → ventana Personalizar: fondo de pantalla y resolución
+├── archivos.rs        → crear, renombrar, copiar, mover y papelera
+├── miniaturas.rs      → miniaturas de fotos en otro hilo
+├── iconos.rs          → nuestros iconos (dibujados con recursos/iconos.py)
+├── sistema.rs         → carpetas del usuario y abrir archivos con su app
+├── ipc.rs             → conexión con el compositor
+└── estilo.css         → todo el diseño (como una web)
 ```
 
 ---
@@ -147,7 +181,7 @@ kaze-compositor/src/
 - [x] **4a. Barra de tareas** con botón de inicio y reloj (`kaze-shell`), y el compositor ya reserva su sitio (protocolo layer-shell, `handlers/capas.rs`)
 - [x] **4b. Apps abiertas en la barra** con su icono: clic para traer al frente, clic en la activa para minimizar, rueda del ratón para cerrar (`kaze-compositor/src/ipc.rs`, `kaze-shell/src/ipc.rs`)
 - [x] **4c. Menú inicio con buscador**: tecla Windows sola (Ctrl+Alt+Espacio en desarrollo) o botón K; lector de apps `.desktop` y buscador propios (sin tildes ni mayúsculas, "chr" encuentra Chrome); Intro abre, Esc o clic fuera cierra (`kaze-shell/src/menu.rs`, `apps.rs`)
-- [ ] **4d. Clic derecho** en el escritorio
+- [x] **4d. Escritorio y clic derecho**: iconos de tu carpeta Escritorio (con miniaturas de fotos y accesos directos `.desktop`), selección con rectángulo, arrastrar iconos, renombrar, copiar/cortar/pegar, papelera; menú de click derecho propio con submenús e iconos propios; ventana **Personalizar** con fondos (los de Kaze, del sistema, tus imágenes y colores, con fundido) y **resolución** con confirmación de 15 s (`escritorio.rs`, `menu_contextual.rs`, `personalizar.rs`)
 - [ ] **4e. Notificaciones, pantalla de bloqueo**
 - [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo
 - [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana

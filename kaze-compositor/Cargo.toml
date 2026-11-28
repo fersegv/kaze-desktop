@@ -8,7 +8,7 @@ license = "MIT"
 [dependencies]
 tracing-subscriber = { version = "0.3.16", features = ["env-filter"] }
 bitflags = "2.2.1"
-png = "0.18.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 kaze-ipc = { version = "0.1.0", path = "../kaze-ipc" }
 serde_json = "1.0.154"
 

@@ -1,0 +1,763 @@
+//! Personalizar: el fondo de pantalla y la pantalla (resolución), como en los
+//! ajustes de Windows. Es una ventana normal de Kaze, hecha por nosotros.
+//!
+//! - Fondo: los de Kaze y los del sistema, tus imágenes (Imágenes, Descargas,
+//!   Escritorio) y colores lisos. Se aplica al momento, con un fundido.
+//! - Pantalla: elige resolución; si no la confirmas en 15 segundos, vuelve a la
+//!   anterior (por si la pantalla se queda en negro). En modo desarrollo, también
+//!   pantalla completa.
+
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use gtk::{gdk, glib, prelude::*};
+use kaze_ipc::{Fondo, InfoPantalla, Modo, Orden};
+
+use crate::{ipc::Canal, miniaturas, sistema};
+
+/// Miniatura del fondo de Kaze (el de verdad va dentro del compositor).
+const MINI_KAZE: &[u8] = include_bytes!("../recursos/fondo-mini.jpg");
+const LOGO: &[u8] = include_bytes!("../recursos/logo.png");
+/// Segundos para confirmar una resolución nueva.
+const SEGUNDOS_CONFIRMAR: u32 = 15;
+/// Tamaño de las miniaturas de fondos.
+const FICHA: (i32, i32) = (168, 95);
+
+/// Colores lisos para elegir: (nombre, rojo, verde, azul).
+const COLORES: &[(&str, u8, u8, u8)] = &[
+    ("Negro Kaze", 0x0e, 0x0e, 0x10),
+    ("Grafito", 0x1e, 0x1f, 0x24),
+    ("Pizarra", 0x2b, 0x2d, 0x33),
+    ("Acero", 0x3a, 0x3f, 0x4b),
+    ("Azul noche", 0x1c, 0x27, 0x3f),
+    ("Petróleo", 0x1f, 0x3a, 0x46),
+    ("Bosque", 0x24, 0x3b, 0x31),
+    ("Tierra", 0x45, 0x37, 0x2b),
+    ("Granate", 0x4f, 0x25, 0x31),
+    ("Violeta", 0x35, 0x2b, 0x52),
+    ("Niebla", 0x6e, 0x6f, 0x78),
+    ("Nube", 0xd5, 0xd6, 0xdc),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pagina {
+    Fondo,
+    Pantalla,
+}
+
+#[derive(Clone)]
+pub struct Personalizar {
+    i: Rc<Interior>,
+}
+
+struct Interior {
+    app: gtk::Application,
+    canal: Canal,
+    partes: RefCell<Option<Partes>>,
+    info: RefCell<Option<InfoPantalla>>,
+    /// Confirmando una resolución: la anterior y el reloj de la cuenta atrás
+    confirmando: RefCell<Option<(Modo, glib::SourceId)>>,
+    quedan: Cell<u32>,
+    /// Mientras pintamos lo que nos cuenta el compositor, los interruptores no mandan órdenes
+    pintando: Cell<bool>,
+}
+
+/// Las piezas de la ventana que hay que ir actualizando.
+struct Partes {
+    ventana: gtk::Window,
+    pila: gtk::Stack,
+    lateral: Vec<(Pagina, gtk::Button)>,
+    vista_previa: gtk::Picture,
+    color_previa: gtk::DrawingArea,
+    color_elegido: Rc<Cell<(f64, f64, f64)>>,
+    fondos_kaze: gtk::Grid,
+    tus_imagenes: gtk::Grid,
+    titulo_tus_imagenes: gtk::Label,
+    colores: gtk::Box,
+    fichas: RefCell<Vec<(Fondo, gtk::Button)>>,
+    resolucion: gtk::Label,
+    modos: gtk::ListBox,
+    confirmar: gtk::Revealer,
+    texto_confirmar: gtk::Label,
+    fila_completa: gtk::Box,
+    completa: gtk::Switch,
+    nota_ventana: gtk::Label,
+}
+
+impl Personalizar {
+    pub fn nuevo(app: &gtk::Application, canal: Canal) -> Self {
+        Personalizar {
+            i: Rc::new(Interior {
+                app: app.clone(),
+                canal,
+                partes: RefCell::new(None),
+                info: RefCell::new(None),
+                confirmando: RefCell::new(None),
+                quedan: Cell::new(0),
+                pintando: Cell::new(false),
+            }),
+        }
+    }
+
+    /// Abre la ventana en esa página (o la trae al frente si ya está abierta).
+    pub fn mostrar(&self, pagina: Pagina) {
+        if self.i.partes.borrow().is_none() {
+            let partes = self.construir();
+            self.i.partes.replace(Some(partes));
+        }
+        self.rellenar_fondos();
+        self.pintar_info();
+        self.ir_a(pagina);
+        if let Some(partes) = self.i.partes.borrow().as_ref() {
+            partes.ventana.present();
+        }
+    }
+
+    /// El compositor nos cuenta cómo está la pantalla y qué fondo hay.
+    pub fn actualizar(&self, info: InfoPantalla) {
+        self.i.info.replace(Some(info));
+        self.pintar_info();
+    }
+
+    fn ir_a(&self, pagina: Pagina) {
+        let partes = self.i.partes.borrow();
+        let Some(partes) = partes.as_ref() else { return };
+        partes.pila.set_visible_child_name(match pagina {
+            Pagina::Fondo => "fondo",
+            Pagina::Pantalla => "pantalla",
+        });
+        for (cual, boton) in &partes.lateral {
+            if *cual == pagina {
+                boton.add_css_class("activo");
+            } else {
+                boton.remove_css_class("activo");
+            }
+        }
+    }
+
+    // ───────────── Construcción de la ventana ─────────────
+
+    fn construir(&self) -> Partes {
+        let ventana = gtk::Window::builder()
+            .application(&self.i.app)
+            .title("Personalizar")
+            .default_width(860)
+            .default_height(620)
+            .hide_on_close(true)
+            .build();
+        ventana.add_css_class("ajustes");
+        ventana.set_titlebar(Some(&barra_titulo(&ventana)));
+
+        let pila = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(150)
+            .hexpand(true)
+            .build();
+
+        // Página Fondo
+        let vista_previa = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .can_shrink(true)
+            .build();
+        let color_elegido = Rc::new(Cell::new((0.0, 0.0, 0.0)));
+        let color_previa = gtk::DrawingArea::new();
+        let color_dibujo = color_elegido.clone();
+        color_previa.set_draw_func(move |_, cairo, ancho, alto| {
+            let (r, g, b) = color_dibujo.get();
+            cairo.set_source_rgb(r, g, b);
+            cairo.rectangle(0.0, 0.0, ancho as f64, alto as f64);
+            let _ = cairo.fill();
+        });
+        let marco_previa = gtk::Overlay::new();
+        marco_previa.add_css_class("vista-previa");
+        marco_previa.set_overflow(gtk::Overflow::Hidden);
+        marco_previa.set_size_request(384, 216);
+        marco_previa.set_halign(gtk::Align::Start);
+        marco_previa.set_child(Some(&color_previa));
+        marco_previa.add_overlay(&vista_previa);
+
+        let fondos_kaze = rejilla();
+        let tus_imagenes = rejilla();
+        let titulo_tus_imagenes = subtitulo("Tus imágenes");
+        let colores = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+
+        let pagina_fondo = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pagina_fondo.add_css_class("ajustes-pagina");
+        pagina_fondo.append(&titulo("Fondo de pantalla"));
+        pagina_fondo.append(&marco_previa);
+        pagina_fondo.append(&subtitulo("Fondos"));
+        pagina_fondo.append(&fondos_kaze);
+        pagina_fondo.append(&titulo_tus_imagenes);
+        pagina_fondo.append(&tus_imagenes);
+        pagina_fondo.append(&subtitulo("Colores"));
+        pagina_fondo.append(&colores);
+        pila.add_named(&desplazable(&pagina_fondo), Some("fondo"));
+
+        // Página Pantalla
+        let resolucion = gtk::Label::new(None);
+        resolucion.add_css_class("ajustes-dato");
+        let modos = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .activate_on_single_click(true)
+            .build();
+        modos.add_css_class("lista-modos");
+        let (confirmar, texto_confirmar) = self.barra_confirmar();
+        let completa = gtk::Switch::builder().valign(gtk::Align::Center).build();
+        let fila_completa = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        fila_completa.add_css_class("ajustes-tarjeta");
+        let textos_completa = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        textos_completa.set_hexpand(true);
+        let nombre_completa = gtk::Label::new(Some("Pantalla completa"));
+        nombre_completa.set_halign(gtk::Align::Start);
+        let detalle_completa = gtk::Label::new(Some("La ventana de Kaze ocupa toda la pantalla, como un sistema de verdad."));
+        detalle_completa.add_css_class("ajustes-nota");
+        detalle_completa.set_halign(gtk::Align::Start);
+        textos_completa.append(&nombre_completa);
+        textos_completa.append(&detalle_completa);
+        fila_completa.append(&textos_completa);
+        fila_completa.append(&completa);
+        let nota_ventana = gtk::Label::new(Some(
+            "Kaze está en modo desarrollo: su «pantalla» es la ventana donde corre. \
+             Cambiar la resolución cambia el tamaño de esa ventana.",
+        ));
+        nota_ventana.add_css_class("ajustes-nota");
+        nota_ventana.set_wrap(true);
+        nota_ventana.set_xalign(0.0);
+        nota_ventana.set_margin_top(14);
+
+        let fila_resolucion = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        fila_resolucion.add_css_class("ajustes-tarjeta");
+        let etiqueta_resolucion = gtk::Label::new(Some("Resolución de pantalla"));
+        etiqueta_resolucion.set_hexpand(true);
+        etiqueta_resolucion.set_halign(gtk::Align::Start);
+        fila_resolucion.append(&etiqueta_resolucion);
+        fila_resolucion.append(&resolucion);
+
+        let pagina_pantalla = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pagina_pantalla.add_css_class("ajustes-pagina");
+        pagina_pantalla.append(&titulo("Pantalla"));
+        pagina_pantalla.append(&confirmar);
+        pagina_pantalla.append(&fila_resolucion);
+        pagina_pantalla.append(&subtitulo("Elige una resolución"));
+        pagina_pantalla.append(&modos);
+        pagina_pantalla.append(&subtitulo("Modo desarrollo"));
+        pagina_pantalla.append(&fila_completa);
+        pagina_pantalla.append(&nota_ventana);
+        pila.add_named(&desplazable(&pagina_pantalla), Some("pantalla"));
+
+        // Barra lateral
+        let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        lateral_caja.add_css_class("ajustes-lateral");
+        let mut lateral = Vec::new();
+        for (pagina, texto, icono) in [
+            (Pagina::Fondo, "Fondo de pantalla", "fondo"),
+            (Pagina::Pantalla, "Pantalla", "pantalla"),
+        ] {
+            let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            fila.append(&crate::iconos::imagen(icono, 16));
+            fila.append(&gtk::Label::new(Some(texto)));
+            let boton = gtk::Button::builder().child(&fila).build();
+            let yo = self.clone();
+            boton.connect_clicked(move |_| yo.ir_a(pagina));
+            lateral_caja.append(&boton);
+            lateral.push((pagina, boton));
+        }
+
+        let todo = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        todo.append(&lateral_caja);
+        todo.append(&pila);
+        ventana.set_child(Some(&todo));
+
+        // Elegir resolución
+        let yo = self.clone();
+        modos.connect_row_activated(move |_, fila| {
+            let modo = fila.widget_name().split_once('x').and_then(|(a, b)| {
+                Some(Modo {
+                    ancho: a.parse().ok()?,
+                    alto: b.parse().ok()?,
+                })
+            });
+            if let Some(modo) = modo {
+                yo.elegir_modo(modo);
+            }
+        });
+        // Pantalla completa
+        let yo = self.clone();
+        completa.connect_active_notify(move |interruptor| {
+            if !yo.i.pintando.get() {
+                yo.i.canal.enviar(&Orden::PantallaCompleta {
+                    activar: interruptor.is_active(),
+                });
+            }
+        });
+
+        Partes {
+            ventana,
+            pila,
+            lateral,
+            vista_previa,
+            color_previa,
+            color_elegido,
+            fondos_kaze,
+            tus_imagenes,
+            titulo_tus_imagenes,
+            colores,
+            fichas: RefCell::new(Vec::new()),
+            resolucion,
+            modos,
+            confirmar,
+            texto_confirmar,
+            fila_completa,
+            completa,
+            nota_ventana,
+        }
+    }
+
+    fn barra_confirmar(&self) -> (gtk::Revealer, gtk::Label) {
+        let caja = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        caja.add_css_class("confirmar");
+        let texto = gtk::Label::new(None);
+        texto.set_hexpand(true);
+        texto.set_xalign(0.0);
+        texto.set_wrap(true);
+        let mantener = gtk::Button::with_label("Mantener cambios");
+        mantener.add_css_class("boton-principal");
+        let revertir = gtk::Button::with_label("Revertir");
+        revertir.add_css_class("boton-secundario");
+        caja.append(&texto);
+        caja.append(&revertir);
+        caja.append(&mantener);
+
+        let yo = self.clone();
+        mantener.connect_clicked(move |_| yo.terminar_confirmacion(false));
+        let yo = self.clone();
+        revertir.connect_clicked(move |_| yo.terminar_confirmacion(true));
+
+        let revelador = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideDown)
+            .child(&caja)
+            .build();
+        (revelador, texto)
+    }
+
+    // ───────────── Fondo ─────────────
+
+    /// Rellena las miniaturas: fondos de Kaze y del sistema, tus imágenes y colores.
+    fn rellenar_fondos(&self) {
+        let partes = self.i.partes.borrow();
+        let Some(partes) = partes.as_ref() else { return };
+        for rejilla in [&partes.fondos_kaze, &partes.tus_imagenes] {
+            while let Some(hijo) = rejilla.first_child() {
+                rejilla.remove(&hijo);
+            }
+        }
+        while let Some(hijo) = partes.colores.first_child() {
+            partes.colores.remove(&hijo);
+        }
+        let mut fichas = Vec::new();
+
+        // El de Kaze primero
+        let kaze = gdk::Texture::from_bytes(&glib::Bytes::from_static(MINI_KAZE)).ok();
+        let mut fondos = vec![(Fondo::Kaze, "Kaze".to_string(), None, kaze)];
+        fondos.extend(
+            fondos_del_sistema()
+                .into_iter()
+                .map(|(nombre, ruta)| (imagen(&ruta), nombre, Some(ruta), None)),
+        );
+        for (indice, (fondo, nombre, ruta, textura)) in fondos.into_iter().enumerate() {
+            let boton = self.ficha_imagen(&fondo, &nombre, ruta, textura);
+            partes.fondos_kaze.attach(&boton, (indice % 3) as i32, (indice / 3) as i32, 1, 1);
+            fichas.push((fondo, boton));
+        }
+
+        let tuyas = tus_imagenes();
+        partes.titulo_tus_imagenes.set_visible(!tuyas.is_empty());
+        for (indice, ruta) in tuyas.into_iter().enumerate() {
+            let fondo = imagen(&ruta);
+            let nombre = ruta.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let boton = self.ficha_imagen(&fondo, &nombre, Some(ruta), None);
+            partes.tus_imagenes.attach(&boton, (indice % 3) as i32, (indice / 3) as i32, 1, 1);
+            fichas.push((fondo, boton));
+        }
+
+        for &(nombre, rojo, verde, azul) in COLORES {
+            let fondo = Fondo::Color { rojo, verde, azul };
+            let muestra = gtk::DrawingArea::new();
+            muestra.set_size_request(46, 46);
+            let (r, g, b) = (rojo as f64 / 255.0, verde as f64 / 255.0, azul as f64 / 255.0);
+            muestra.set_draw_func(move |_, cairo, ancho, alto| {
+                redondeado(cairo, ancho as f64, alto as f64, 8.0);
+                cairo.set_source_rgb(r, g, b);
+                let _ = cairo.fill_preserve();
+                cairo.set_source_rgba(1.0, 1.0, 1.0, 0.10);
+                cairo.set_line_width(1.0);
+                let _ = cairo.stroke();
+            });
+            let boton = gtk::Button::builder().child(&muestra).tooltip_text(nombre).build();
+            boton.add_css_class("ficha");
+            let yo = self.clone();
+            let elegido = fondo.clone();
+            boton.connect_clicked(move |_| yo.elegir_fondo(elegido.clone()));
+            partes.colores.append(&boton);
+            fichas.push((fondo, boton));
+        }
+        partes.fichas.replace(fichas);
+    }
+
+    fn ficha_imagen(&self, fondo: &Fondo, nombre: &str, ruta: Option<PathBuf>, textura: Option<gdk::Texture>) -> gtk::Button {
+        let foto = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .can_shrink(true)
+            .build();
+        if let Some(textura) = textura {
+            foto.set_paintable(Some(&textura));
+        } else if let Some(ruta) = ruta {
+            let debil = foto.downgrade();
+            miniaturas::pedir(ruta, FICHA.0 * 2, FICHA.1 * 2, move |textura| {
+                if let Some(foto) = debil.upgrade() {
+                    foto.set_paintable(Some(&textura));
+                }
+            });
+        }
+        // El tamaño lo marca una caja vacía; la foto va encima y se recorta a ese tamaño
+        let hueco = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        hueco.set_size_request(FICHA.0, FICHA.1);
+        let marco = gtk::Overlay::new();
+        marco.add_css_class("ficha-marco");
+        marco.set_overflow(gtk::Overflow::Hidden);
+        marco.set_child(Some(&hueco));
+        marco.add_overlay(&foto);
+        let boton = gtk::Button::builder().child(&marco).tooltip_text(nombre).build();
+        boton.add_css_class("ficha");
+        let yo = self.clone();
+        let elegido = fondo.clone();
+        boton.connect_clicked(move |_| yo.elegir_fondo(elegido.clone()));
+        boton
+    }
+
+    fn elegir_fondo(&self, fondo: Fondo) {
+        self.i.canal.enviar(&Orden::CambiarFondo { fondo: fondo.clone() });
+        // Lo marcamos ya, sin esperar a que el compositor lo confirme
+        if let Some(info) = self.i.info.borrow_mut().as_mut() {
+            info.fondo = fondo;
+        }
+        self.pintar_info();
+    }
+
+    // ───────────── Pantalla ─────────────
+
+    fn elegir_modo(&self, modo: Modo) {
+        let Some(actual) = self.i.info.borrow().as_ref().map(|i| i.actual) else { return };
+        if modo == actual {
+            return;
+        }
+        // Si ya estábamos confirmando otra, la "anterior" sigue siendo la de antes
+        let anterior = match self.i.confirmando.take() {
+            Some((anterior, reloj)) => {
+                reloj.remove();
+                anterior
+            }
+            None => actual,
+        };
+        self.i.canal.enviar(&Orden::CambiarResolucion { modo });
+        self.i.quedan.set(SEGUNDOS_CONFIRMAR);
+        let yo = self.clone();
+        let reloj = glib::timeout_add_seconds_local(1, move || {
+            let quedan = yo.i.quedan.get().saturating_sub(1);
+            yo.i.quedan.set(quedan);
+            if quedan == 0 {
+                // Se acabó el tiempo: volvemos a la anterior
+                yo.i.confirmando.take();
+                yo.i.canal.enviar(&Orden::CambiarResolucion { modo: anterior });
+                yo.pintar_confirmacion();
+                return glib::ControlFlow::Break;
+            }
+            yo.pintar_confirmacion();
+            glib::ControlFlow::Continue
+        });
+        self.i.confirmando.replace(Some((anterior, reloj)));
+        self.pintar_confirmacion();
+    }
+
+    fn terminar_confirmacion(&self, revertir: bool) {
+        if let Some((anterior, reloj)) = self.i.confirmando.take() {
+            reloj.remove();
+            if revertir {
+                self.i.canal.enviar(&Orden::CambiarResolucion { modo: anterior });
+            }
+        }
+        self.pintar_confirmacion();
+    }
+
+    fn pintar_confirmacion(&self) {
+        let partes = self.i.partes.borrow();
+        let Some(partes) = partes.as_ref() else { return };
+        let confirmando = self.i.confirmando.borrow().is_some();
+        partes.confirmar.set_reveal_child(confirmando);
+        if confirmando {
+            partes.texto_confirmar.set_text(&format!(
+                "¿Mantener esta resolución? Se volverá a la anterior en {} s.",
+                self.i.quedan.get()
+            ));
+        }
+    }
+
+    // ───────────── Pintar lo que cuenta el compositor ─────────────
+
+    fn pintar_info(&self) {
+        let partes = self.i.partes.borrow();
+        let (Some(partes), Some(info)) = (partes.as_ref(), self.i.info.borrow().clone()) else { return };
+        self.i.pintando.set(true);
+
+        // Fondo elegido: su ficha marcada y la vista previa
+        for (fondo, boton) in partes.fichas.borrow().iter() {
+            if *fondo == info.fondo {
+                boton.add_css_class("elegido");
+            } else {
+                boton.remove_css_class("elegido");
+            }
+        }
+        match &info.fondo {
+            Fondo::Kaze => {
+                if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(MINI_KAZE)) {
+                    partes.vista_previa.set_paintable(Some(&textura));
+                }
+                partes.vista_previa.set_visible(true);
+            }
+            Fondo::Imagen { ruta } => {
+                partes.vista_previa.set_visible(true);
+                let debil = partes.vista_previa.downgrade();
+                miniaturas::pedir(PathBuf::from(ruta), 768, 432, move |textura| {
+                    if let Some(foto) = debil.upgrade() {
+                        foto.set_paintable(Some(&textura));
+                    }
+                });
+            }
+            Fondo::Color { rojo, verde, azul } => {
+                partes
+                    .color_elegido
+                    .set((*rojo as f64 / 255.0, *verde as f64 / 255.0, *azul as f64 / 255.0));
+                partes.color_previa.queue_draw();
+                partes.vista_previa.set_visible(false);
+            }
+        }
+
+        // Resoluciones
+        partes
+            .resolucion
+            .set_text(&format!("{} × {}", info.actual.ancho, info.actual.alto));
+        while let Some(fila) = partes.modos.first_child() {
+            partes.modos.remove(&fila);
+        }
+        let recomendada = info.modos.first().copied();
+        for modo in &info.modos {
+            let caja = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let texto = gtk::Label::new(Some(&format!("{} × {}", modo.ancho, modo.alto)));
+            caja.append(&texto);
+            if Some(*modo) == recomendada {
+                let nota = gtk::Label::new(Some("(recomendada)"));
+                nota.add_css_class("ajustes-nota");
+                caja.append(&nota);
+            }
+            let hueco = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            hueco.set_hexpand(true);
+            caja.append(&hueco);
+            if *modo == info.actual {
+                texto.add_css_class("modo-elegido");
+                let check = gtk::Label::new(Some("✓"));
+                check.add_css_class("modo-elegido");
+                caja.append(&check);
+            }
+            let fila = gtk::ListBoxRow::builder().child(&caja).build();
+            fila.set_widget_name(&format!("{}x{}", modo.ancho, modo.alto));
+            partes.modos.append(&fila);
+        }
+
+        // Pantalla completa (solo en modo desarrollo)
+        partes.completa.set_active(info.pantalla_completa);
+        partes.fila_completa.set_visible(info.en_ventana);
+        partes.nota_ventana.set_visible(info.en_ventana);
+        self.i.pintando.set(false);
+    }
+}
+
+// ───────────── Piezas ─────────────
+
+/// Nuestra propia barra de título: logo, nombre y cerrar. Se puede arrastrar.
+fn barra_titulo(ventana: &gtk::Window) -> gtk::WindowHandle {
+    let caja = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    caja.add_css_class("ajustes-titulo");
+    let logo = gtk::Image::builder().pixel_size(16).build();
+    if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)) {
+        logo.set_paintable(Some(&textura));
+    }
+    caja.append(&logo);
+    let nombre = gtk::Label::new(Some("Personalizar"));
+    nombre.set_hexpand(true);
+    nombre.set_halign(gtk::Align::Start);
+    caja.append(&nombre);
+    let cerrar = gtk::Button::with_label("✕");
+    cerrar.add_css_class("ajustes-cerrar");
+    let ventana = ventana.downgrade();
+    cerrar.connect_clicked(move |_| {
+        if let Some(ventana) = ventana.upgrade() {
+            ventana.close();
+        }
+    });
+    caja.append(&cerrar);
+    let asa = gtk::WindowHandle::new();
+    asa.set_child(Some(&caja));
+    asa
+}
+
+fn titulo(texto: &str) -> gtk::Label {
+    let etiqueta = gtk::Label::new(Some(texto));
+    etiqueta.add_css_class("ajustes-h1");
+    etiqueta.set_halign(gtk::Align::Start);
+    etiqueta
+}
+
+fn subtitulo(texto: &str) -> gtk::Label {
+    let etiqueta = gtk::Label::new(Some(texto));
+    etiqueta.add_css_class("ajustes-h2");
+    etiqueta.set_halign(gtk::Align::Start);
+    etiqueta
+}
+
+fn rejilla() -> gtk::Grid {
+    gtk::Grid::builder().column_spacing(10).row_spacing(10).build()
+}
+
+fn desplazable(hijo: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(hijo)
+        .vexpand(true)
+        .build()
+}
+
+fn redondeado(cairo: &gtk::cairo::Context, ancho: f64, alto: f64, radio: f64) {
+    let pi = std::f64::consts::PI;
+    cairo.new_sub_path();
+    cairo.arc(ancho - radio, radio, radio, -pi / 2.0, 0.0);
+    cairo.arc(ancho - radio, alto - radio, radio, 0.0, pi / 2.0);
+    cairo.arc(radio, alto - radio, radio, pi / 2.0, pi);
+    cairo.arc(radio, radio, radio, pi, 3.0 * pi / 2.0);
+    cairo.close_path();
+}
+
+fn imagen(ruta: &Path) -> Fondo {
+    Fondo::Imagen {
+        ruta: ruta.to_string_lossy().to_string(),
+    }
+}
+
+// ───────────── Buscar fondos ─────────────
+
+/// Fondos que trae el sistema (los de KDE, Fedora…). En la caja de desarrollo,
+/// los de Kaze OS están en /run/host.
+fn fondos_del_sistema() -> Vec<(String, PathBuf)> {
+    let mut fondos: Vec<(String, PathBuf)> = Vec::new();
+    let mut vistos = std::collections::HashSet::new();
+    let raices = ["/usr/share", "/run/host/usr/share"];
+    for raiz in raices {
+        // Estilo KDE: /usr/share/wallpapers/<Nombre>/contents/images/<tamaño>.png
+        if let Ok(carpetas) = std::fs::read_dir(Path::new(raiz).join("wallpapers")) {
+            let mut carpetas: Vec<PathBuf> = carpetas.flatten().map(|e| e.path()).collect();
+            carpetas.sort();
+            for carpeta in carpetas {
+                let nombre = carpeta.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                // El de Kaze ya sale el primero
+                if nombre == "KazeOS" || !vistos.insert(nombre.clone()) {
+                    continue;
+                }
+                if let Some(mejor) = mayor_imagen(&carpeta.join("contents/images")) {
+                    fondos.push((nombre, mejor));
+                } else if carpeta.is_file() && miniaturas::es_imagen(&carpeta) {
+                    fondos.push((nombre, carpeta));
+                }
+            }
+        }
+        // Estilo GNOME/Fedora: /usr/share/backgrounds/**/*.png|jpg
+        let mut pendientes = vec![(Path::new(raiz).join("backgrounds"), 0)];
+        while let Some((carpeta, nivel)) = pendientes.pop() {
+            let Ok(entradas) = std::fs::read_dir(&carpeta) else { continue };
+            for entrada in entradas.flatten() {
+                let ruta = entrada.path();
+                if ruta.is_dir() && nivel < 3 {
+                    pendientes.push((ruta, nivel + 1));
+                } else if miniaturas::es_imagen(&ruta) {
+                    let nombre = ruta.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    if vistos.insert(nombre.clone()) {
+                        fondos.push((nombre, ruta));
+                    }
+                }
+            }
+        }
+    }
+    fondos.truncate(30);
+    fondos
+}
+
+/// La imagen más grande de una carpeta (los temas de KDE traen varios tamaños).
+fn mayor_imagen(carpeta: &Path) -> Option<PathBuf> {
+    let entradas = std::fs::read_dir(carpeta).ok()?;
+    entradas
+        .flatten()
+        .map(|e| e.path())
+        .filter(|r| miniaturas::es_imagen(r))
+        .max_by_key(|r| {
+            // "3840x2160.png" → 3840 * 2160
+            r.file_stem()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.split_once('x'))
+                .and_then(|(a, b)| Some(a.parse::<u64>().ok()? * b.parse::<u64>().ok()?))
+                .unwrap_or(0)
+        })
+}
+
+/// Imágenes tuyas: Imágenes, Descargas y Escritorio (las más nuevas primero).
+fn tus_imagenes() -> Vec<PathBuf> {
+    let casa = sistema::casa();
+    let mut carpetas: Vec<PathBuf> = ["PICTURES", "DOWNLOAD", "DESKTOP"]
+        .iter()
+        .filter_map(|tipo| sistema::carpeta_usuario(tipo))
+        .collect();
+    for nombre in ["Imágenes", "Pictures", "Descargas", "Downloads", "Escritorio", "Desktop"] {
+        let carpeta = casa.join(nombre);
+        if !carpetas.contains(&carpeta) {
+            carpetas.push(carpeta);
+        }
+    }
+    let mut imagenes: Vec<(std::time::SystemTime, PathBuf)> = carpetas
+        .iter()
+        .filter_map(|c| std::fs::read_dir(c).ok())
+        .flat_map(|entradas| entradas.flatten())
+        .map(|e| e.path())
+        .filter(|r| miniaturas::es_imagen(r))
+        .filter_map(|r| Some((std::fs::metadata(&r).ok()?.modified().ok()?, r)))
+        .collect();
+    imagenes.sort_by_key(|(fecha, _)| std::cmp::Reverse(*fecha));
+    imagenes.dedup_by(|a, b| a.1 == b.1);
+    imagenes.into_iter().take(18).map(|(_, r)| r).collect()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn elige_la_imagen_mas_grande() {
+        let carpeta = std::env::temp_dir().join(format!("kaze-fondos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&carpeta);
+        std::fs::create_dir_all(&carpeta).unwrap();
+        for nombre in ["1920x1080.png", "3840x2160.png", "1280x720.jpg", "leeme.txt"] {
+            std::fs::write(carpeta.join(nombre), "").unwrap();
+        }
+        assert_eq!(mayor_imagen(&carpeta), Some(carpeta.join("3840x2160.png")));
+        std::fs::remove_dir_all(carpeta).unwrap();
+    }
+}

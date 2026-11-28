@@ -30,6 +30,7 @@ static SIGUIENTE_ID: AtomicU64 = AtomicU64::new(1);
 pub struct Ipc {
     clientes: Vec<UnixStream>,
     ultimo_enviado: String,
+    ultima_pantalla: String,
     /// Ventanas minimizadas y dónde estaban
     pub minimizadas: Vec<(Window, Point<i32, Logical>)>,
 }
@@ -89,6 +90,7 @@ pub fn iniciar(event_loop: &mut EventLoop<Kaze>, nombre_wayland: &str) -> Option
                 manejador.insert_idle(move |kaze: &mut Kaze| {
                     kaze.ipc.clientes.push(para_escribir);
                     kaze.ipc.ultimo_enviado.clear();
+                    kaze.ipc.ultima_pantalla.clear();
                 });
             }
             Ok(PostAction::Continue)
@@ -131,13 +133,19 @@ impl Kaze {
             return;
         }
         let linea = kaze_ipc::a_linea(&Evento::Ventanas { lista: self.lista_ventanas() });
-        if linea == self.ipc.ultimo_enviado {
-            return;
+        if linea != self.ipc.ultimo_enviado {
+            self.ipc
+                .clientes
+                .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
+            self.ipc.ultimo_enviado = linea;
         }
-        self.ipc
-            .clientes
-            .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
-        self.ipc.ultimo_enviado = linea;
+        let linea = kaze_ipc::a_linea(&Evento::Pantalla { info: self.info_pantalla() });
+        if linea != self.ipc.ultima_pantalla {
+            self.ipc
+                .clientes
+                .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
+            self.ipc.ultima_pantalla = linea;
+        }
     }
 
     /// Manda un aviso a todas las shells conectadas (por ejemplo, "abre el menú").
@@ -153,6 +161,9 @@ impl Kaze {
         match orden {
             Orden::PulsarVentana { id } => self.pulsar_ventana(id),
             Orden::CerrarSesion => self.loop_signal.stop(),
+            Orden::CambiarFondo { fondo } => self.poner_fondo(fondo, true),
+            Orden::CambiarResolucion { modo } => self.cambiar_resolucion(modo),
+            Orden::PantallaCompleta { activar } => self.poner_pantalla_completa(activar),
             Orden::CerrarVentana { id } => {
                 if let Some(ventana) = self.buscar_ventana(id)
                     && let Some(toplevel) = ventana.toplevel() {

@@ -106,6 +106,10 @@ pub fn init_winit(
                 );
                 // Con otro tamaño de pantalla, las barras se recolocan
                 smithay::desktop::layer_map_for_output(&output).arrange();
+                // Puede que la ventana esté ahora en otro monitor
+                state.actualizar_modos();
+                // Si la pantalla se ha hecho más pequeña, las ventanas vuelven a caber dentro
+                state.meter_ventanas_en_pantalla();
             }
             WinitEvent::Input(event) => state.process_input_event(event),
             WinitEvent::Redraw => {
@@ -208,11 +212,8 @@ pub fn init_winit(
                     }
 
                     // Al fondo de todo: el fondo de pantalla
-                    if state.fondo.is_none() {
-                        state.fondo = crate::fondo::Fondo::cargar(renderer);
-                    }
-                    if let (Some(fondo), Some(modo)) = (&state.fondo, output.current_mode()) {
-                        elementos.push(KazeElemento::Fondo(fondo.elemento(modo.size, escala_pantalla)));
+                    if let Some(modo) = output.current_mode() {
+                        elementos.extend(state.elementos_fondo(renderer, modo.size, escala_pantalla));
                     }
 
                     damage_tracker

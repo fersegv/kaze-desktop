@@ -14,6 +14,7 @@ mod cierre;
 mod fondo;
 mod handlers;
 mod ipc;
+mod pantalla;
 
 mod grabs;
 mod input;
@@ -34,6 +35,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Abre una ventana en tu escritorio actual donde vivirá Kaze
     crate::winit::init_winit(&mut event_loop, &mut state)?;
+    // El fondo se lee en otro hilo y entra con un fundido
+    state.iniciar_fondos(&mut event_loop);
+    state.actualizar_modos();
 
     // Las apps que lancemos desde aquí se conectarán a Kaze y no a tu escritorio actual
     unsafe { std::env::set_var("WAYLAND_DISPLAY", &state.socket_name) };

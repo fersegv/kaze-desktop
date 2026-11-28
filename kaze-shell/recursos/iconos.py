@@ -1,0 +1,105 @@
+# Iconos de línea propios de Kaze (24 unidades de rejilla, dibujados a 128 px y reducidos a 32).
+# Para regenerarlos: python3 iconos.py   (necesita Pillow: pip install pillow)
+from PIL import Image, ImageDraw
+import math, os
+S=128; U=S/24; W=int(2.0*U+0.5)  # grosor de línea: 2 unidades
+C=(236,236,240,255)
+def lienzo():
+    im=Image.new("RGBA",(S,S),(0,0,0,0)); return im, ImageDraw.Draw(im)
+def p(x,y): return (x*U,y*U)
+def linea(d,pts): 
+    d.line([p(*q) for q in pts],fill=C,width=W,joint="curve")
+    for q in (pts[0],pts[-1]):
+        x,y=p(*q); r=W/2; d.ellipse((x-r,y-r,x+r,y+r),fill=C)
+def caja(d,x0,y0,x1,y1,r=2):
+    d.rounded_rectangle((x0*U,y0*U,x1*U,y1*U),r*U,outline=C,width=W)
+def circulo(d,cx,cy,r,relleno=False):
+    b=(p(cx-r,cy-r)+p(cx+r,cy+r))
+    if relleno: d.ellipse(b,fill=C)
+    else: d.ellipse(b,outline=C,width=W)
+def arco(d,cx,cy,r,a0,a1):
+    d.arc(p(cx-r,cy-r)+p(cx+r,cy+r),a0,a1,fill=C,width=W)
+iconos={}
+def icono(f):
+    iconos[f.__name__]=f; return f
+
+@icono
+def ver(d):
+    for x,y in [(4,4),(13.5,4),(4,13.5),(13.5,13.5)]: caja(d,x,y,x+6.5,y+6.5,1.5)
+@icono
+def ordenar(d):
+    linea(d,[(4,6),(13,6)]); linea(d,[(4,12),(10,12)]); linea(d,[(4,18),(7,18)])
+    linea(d,[(17.5,5),(17.5,19)]); linea(d,[(14.5,16),(17.5,19),(20.5,16)])
+@icono
+def actualizar(d):
+    arco(d,12,12,7.5,60,330)
+    a=math.radians(330); ex,ey=12+7.5*math.cos(a),12+7.5*math.sin(a)
+    tx,ty=-math.sin(a),math.cos(a); nx,ny=-ty,tx
+    punta=(ex+tx*1.2+nx*0.0,ey+ty*1.2); bx,by=ex-tx*3.2,ey-ty*3.2
+    d.polygon([p(*punta),p(bx+nx*3.6,by+ny*3.6),p(bx-nx*3.6,by-ny*3.6)],fill=C)
+@icono
+def pegar(d):
+    caja(d,5,5,19,21,2); d.rounded_rectangle(p(8.5,3)+p(15.5,7),1.2*U,fill=(0,0,0,0),outline=C,width=W)
+    linea(d,[(9,12),(15,12)]); linea(d,[(9,16),(13,16)])
+@icono
+def nuevo(d):
+    linea(d,[(12,5),(12,19)]); linea(d,[(5,12),(19,12)])
+@icono
+def terminal(d):
+    caja(d,3,4.5,21,19.5,2.5); linea(d,[(7,9.5),(10,12),(7,14.5)]); linea(d,[(12.5,15),(17,15)])
+def carpeta_base(d):
+    d.line([p(3,7),p(3,18)],fill=C,width=W)
+    linea(d,[(3,18),(3,6.5),(4,5.5),(9,5.5),(11,7.5),(20,7.5),(21,8.5),(21,18),(20,19),(4,19),(3,18)])
+@icono
+def carpeta(d):
+    carpeta_base(d)
+@icono
+def carpeta_nueva(d):
+    carpeta_base(d); linea(d,[(12,10.5),(12,16.5)]); linea(d,[(9,13.5),(15,13.5)])
+@icono
+def documento(d):
+    linea(d,[(14,3),(6,3),(5,4),(5,20),(6,21),(18,21),(19,20),(19,8),(14,3)])
+    linea(d,[(14,3),(14,8),(19,8)]); linea(d,[(8.5,13),(15.5,13)]); linea(d,[(8.5,17),(13.5,17)])
+@icono
+def pantalla(d):
+    caja(d,3,4,21,16,2); linea(d,[(12,16),(12,20)]); linea(d,[(8,20),(16,20)])
+@icono
+def personalizar(d):
+    # Pincel: mango en diagonal y la punta
+    linea(d,[(20,4),(13.5,10.5)])
+    capa=Image.new("RGBA",(S,S),(0,0,0,0)); dc=ImageDraw.Draw(capa)
+    dc.ellipse((S/2-3.2*U,S/2-5.6*U,S/2+3.2*U,S/2+5.6*U),fill=C)
+    capa=capa.rotate(45,resample=Image.BICUBIC)
+    lienzo_=d._image
+    lienzo_.alpha_composite(capa,(int(-3.6*U),int(3.6*U)))
+    linea(d,[(14.5,9.5),(11,13)])
+@icono
+def fondo(d):
+    caja(d,3,4,21,20,2.5); linea(d,[(4,18),(9.5,12),(13.5,16),(16,13.5),(20.5,18)]); circulo(d,15.5,8.5,1.6,True)
+@icono
+def abrir(d):
+    linea(d,[(10,4),(5,4),(4,5),(4,19),(5,20),(19,20),(20,19),(20,14)]); linea(d,[(13,4),(20,4),(20,11)]); linea(d,[(20,4),(11,13)])
+@icono
+def cortar(d):
+    circulo(d,6.5,17,3); circulo(d,17.5,17,3); linea(d,[(8.7,14.8),(18,3.5)]); linea(d,[(15.3,14.8),(6,3.5)])
+@icono
+def copiar(d):
+    caja(d,8,8,20,20,2); linea(d,[(16,5),(16,4.5),(15,4),(5,4),(4,5),(4,15),(5,16),(5.5,16)])
+@icono
+def renombrar(d):
+    linea(d,[(4,20),(4.5,16),(15.5,5),(19,8.5),(8,19.5),(4,20)]); linea(d,[(13,7.5),(16.5,11)])
+@icono
+def eliminar(d):
+    linea(d,[(3.5,6.5),(20.5,6.5)]); linea(d,[(9,6.5),(9,4),(15,4),(15,6.5)])
+    linea(d,[(5.5,6.5),(6.5,20),(7.5,21),(16.5,21),(17.5,20),(18.5,6.5)]); linea(d,[(10,10.5),(10,17)]); linea(d,[(14,10.5),(14,17)])
+@icono
+def copiar_ruta(d):
+    linea(d,[(10,14),(14,10)])
+    linea(d,[(11,7),(13,5),(15.5,4.5),(18,5),(19.5,6.5),(19.5,9),(17,11.5)])
+    linea(d,[(13,17),(11,19),(8.5,19.5),(6,19),(4.5,17.5),(4.5,15),(7,12.5)])
+
+out=os.path.join(os.path.dirname(os.path.abspath(__file__)),"iconos")
+for n,f in iconos.items():
+    im,d=lienzo(); f(d)
+    im.resize((32,32),Image.LANCZOS).save(os.path.join(out,f"{n}.png"))
+print("Iconos:", ", ".join(iconos))

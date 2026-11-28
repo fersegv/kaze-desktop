@@ -90,11 +90,12 @@ impl Kaze {
                         self.space.elements().for_each(|window| {
                             window.toplevel().unwrap().send_pending_configure();
                         });
+                    } else if let Some(escritorio) = self.escritorio_bajo(pointer.current_location()) {
+                        // Clic en el escritorio: él recibe el teclado (Supr, F2, Ctrl+A…)
+                        self.desactivar_ventanas();
+                        keyboard.set_focus(self, Some(escritorio), serial);
                     } else {
-                        self.space.elements().for_each(|window| {
-                            window.set_activated(false);
-                            window.toplevel().unwrap().send_pending_configure();
-                        });
+                        self.desactivar_ventanas();
                         keyboard.set_focus(self, Option::<WlSurface>::None, serial);
                     }
                 };
