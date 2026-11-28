@@ -5,9 +5,10 @@
 //! - Fondo: los de Kaze y los del sistema, tus imágenes (Imágenes, Descargas,
 //!   Escritorio) y colores lisos. Se aplica al momento, con un fundido.
 //! - Colores: modo oscuro o claro. Cambia todo Kaze a la vez (barra, menús, apps…).
-//! - Pantalla: elige resolución; si no la confirmas en 15 segundos, vuelve a la
-//!   anterior (por si la pantalla se queda en negro). En modo desarrollo, también
-//!   pantalla completa.
+//! - Pantalla: escala (100 %, 125 %…) y resolución; si no confirmas la resolución en
+//!   15 segundos, vuelve a la anterior (por si la pantalla se queda en negro). En modo
+//!   desarrollo, también pantalla completa.
+//! - Ratón y touchpad: velocidad, tocar para hacer clic, desplazamiento natural…
 
 use std::{
     cell::{Cell, RefCell},
@@ -16,7 +17,7 @@ use std::{
 };
 
 use gtk::{gdk, glib, prelude::*};
-use kaze_ipc::{Fondo, InfoPantalla, Modo, Orden};
+use kaze_ipc::{Entrada, Fondo, InfoPantalla, Modo, Orden};
 
 use kaze_ui::{miniaturas, sistema, tema::Tema};
 
@@ -60,6 +61,7 @@ pub enum Pagina {
     Fondo,
     Colores,
     Pantalla,
+    Raton,
 }
 
 #[derive(Clone)]
@@ -100,6 +102,8 @@ struct Partes {
     fila_completa: gtk::Box,
     completa: gtk::Switch,
     nota_ventana: gtk::Label,
+    escalas: Vec<(f64, gtk::Button)>,
+    nota_raton: gtk::Label,
 }
 
 impl Personalizar {
@@ -152,6 +156,7 @@ impl Personalizar {
             Pagina::Fondo => "fondo",
             Pagina::Colores => "colores",
             Pagina::Pantalla => "pantalla",
+            Pagina::Raton => "raton",
         });
         for (cual, boton) in &partes.lateral {
             if *cual == pagina {
@@ -287,10 +292,39 @@ impl Personalizar {
         fila_resolucion.append(&etiqueta_resolucion);
         fila_resolucion.append(&resolucion);
 
+        // Escala: lo grande que se ve todo (como en Windows)
+        let fila_escalas = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        fila_escalas.add_css_class("ajustes-opciones");
+        let mut escalas = Vec::new();
+        for escala in kaze_ipc::ESCALAS {
+            let texto = format!("{} %", (escala * 100.0).round());
+            let boton = gtk::Button::with_label(&texto);
+            boton.add_css_class("ajustes-opcion");
+            let yo = self.clone();
+            boton.connect_clicked(move |_| {
+                if !yo.i.pintando.get() {
+                    yo.i.canal.enviar(&Orden::CambiarEscala { escala });
+                }
+            });
+            fila_escalas.append(&boton);
+            escalas.push((escala, boton));
+        }
+        let nota_escala = gtk::Label::new(Some(
+            "Hace más grandes el texto, las apps y todo lo demás. En pantallas 2K y 4K, prueba 125 % o 150 %.",
+        ));
+        nota_escala.add_css_class("ajustes-nota");
+        nota_escala.set_wrap(true);
+        nota_escala.set_xalign(0.0);
+        nota_escala.set_margin_top(8);
+
         let pagina_pantalla = gtk::Box::new(gtk::Orientation::Vertical, 0);
         pagina_pantalla.add_css_class("ajustes-pagina");
         pagina_pantalla.append(&titulo("Pantalla"));
         pagina_pantalla.append(&confirmar);
+        pagina_pantalla.append(&subtitulo("Escala"));
+        pagina_pantalla.append(&fila_escalas);
+        pagina_pantalla.append(&nota_escala);
+        pagina_pantalla.append(&subtitulo("Resolución"));
         pagina_pantalla.append(&fila_resolucion);
         pagina_pantalla.append(&subtitulo("Elige una resolución"));
         pagina_pantalla.append(&modos);
@@ -298,6 +332,10 @@ impl Personalizar {
         pagina_pantalla.append(&fila_completa);
         pagina_pantalla.append(&nota_ventana);
         pila.add_named(&desplazable(&pagina_pantalla), Some("pantalla"));
+
+        // Página Ratón y touchpad
+        let (pagina_raton, nota_raton) = self.pagina_raton();
+        pila.add_named(&desplazable(&pagina_raton), Some("raton"));
 
         // Barra lateral
         let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -307,6 +345,7 @@ impl Personalizar {
             (Pagina::Fondo, "Fondo de pantalla", "fondo"),
             (Pagina::Colores, "Colores", "tema"),
             (Pagina::Pantalla, "Pantalla", "pantalla"),
+            (Pagina::Raton, "Ratón y touchpad", "raton"),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             fila.append(&kaze_ui::iconos::imagen(icono, 16));
@@ -366,7 +405,101 @@ impl Personalizar {
             fila_completa,
             completa,
             nota_ventana,
+            escalas,
+            nota_raton,
         }
+    }
+
+    /// La página de ratón y touchpad. Cada cambio se manda al momento al compositor
+    /// (que lo guarda en `~/.config/kaze/entrada.json` y lo aplica).
+    fn pagina_raton(&self) -> (gtk::Box, gtk::Label) {
+        let entrada = Rc::new(RefCell::new(entrada_guardada()));
+        let pagina = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pagina.add_css_class("ajustes-pagina");
+        pagina.append(&titulo("Ratón y touchpad"));
+
+        let nota = gtk::Label::new(Some(
+            "Kaze está en modo desarrollo: el ratón lo maneja tu escritorio actual. \
+             Estos ajustes se guardan y se aplicarán en la sesión real de Kaze.",
+        ));
+        nota.add_css_class("ajustes-nota");
+        nota.set_wrap(true);
+        nota.set_xalign(0.0);
+        nota.set_margin_bottom(10);
+        pagina.append(&nota);
+
+        // Cada ajuste: cómo se lee y cómo se cambia dentro de `Entrada`
+        let mandar = {
+            let yo = self.clone();
+            let entrada = entrada.clone();
+            Rc::new(move || {
+                yo.i.canal.enviar(&Orden::CambiarEntrada {
+                    entrada: entrada.borrow().clone(),
+                });
+            })
+        };
+        let deslizador = |nombre: &str, valor: f64, cambiar: fn(&mut Entrada, f64)| {
+            let (fila, escala) = fila_deslizador(nombre, valor);
+            let (entrada, mandar) = (entrada.clone(), mandar.clone());
+            escala.connect_value_changed(move |escala| {
+                cambiar(&mut entrada.borrow_mut(), escala.value());
+                mandar();
+            });
+            fila
+        };
+        let interruptor = |nombre: &str, detalle: &str, valor: bool, cambiar: fn(&mut Entrada, bool)| {
+            let (fila, boton) = fila_interruptor(nombre, detalle, valor);
+            let (entrada, mandar) = (entrada.clone(), mandar.clone());
+            boton.connect_active_notify(move |boton| {
+                cambiar(&mut entrada.borrow_mut(), boton.is_active());
+                mandar();
+            });
+            fila
+        };
+        let actual = entrada.borrow().clone();
+
+        pagina.append(&subtitulo("Ratón"));
+        pagina.append(&deslizador("Velocidad del puntero", actual.velocidad_raton, |e, v| e.velocidad_raton = v));
+        pagina.append(&interruptor(
+            "Mejorar la precisión del puntero",
+            "El puntero va más lejos si mueves el ratón deprisa. Desactívalo para jugar.",
+            actual.aceleracion_raton,
+            |e, v| e.aceleracion_raton = v,
+        ));
+        pagina.append(&interruptor(
+            "Desplazamiento natural",
+            "La rueda mueve el contenido al revés, como en un móvil.",
+            actual.natural_raton,
+            |e, v| e.natural_raton = v,
+        ));
+        pagina.append(&interruptor(
+            "Botón principal a la derecha",
+            "Para zurdos: se intercambian los botones izquierdo y derecho.",
+            actual.zurdo,
+            |e, v| e.zurdo = v,
+        ));
+
+        pagina.append(&subtitulo("Touchpad"));
+        pagina.append(&deslizador("Velocidad del puntero", actual.velocidad_touchpad, |e, v| e.velocidad_touchpad = v));
+        pagina.append(&interruptor(
+            "Tocar para hacer clic",
+            "Un toque con un dedo es un clic; con dos, el clic derecho.",
+            actual.toque_para_clic,
+            |e, v| e.toque_para_clic = v,
+        ));
+        pagina.append(&interruptor(
+            "Desplazamiento natural",
+            "Desliza dos dedos y el contenido se mueve con ellos, como en un móvil.",
+            actual.natural_touchpad,
+            |e, v| e.natural_touchpad = v,
+        ));
+        pagina.append(&interruptor(
+            "Desactivar mientras escribes",
+            "Evita clics sin querer con la palma de la mano.",
+            actual.ignorar_al_escribir,
+            |e, v| e.ignorar_al_escribir = v,
+        ));
+        (pagina, nota)
     }
 
     /// Una tarjeta para elegir modo: un escritorio en miniatura con ese tema.
@@ -704,6 +837,16 @@ impl Personalizar {
             partes.modos.append(&fila);
         }
 
+        // Escala
+        for (escala, boton) in &partes.escalas {
+            if (escala - info.escala).abs() < 0.01 {
+                boton.add_css_class("elegida");
+            } else {
+                boton.remove_css_class("elegida");
+            }
+        }
+        partes.nota_raton.set_visible(info.en_ventana);
+
         // Pantalla completa (solo en modo desarrollo)
         partes.completa.set_active(info.pantalla_completa);
         partes.fila_completa.set_visible(info.en_ventana);
@@ -713,6 +856,57 @@ impl Personalizar {
 }
 
 // ───────────── Piezas ─────────────
+
+/// Los ajustes de ratón y touchpad guardados (los mismos que lee el compositor).
+fn entrada_guardada() -> Entrada {
+    std::fs::read_to_string(sistema::carpeta_config().join("entrada.json"))
+        .ok()
+        .and_then(|texto| serde_json::from_str(&texto).ok())
+        .unwrap_or_default()
+}
+
+/// Una tarjeta con un nombre, una explicación y un interruptor.
+fn fila_interruptor(nombre: &str, detalle: &str, activo: bool) -> (gtk::Box, gtk::Switch) {
+    let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    fila.add_css_class("ajustes-tarjeta");
+    let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    textos.set_hexpand(true);
+    let titulo = gtk::Label::new(Some(nombre));
+    titulo.set_halign(gtk::Align::Start);
+    let explicacion = gtk::Label::new(Some(detalle));
+    explicacion.add_css_class("ajustes-nota");
+    explicacion.set_halign(gtk::Align::Start);
+    explicacion.set_wrap(true);
+    explicacion.set_xalign(0.0);
+    textos.append(&titulo);
+    textos.append(&explicacion);
+    let interruptor = gtk::Switch::builder().valign(gtk::Align::Center).active(activo).build();
+    fila.append(&textos);
+    fila.append(&interruptor);
+    (fila, interruptor)
+}
+
+/// Una tarjeta con un deslizador de "Lento" a "Rápido" (de -1 a 1).
+fn fila_deslizador(nombre: &str, valor: f64) -> (gtk::Box, gtk::Scale) {
+    let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    fila.add_css_class("ajustes-tarjeta");
+    let titulo = gtk::Label::new(Some(nombre));
+    titulo.set_halign(gtk::Align::Start);
+    titulo.set_hexpand(true);
+    let lento = gtk::Label::new(Some("Lento"));
+    lento.add_css_class("ajustes-nota");
+    let rapido = gtk::Label::new(Some("Rápido"));
+    rapido.add_css_class("ajustes-nota");
+    let escala = gtk::Scale::with_range(gtk::Orientation::Horizontal, -1.0, 1.0, 0.05);
+    escala.set_draw_value(false);
+    escala.set_value(valor);
+    escala.set_size_request(220, -1);
+    fila.append(&titulo);
+    fila.append(&lento);
+    fila.append(&escala);
+    fila.append(&rapido);
+    (fila, escala)
+}
 
 fn titulo(texto: &str) -> gtk::Label {
     let etiqueta = gtk::Label::new(Some(texto));

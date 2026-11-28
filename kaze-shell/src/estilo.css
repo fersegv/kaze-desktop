@@ -642,3 +642,36 @@ window.centro-ventana {
 .centro-boton-pie {
   margin: 10px 4px 0 4px;
 }
+
+/* Opciones en fila (por ejemplo, la escala de la pantalla) */
+.ajustes-opciones {
+  margin-top: 4px;
+}
+
+.ajustes-opcion {
+  background: alpha(@kaze_texto, 0.06);
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 8px 14px;
+  color: @kaze_texto;
+  font-feature-settings: "tnum";
+}
+
+.ajustes-opcion:hover {
+  background: alpha(@kaze_texto, 0.10);
+}
+
+.ajustes-opcion.elegida {
+  background: @kaze_acento;
+  color: @kaze_texto_acento;
+  border-color: transparent;
+}
+
+.ajustes-tarjeta scale {
+  margin: 0 4px;
+}
+
+.ajustes-tarjeta + .ajustes-tarjeta {
+  margin-top: 6px;
+}

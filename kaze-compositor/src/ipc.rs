@@ -158,12 +158,15 @@ impl Kaze {
 
     /// Hace lo que pide la shell.
     fn obedecer(&mut self, orden: Orden) {
+        self.pedir_fotograma();
         match orden {
             Orden::PulsarVentana { id } => self.pulsar_ventana(id),
             Orden::CerrarSesion => self.loop_signal.stop(),
             Orden::CambiarFondo { fondo } => self.poner_fondo(fondo, true),
             Orden::CambiarResolucion { modo } => self.cambiar_resolucion(modo),
             Orden::PantallaCompleta { activar } => self.poner_pantalla_completa(activar),
+            Orden::CambiarEscala { escala } => self.cambiar_escala(escala),
+            Orden::CambiarEntrada { entrada } => self.cambiar_entrada(entrada),
             Orden::CambiarTema { tema } => self.cambiar_tema(tema),
             Orden::CerrarVentana { id } => {
                 if let Some(ventana) = self.buscar_ventana(id)

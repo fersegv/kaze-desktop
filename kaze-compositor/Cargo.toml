@@ -10,10 +10,29 @@ tracing-subscriber = { version = "0.3.16", features = ["env-filter"] }
 bitflags = "2.2.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 kaze-ipc = { version = "0.1.0", path = "../kaze-ipc" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
+xcursor = "0.3.3"
 
 [dependencies.smithay]
 git = "https://github.com/Smithay/smithay"
 rev = "46643d204d61eef18bfb17faa814559af70504ed"
 default-features = false
-features = ["backend_winit", "wayland_frontend", "desktop"]
+# backend_winit: Kaze dentro de una ventana (desarrollo)
+# backend_drm/gbm/udev/libinput/session_libseat: la sesión real sobre la tarjeta gráfica
+features = [
+    "backend_winit",
+    "backend_drm",
+    "backend_gbm",
+    "backend_udev",
+    "backend_libinput",
+    "backend_session_libseat",
+    "renderer_gl",
+    "wayland_frontend",
+    "desktop",
+]
+
+[dependencies.smithay-drm-extras]
+git = "https://github.com/Smithay/smithay"
+rev = "46643d204d61eef18bfb17faa814559af70504ed"
+default-features = false

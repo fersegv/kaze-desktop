@@ -42,7 +42,7 @@ El prompt cambiará: eso significa que estás dentro.
 
 **3. Instala las herramientas** (solo la primera vez)
 ```bash
-sudo dnf install -y rust cargo gcc git foot libxkbcommon-devel wayland-devel mesa-libEGL-devel gtk4-devel gtk4-layer-shell-devel
+sudo dnf install -y rust cargo gcc git foot libxkbcommon-devel wayland-devel mesa-libEGL-devel gtk4-devel gtk4-layer-shell-devel systemd-devel libinput-devel libseat-devel mesa-libgbm-devel libdrm-devel
 ```
 
 **4. Descarga el proyecto**
@@ -55,8 +55,9 @@ cd kaze-desktop
 ```bash
 ./kaze.sh
 ```
-(Compila el compositor y la barra, y arranca Kaze. La barra se abre sola.)
-La primera vez tarda unos minutos porque descarga y compila todo. Las siguientes, segundos.
+(Compila el compositor y la barra en versión optimizada y arranca Kaze. La barra se abre sola.)
+La primera vez tarda unos minutos porque descarga y compila todo. Las siguientes, bastante menos.
+Con `./kaze.sh --debug` compila más rápido (pero Kaze va más lento); con `./kaze.sh --compilar` solo compila.
 
 Se abrirá **una ventana con fondo casi negro y una terminal dentro**. Ese es tu compositor funcionando. La terminal no la dibuja KDE: la dibuja Kaze.
 
@@ -68,7 +69,17 @@ Se abrirá **una ventana con fondo casi negro y una terminal dentro**. Ese es tu
   ```
   El nombre exacto (`wayland-1`) sale en la terminal al arrancar Kaze: `🌬 Kaze está en marcha en "wayland-1"`.
 
-**Para cerrar Kaze**, cierra su ventana.
+**Para cerrar Kaze**, cierra su ventana (o Ctrl+Alt+Retroceso).
+
+### Kaze como escritorio de verdad (sesión real)
+
+Kaze también puede arrancar directamente sobre la tarjeta gráfica, sin KDE debajo:
+
+1. Kaze OS tiene que estar al día (trae la sesión "Kaze" en la pantalla de inicio): `sudo bootc upgrade` y reinicia.
+2. Compila con `./kaze.sh --compilar` (dentro de la caja).
+3. Cierra sesión y, en la pantalla de inicio de sesión, elige **Kaze** (abajo a la izquierda, donde pone "Plasma") y entra.
+
+Usa lo último que hayas compilado en `~/kaze-desktop`. Si algo va mal, vuelves al inicio de sesión: lo que pasó queda en `~/.local/state/kaze/sesion.log`. Para salir: Inicio/Apagado → Cerrar sesión, o **Ctrl+Alt+Retroceso**. **Ctrl+Alt+F1…F12** cambia a otra terminal. Aún no hay XWayland: las apps que solo funcionan con X11 no abren todavía.
 
 **Para volver otro día**, solo necesitas:
 ```bash
@@ -87,6 +98,8 @@ Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 
 | Acción | Sesión real | En ventana (desarrollo) |
 |---|---|---|
 | Menú inicio | Windows (sola) | Ctrl+Alt+Espacio |
+| Salir de Kaze | Ctrl+Alt+Retroceso | Ctrl+Alt+Retroceso |
+| Cambiar de terminal | Ctrl+Alt+F1…F12 | — |
 | Centro de control (wifi, sonido…) | Win+A | Ctrl+Alt+A |
 | Cambiar de ventana (con miniaturas) | Alt+Tab · Alt+Mayús+Tab | Ctrl+Alt+Tab (suelta Alt para elegir) |
 | Cancelar el selector | Esc | Esc |
@@ -173,13 +186,17 @@ Para editar código dentro de la VM: `kate archivo.rs` (el editor de KDE) o inst
 kaze-compositor/src/
 ├── main.rs        → arranque: crea Kaze, abre la ventana y lanza la primera app
 ├── state.rs       → el "estado" de Kaze: ventanas abiertas, teclado, ratón…
-├── winit.rs       → modo desarrollo: Kaze dentro de una ventana, y aquí se dibuja cada fotograma
+├── winit.rs       → modo desarrollo: Kaze dentro de una ventana
 ├── input.rs       → qué pasa al pulsar teclas, mover el ratón o hacer clic
 ├── animacion.rs   → física de muelle y animación de apertura de ventanas
 ├── cierre.rs      → animación de cierre (la "foto de despedida")
 ├── atajos.rs      → atajos de teclado, Alt+Tab y colocar ventanas
 ├── fondo.rs       → el fondo de pantalla: imagen o color, fundido al cambiar y se guarda en ~/.config/kaze/fondo.json
-├── pantalla.rs    → resoluciones y pantalla completa
+├── pantalla.rs    → resoluciones, escala (100 %, 125 %…) y pantalla completa
+├── render.rs      → qué se pinta en cada pantalla y cuándo (solo cuando algo cambia)
+├── sesion.rs      → la sesión real: tarjeta gráfica, monitores, vblank, teclado, ratón y touchpad
+├── cursor.rs      → el puntero del ratón (tema del sistema o nuestra flecha)
+├── gpu.rs         → las apps comparten su imagen en la GPU (dmabuf) y escalado fraccionado
 ├── ipc.rs         → el canal con la shell (ventanas, pantalla, fondo)
 ├── arrastre.rs    → arrastrar ventanas: levantar, encajar al borde y aterrizar
 ├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
@@ -193,7 +210,7 @@ kaze-shell/src/
 ├── menu.rs            → menú inicio con buscador
 ├── apps.rs            → lector de apps instaladas (.desktop), apps de Kaze y buscador
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
-├── personalizar.rs    → Configuración: fondo de pantalla, colores (claro/oscuro) y pantalla
+├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro), pantalla (escala y resolución), ratón y touchpad
 ├── centro/mod.rs      → el centro de control: mosaicos, volumen, brillo, listas de wifi/bluetooth/sonido, apagar
 ├── centro/servicios.rs → cómo se habla con el wifi, bluetooth, sonido, brillo, batería…
 ├── ipc.rs             → conexión con el compositor
@@ -244,7 +261,10 @@ kaze-ui/
 - [x] **4d. Escritorio y clic derecho**: iconos de tu carpeta Escritorio (con miniaturas de fotos y accesos directos `.desktop`), selección con rectángulo, arrastrar iconos, renombrar, copiar/cortar/pegar, papelera; menú de click derecho propio con submenús e iconos propios; ventana **Personalizar** con fondos (los de Kaze, del sistema, tus imágenes y colores, con fundido) y **resolución** con confirmación de 15 s (`escritorio.rs`, `menu_contextual.rs`, `personalizar.rs`)
 - [ ] **4e. Notificaciones, pantalla de bloqueo**
 - [x] **5. Centro de control**: wifi, Bluetooth, modo avión, modo oscuro, ahorro de energía, sonido (salida y micrófono), brillo, batería y apagar (`kaze-shell/src/centro/`)
-- [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana
+- [x] **6a. Rendimiento**: se pinta solo cuando algo cambia (en reposo, la CPU no hace nada), versión optimizada por defecto, imágenes de las apps directamente en la GPU (dmabuf) (`render.rs`, `gpu.rs`)
+- [x] **6b. Sesión real** (primera versión): Kaze sobre la tarjeta gráfica, al ritmo del monitor, varios monitores lado a lado con conexión en caliente, puntero propio, cambio de terminal, por software si no hay aceleración; sesión "Kaze" en el inicio de sesión (`sesion.rs`)
+- [x] **6c. Escala** 100–250 % con escalado fraccionado, y **ratón y touchpad** (velocidad, tocar para clic, desplazamiento natural, zurdos…) en Configuración
+- [ ] **6d. Juegos y apps X11**: XWayland, bloquear el ratón en juegos, compartir pantalla (portal)
 - [x] **7a. Kaze Archivos**: explorador propio con lateral, ruta con migas, buscador, vistas de iconos y lista (ordenable por columnas), miniaturas, copiar/cortar/pegar, arrastrar y soltar, renombrar, papelera con restaurar, comprimir y extraer, propiedades (`kaze-archivos`)
 - [x] **7b. Configuración**: fondo de pantalla, **modo claro y oscuro** para todo Kaze, y pantalla (`personalizar.rs`, `kaze-ui/src/tema.rs`)
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, bienvenida, visor de fotos, editor de texto

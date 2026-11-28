@@ -44,6 +44,8 @@ impl CompositorHandler for Kaze {
         xdg_shell::handle_commit(&mut self.popups, &self.space, surface);
         resize_grab::handle_commit(&mut self.space, surface);
         self.commit_capa(surface);
+        // Algo ha cambiado en pantalla: hay que pintar
+        self.pedir_fotograma();
     }
 }
 

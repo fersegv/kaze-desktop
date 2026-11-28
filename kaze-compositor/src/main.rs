@@ -11,10 +11,14 @@ mod animacion;
 mod arrastre;
 mod atajos;
 mod cierre;
+mod cursor;
 mod fondo;
+mod gpu;
 mod handlers;
 mod ipc;
 mod pantalla;
+mod render;
+mod sesion;
 
 mod grabs;
 mod input;
@@ -33,30 +37,72 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut state = Kaze::new(&mut event_loop, display);
 
-    // Abre una ventana en tu escritorio actual donde vivirá Kaze
-    crate::winit::init_winit(&mut event_loop, &mut state)?;
+    // ¿Sesión real (sobre la tarjeta gráfica) o dentro de una ventana de tu escritorio?
+    let sesion_real = sesion::pedida();
+    if sesion_real {
+        if let Err(error) = sesion::iniciar(&mut event_loop, &mut state) {
+            eprintln!("Kaze: no se pudo arrancar la sesión: {error}");
+            std::process::exit(1);
+        }
+    } else {
+        crate::winit::init_winit(&mut event_loop, &mut state)?;
+    }
     // El fondo se lee en otro hilo y entra con un fundido
     state.iniciar_fondos(&mut event_loop);
     state.actualizar_modos();
 
     // Las apps que lancemos desde aquí se conectarán a Kaze y no a tu escritorio actual
     unsafe { std::env::set_var("WAYLAND_DISPLAY", &state.socket_name) };
+    if sesion_real {
+        anunciar_sesion();
+    }
 
     // Canal para hablar con la shell; le pasamos su ruta en KAZE_IPC
     if let Some(ruta) = ipc::iniciar(&mut event_loop, &state.socket_name.to_string_lossy()) {
         unsafe { std::env::set_var(kaze_ipc::VARIABLE_SOCKET, ruta) };
     }
 
-    // Arranca la barra de tareas (kaze-shell) y una app de prueba
+    // Arranca la barra de tareas (kaze-shell) y, en desarrollo, una app de prueba
     lanzar_shell();
-    spawn_client();
+    if !sesion_real {
+        spawn_client();
+    }
 
     println!("🌬  Kaze está en marcha en {:?}", state.socket_name);
+    state.pedir_fotograma();
 
     // El bucle principal: Kaze se queda aquí atendiendo apps, teclado y ratón
     event_loop.run(None, &mut state, move |_| {})?;
 
     Ok(())
+}
+
+/// En la sesión real, le contamos al resto del sistema (portales, apps de Flatpak,
+/// servicios del usuario…) que el escritorio es Kaze y dónde está.
+fn anunciar_sesion() {
+    unsafe {
+        std::env::set_var("XDG_CURRENT_DESKTOP", "Kaze");
+        std::env::set_var("XDG_SESSION_DESKTOP", "kaze");
+        std::env::set_var("XDG_SESSION_TYPE", "wayland");
+        // Que las apps usen Wayland siempre que puedan (aún no hay XWayland)
+        std::env::set_var("MOZ_ENABLE_WAYLAND", "1");
+        std::env::set_var("QT_QPA_PLATFORM", "wayland;xcb");
+        std::env::set_var("ELECTRON_OZONE_PLATFORM_HINT", "auto");
+        std::env::set_var("SDL_VIDEODRIVER", "wayland,x11");
+    }
+    let variables = [
+        "WAYLAND_DISPLAY",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "XDG_SESSION_TYPE",
+        "MOZ_ENABLE_WAYLAND",
+        "QT_QPA_PLATFORM",
+        "ELECTRON_OZONE_PLATFORM_HINT",
+    ];
+    let _ = std::process::Command::new("dbus-update-activation-environment")
+        .arg("--systemd")
+        .args(variables)
+        .status();
 }
 
 fn init_logging() {

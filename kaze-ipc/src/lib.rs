@@ -73,6 +73,53 @@ pub struct InfoPantalla {
     pub en_ventana: bool,
     /// La ventana de desarrollo ocupa toda la pantalla
     pub pantalla_completa: bool,
+    /// Escala de la pantalla: 1.0 = 100 %, 1.25 = 125 %…
+    #[serde(default = "escala_normal")]
+    pub escala: f64,
+}
+
+fn escala_normal() -> f64 {
+    1.0
+}
+
+/// Escalas que se pueden elegir (como en Windows).
+pub const ESCALAS: [f64; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
+
+/// Ajustes del ratón y el touchpad (se guardan en ~/.config/kaze/entrada.json).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Entrada {
+    /// Velocidad del puntero con ratón: de -1.0 (lento) a 1.0 (rápido)
+    pub velocidad_raton: f64,
+    /// Aceleración del ratón ("mejorar precisión del puntero" en Windows)
+    pub aceleracion_raton: bool,
+    /// La rueda del ratón al revés (como en un móvil)
+    pub natural_raton: bool,
+    /// Velocidad del puntero con touchpad: de -1.0 a 1.0
+    pub velocidad_touchpad: f64,
+    /// Tocar el touchpad para hacer clic
+    pub toque_para_clic: bool,
+    /// Desplazamiento natural en el touchpad (como en un móvil)
+    pub natural_touchpad: bool,
+    /// Desactivar el touchpad mientras escribes
+    pub ignorar_al_escribir: bool,
+    /// Botones del ratón intercambiados (para zurdos)
+    pub zurdo: bool,
+}
+
+impl Default for Entrada {
+    fn default() -> Self {
+        Entrada {
+            velocidad_raton: 0.0,
+            aceleracion_raton: true,
+            natural_raton: false,
+            velocidad_touchpad: 0.0,
+            toque_para_clic: true,
+            natural_touchpad: true,
+            ignorar_al_escribir: true,
+            zurdo: false,
+        }
+    }
 }
 
 /// Lo que el compositor le cuenta a la shell.
@@ -110,6 +157,10 @@ pub enum Orden {
     PantallaCompleta { activar: bool },
     /// Se ha cambiado entre modo claro y oscuro
     CambiarTema { tema: Tema },
+    /// Cambiar la escala de la pantalla (1.0, 1.25, 1.5…)
+    CambiarEscala { escala: f64 },
+    /// Se han cambiado los ajustes del ratón y el touchpad (están en entrada.json)
+    CambiarEntrada { entrada: Entrada },
 }
 
 /// Convierte un mensaje en una línea de texto lista para enviar.

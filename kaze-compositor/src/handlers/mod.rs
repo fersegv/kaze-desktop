@@ -30,7 +30,13 @@ impl SeatHandler for Kaze {
         &mut self.seat_state
     }
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: smithay::input::pointer::CursorImageStatus) {}
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: smithay::input::pointer::CursorImageStatus) {
+        self.cambiar_cursor(image);
+    }
+
+    fn led_state_changed(&mut self, _seat: &Seat<Self>, luces: smithay::input::keyboard::LedState) {
+        crate::sesion::luces_teclado(self, luces);
+    }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
         let dh = &self.display_handle;

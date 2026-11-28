@@ -65,6 +65,26 @@ pub struct Kaze {
     pub foco_previo: Option<WlSurface>,
     /// Modo claro u oscuro (cambia el fondo de Kaze y el selector de Alt+Tab)
     pub tema: kaze_ipc::Tema,
+    /// Para programar cosas en el bucle de Kaze (temporizadores, tareas)
+    pub handle: smithay::reexports::calloop::LoopHandle<'static, Kaze>,
+    /// Hasta cuándo hay que seguir pintando (ver render.rs)
+    pub animar_hasta: std::time::Instant,
+    /// Modo ventana: hay un aviso a las apps programado
+    pub espera_ventana: bool,
+    /// Modo ventana: aún no se ha pintado nada
+    pub primer_fotograma: bool,
+    /// La forma del puntero que pide la app de debajo
+    pub cursor: smithay::input::pointer::CursorImageStatus,
+    /// Imágenes de punteros (sesión real)
+    pub cursores: crate::cursor::Cursores,
+    /// Imágenes de las apps en la GPU (ver gpu.rs)
+    pub dmabuf: Option<(smithay::wayland::dmabuf::DmabufState, smithay::wayland::dmabuf::DmabufGlobal)>,
+    pub viewporter_state: smithay::wayland::viewporter::ViewporterState,
+    pub escalas_state: smithay::wayland::fractional_scale::FractionalScaleManagerState,
+    /// Ajustes del ratón y el touchpad
+    pub entrada: kaze_ipc::Entrada,
+    /// La sesión real: tarjeta gráfica, pantallas, teclado y ratón (ver sesion.rs)
+    pub sesion: Option<crate::sesion::Sesion>,
     /// La ventana de desarrollo y la GPU
     pub backend: Option<
         smithay::backend::winit::WinitGraphicsBackend<smithay::backend::renderer::gles::GlesRenderer>,
@@ -72,7 +92,7 @@ pub struct Kaze {
 }
 
 impl Kaze {
-    pub fn new(event_loop: &mut EventLoop<Self>, display: Display<Self>) -> Self {
+    pub fn new(event_loop: &mut EventLoop<'static, Self>, display: Display<Self>) -> Self {
         let start_time = std::time::Instant::now();
 
         let dh = display.handle();
@@ -87,6 +107,11 @@ impl Kaze {
         let capas_state = WlrLayerShellState::new::<Self>(&dh);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
         let popups = PopupManager::default();
+        // Escalado fraccionado (125 %, 150 %…): las apps pintan a la resolución justa
+        let viewporter_state = smithay::wayland::viewporter::ViewporterState::new::<Self>(&dh);
+        let escalas_state = smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(&dh);
+        // Movimiento "en crudo" del ratón (lo usan los juegos)
+        smithay::wayland::relative_pointer::RelativePointerManagerState::new::<Self>(&dh);
 
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
 
@@ -98,9 +123,12 @@ impl Kaze {
         let mut seat_state = SeatState::new();
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "winit");
 
-        // Teclado: español por defecto. Se puede cambiar con la variable KAZE_TECLADO (ej: "us", "es,us").
+        // Teclado: el del sistema (o español). Se puede cambiar con la variable KAZE_TECLADO (ej: "us", "es,us").
         // 200 = ms antes de que una tecla mantenida empiece a repetirse; 25 = repeticiones por segundo.
-        let distribucion = std::env::var("KAZE_TECLADO").unwrap_or_else(|_| "es".to_string());
+        let distribucion = std::env::var("KAZE_TECLADO")
+            .ok()
+            .or_else(distribucion_del_sistema)
+            .unwrap_or_else(|| "es".to_string());
         let teclado = smithay::input::keyboard::XkbConfig {
             layout: &distribucion,
             ..Default::default()
@@ -151,6 +179,17 @@ impl Kaze {
             ipc: Default::default(),
             arrastre: None,
             aterrizajes: Vec::new(),
+            handle: event_loop.handle(),
+            animar_hasta: std::time::Instant::now(),
+            espera_ventana: false,
+            primer_fotograma: true,
+            cursor: smithay::input::pointer::CursorImageStatus::default_named(),
+            cursores: Default::default(),
+            sesion: None,
+            dmabuf: None,
+            viewporter_state,
+            escalas_state,
+            entrada: crate::sesion::entrada_guardada(),
             backend: None,
         }
     }
@@ -272,6 +311,15 @@ impl Kaze {
             .or_else(|| en_capa(Layer::Bottom))
             .or_else(|| en_capa(Layer::Background))
     }
+}
+
+/// La distribución de teclado elegida en el sistema (la que pone `localectl`), si hay.
+fn distribucion_del_sistema() -> Option<String> {
+    let texto = std::fs::read_to_string("/etc/X11/xorg.conf.d/00-keyboard.conf").ok()?;
+    let linea = texto.lines().find(|l| l.contains("XkbLayout"))?;
+    // Option "XkbLayout" "es"  → es
+    let valor = linea.split('"').nth(3)?.trim();
+    (!valor.is_empty()).then(|| valor.to_string())
 }
 
 /// Data associated with a wayland client that connects to Kaze.

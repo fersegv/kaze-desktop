@@ -1,0 +1,647 @@
+//! La sesión real: Kaze directamente sobre la tarjeta gráfica, sin otro escritorio debajo.
+//!
+//! - **Pantallas** (DRM/KMS): cada monitor conectado es una "salida". Se colocan una al
+//!   lado de otra, de izquierda a derecha, y se pueden enchufar y desenchufar en caliente.
+//! - **Ritmo**: se pinta al compás del monitor (vblank), y solo si algo ha cambiado.
+//! - **Teclado, ratón y touchpad** (libinput), con los ajustes de `entrada.json`.
+//! - **Permisos** (libseat/logind): Kaze no necesita ser administrador. Al cambiar de
+//!   terminal (Ctrl+Alt+F1…F12) suelta la pantalla y la recupera al volver.
+//! - Si la tarjeta gráfica no tiene aceleración (por ejemplo, en una máquina virtual),
+//!   se pinta por software.
+//!
+//! De momento se usa solo la tarjeta gráfica principal (la de los monitores).
+
+use std::time::Duration;
+
+use kaze_ipc::{Entrada, Modo};
+use smithay::{
+    backend::{
+        allocator::{
+            Fourcc,
+            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+        },
+        drm::{
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType,
+            compositor::FrameFlags,
+            exporter::gbm::GbmFramebufferExporter,
+            output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
+        },
+        egl::{EGLContext, EGLDisplay},
+        input::InputEvent,
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        renderer::{ImportMemWl, gles::GlesRenderer},
+        session::{Event as EventoSesion, Session, libseat::LibSeatSession},
+        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
+    },
+    input::keyboard::LedState,
+    output::{Mode as ModoSalida, Output, PhysicalProperties, Scale, Subpixel},
+    reexports::{
+        calloop::{
+            EventLoop, RegistrationToken,
+            timer::{TimeoutAction, Timer},
+        },
+        drm::control::{ModeTypeFlags, connector, crtc},
+        input::{AccelProfile, DeviceCapability, Libinput},
+        rustix::fs::OFlags,
+        wayland_server::backend::GlobalId,
+    },
+    utils::DeviceFd,
+};
+use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
+
+use crate::{
+    Kaze,
+    render::{KAZE_FONDO, KazeElemento},
+};
+
+type Gestor = DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
+type SalidaDrm = DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
+
+/// Formatos de color que probamos, por orden (10 bits si se puede; si no, 8).
+const FORMATOS: &[Fourcc] = &[Fourcc::Abgr2101010, Fourcc::Argb2101010, Fourcc::Abgr8888, Fourcc::Argb8888];
+
+/// Un monitor encendido.
+struct Pantalla {
+    crtc: crtc::Handle,
+    conector: connector::Info,
+    salida: Output,
+    global: Option<GlobalId>,
+    drm: SalidaDrm,
+    /// Hay un fotograma camino del monitor (esperamos a su vblank)
+    en_vuelo: bool,
+    /// Hay un pintado programado
+    programado: Option<RegistrationToken>,
+}
+
+pub struct Sesion {
+    sesion: LibSeatSession,
+    renderer: GlesRenderer,
+    gestor: Gestor,
+    escaner: DrmScanner,
+    pantallas: Vec<Pantalla>,
+    libinput: Libinput,
+    /// Teclados, ratones y touchpads conectados
+    dispositivos: Vec<smithay::reexports::input::Device>,
+    /// Estamos en nuestra terminal (si has cambiado a otra con Ctrl+Alt+F…, no)
+    activa: bool,
+}
+
+impl Sesion {
+    pub fn renderer(&mut self) -> &mut GlesRenderer {
+        &mut self.renderer
+    }
+}
+
+/// ¿Hay que arrancar en modo sesión real? Sí con `--sesion`, o si no hay ningún
+/// escritorio debajo (se ha arrancado desde una terminal de texto o desde el login).
+pub fn pedida() -> bool {
+    std::env::args().any(|a| a == "--sesion")
+        || (std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none())
+}
+
+/// Arranca la sesión real: permisos, tarjeta gráfica, pantallas, teclado y ratón.
+pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Result<(), Box<dyn std::error::Error>> {
+    kaze.modo_ventana = false;
+
+    // Permiso para usar la pantalla, el teclado y el ratón (lo da logind, sin ser administrador)
+    let (mut sesion, avisos) = LibSeatSession::new().map_err(|e| format!("no se pudo abrir la sesión: {e}"))?;
+    let asiento = sesion.seat();
+
+    // La tarjeta gráfica principal (la que tiene los monitores)
+    let ruta = primary_gpu(&asiento)
+        .ok()
+        .flatten()
+        .or_else(|| all_gpus(&asiento).ok()?.into_iter().next())
+        .ok_or("no se encuentra ninguna tarjeta gráfica")?;
+    let nodo = DrmNode::from_path(&ruta)?;
+    let primario = nodo.node_with_type(NodeType::Primary).and_then(|n| n.ok()).unwrap_or(nodo);
+    println!("🖥  Tarjeta gráfica: {}", ruta.display());
+
+    let fd = sesion.open(
+        &primario.dev_path().unwrap_or(ruta.clone()),
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+    )?;
+    let fd = DrmDeviceFd::new(DeviceFd::from(fd));
+    let (drm, avisos_drm) = DrmDevice::new(fd.clone(), true)?;
+    let gbm = GbmDevice::new(fd)?;
+
+    let renderer = crear_renderer(&gbm)?;
+    let render_node = smithay::backend::egl::EGLDevice::device_for_display(renderer.egl_context().display())
+        .ok()
+        .and_then(|d| d.try_get_render_node().ok().flatten());
+
+    let formatos_render = renderer.egl_context().dmabuf_render_formats().clone();
+    let gestor = DrmOutputManager::new(
+        drm,
+        GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT),
+        GbmFramebufferExporter::new(gbm.clone(), render_node.or(Some(nodo)).into()),
+        Some(gbm),
+        FORMATOS.iter().copied(),
+        formatos_render,
+    );
+
+    // Teclado, ratón y touchpad
+    let mut libinput = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(sesion.clone().into());
+    libinput
+        .udev_assign_seat(&asiento)
+        .map_err(|_| "no se pudo leer el teclado y el ratón")?;
+    let entradas = LibinputInputBackend::new(libinput.clone());
+
+    kaze.sesion = Some(Sesion {
+        sesion,
+        renderer,
+        gestor,
+        escaner: DrmScanner::new(),
+        pantallas: Vec::new(),
+        libinput,
+        dispositivos: Vec::new(),
+        activa: true,
+    });
+
+    // Las apps pueden pintar en la GPU y Kaze sabe leer sus imágenes
+    if let Some(s) = kaze.sesion.as_mut() {
+        let formatos_shm = s.renderer.shm_formats();
+        kaze.shm_state.update_formats(formatos_shm);
+    }
+    kaze.iniciar_dmabuf();
+
+    let manejador = event_loop.handle();
+
+    // Los monitores avisan cada vez que muestran un fotograma (vblank)
+    manejador.insert_source(avisos_drm, |evento, _, kaze: &mut Kaze| match evento {
+        DrmEvent::VBlank(crtc) => vblank(kaze, crtc),
+        DrmEvent::Error(error) => eprintln!("Kaze: error de la tarjeta gráfica: {error:?}"),
+    })?;
+
+    // Teclado, ratón y touchpad
+    manejador.insert_source(entradas, |mut evento, _, kaze: &mut Kaze| {
+        match &mut evento {
+            InputEvent::DeviceAdded { device } => {
+                aplicar_ajustes(device, &kaze.entrada);
+                if device.has_capability(DeviceCapability::Keyboard)
+                    && let Some(teclado) = kaze.seat.get_keyboard()
+                {
+                    device.led_update(teclado.led_state().into());
+                }
+                if let Some(s) = kaze.sesion.as_mut() {
+                    s.dispositivos.push(device.clone());
+                }
+            }
+            InputEvent::DeviceRemoved { device } => {
+                if let Some(s) = kaze.sesion.as_mut() {
+                    s.dispositivos.retain(|d| d != device);
+                }
+            }
+            _ => {}
+        }
+        kaze.process_input_event(evento);
+    })?;
+
+    // Cambio de terminal (Ctrl+Alt+F…): soltamos o recuperamos la pantalla
+    manejador.insert_source(avisos, |evento, _, kaze: &mut Kaze| {
+        let Some(s) = kaze.sesion.as_mut() else { return };
+        match evento {
+            EventoSesion::PauseSession => {
+                s.activa = false;
+                s.libinput.suspend();
+                s.gestor.pause();
+                for pantalla in &mut s.pantallas {
+                    pantalla.en_vuelo = false;
+                }
+            }
+            EventoSesion::ActivateSession => {
+                s.activa = true;
+                if s.libinput.resume().is_err() {
+                    eprintln!("Kaze: no se pudo recuperar el teclado y el ratón");
+                }
+                if let Err(error) = s.gestor.lock().activate(false) {
+                    eprintln!("Kaze: no se pudo recuperar la pantalla: {error:?}");
+                }
+                kaze.pedir_fotograma();
+            }
+        }
+    })?;
+
+    // Monitores que se enchufan y desenchufan
+    let udev = UdevBackend::new(&asiento)?;
+    manejador.insert_source(udev, move |evento, _, kaze: &mut Kaze| match evento {
+        UdevEvent::Changed { .. } => escanear(kaze),
+        UdevEvent::Added { path, .. } => println!("Kaze: otra tarjeta gráfica ({}), de momento sin usar", path.display()),
+        UdevEvent::Removed { .. } => {}
+    })?;
+
+    escanear(kaze);
+    let Some(zona) = kaze.space.outputs().next().and_then(|s| kaze.space.output_geometry(s)) else {
+        return Err("no hay ningún monitor conectado".into());
+    };
+    // El puntero empieza en el centro de la pantalla principal
+    if let Some(puntero) = kaze.seat.get_pointer() {
+        let centro = zona.loc.to_f64() + zona.size.to_f64().downscale(2.0).to_point();
+        puntero.motion(
+            kaze,
+            None,
+            &smithay::input::pointer::MotionEvent {
+                location: centro,
+                serial: smithay::utils::SERIAL_COUNTER.next_serial(),
+                time: smithay::backend::input::InputTime::now(),
+            },
+        );
+        puntero.frame(kaze);
+    }
+    Ok(())
+}
+
+/// Crea el "pintor" de la GPU. Si la tarjeta no tiene aceleración, lo intenta por software.
+fn crear_renderer(gbm: &GbmDevice<DrmDeviceFd>) -> Result<GlesRenderer, Box<dyn std::error::Error>> {
+    let intentar = || -> Result<GlesRenderer, Box<dyn std::error::Error>> {
+        let pantalla = unsafe { EGLDisplay::new(gbm.clone())? };
+        let contexto = EGLContext::new(&pantalla)?;
+        Ok(unsafe { GlesRenderer::new(contexto)? })
+    };
+    match intentar() {
+        Ok(renderer) => Ok(renderer),
+        Err(error) if std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none() => {
+            eprintln!("Kaze: la GPU no acelera ({error}); pintamos por software");
+            unsafe { std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1") };
+            intentar()
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Mira qué monitores hay y enciende o apaga los que hayan cambiado.
+fn escanear(kaze: &mut Kaze) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let eventos = match s.escaner.scan_connectors(s.gestor.device()) {
+        Ok(eventos) => eventos,
+        Err(error) => {
+            eprintln!("Kaze: no se pudieron leer los monitores: {error}");
+            return;
+        }
+    };
+    let mut cambios = false;
+    for evento in eventos {
+        match evento {
+            DrmScanEvent::Connected { connector, crtc: Some(crtc) } => {
+                conectar(kaze, connector, crtc);
+                cambios = true;
+            }
+            DrmScanEvent::Disconnected { crtc: Some(crtc), .. } => {
+                desconectar(kaze, crtc);
+                cambios = true;
+            }
+            _ => {}
+        }
+    }
+    if cambios {
+        colocar_salidas(kaze);
+        kaze.meter_ventanas_en_pantalla();
+        kaze.actualizar_modos();
+        kaze.pedir_fotograma();
+    }
+}
+
+/// Un monitor nuevo: lo encendemos con su resolución preferida.
+fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let Some(modo) = conector
+        .modes()
+        .iter()
+        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+        .or_else(|| conector.modes().first())
+        .copied()
+    else {
+        return;
+    };
+    let nombre = format!("{}-{}", conector.interface().as_str(), conector.interface_id());
+    let (ancho_mm, alto_mm) = conector.size().unwrap_or((0, 0));
+    let salida = Output::new(
+        nombre.clone(),
+        PhysicalProperties {
+            size: (ancho_mm as i32, alto_mm as i32).into(),
+            subpixel: Subpixel::Unknown,
+            make: "Kaze".into(),
+            model: nombre.clone(),
+            serial_number: "Unknown".into(),
+        },
+    );
+    let modo_salida = ModoSalida::from(modo);
+    salida.set_preferred(modo_salida);
+    salida.change_current_state(
+        Some(modo_salida),
+        None,
+        Some(Scale::Fractional(crate::pantalla::escala_guardada())),
+        Some((0, 0).into()),
+    );
+
+    let planos = s.gestor.device().planes(&crtc).ok();
+    let resultado = s.gestor.lock().initialize_output::<_, KazeElemento>(
+        crtc,
+        modo,
+        &[conector.handle()],
+        &salida,
+        planos,
+        &mut s.renderer,
+        &DrmOutputRenderElements::default(),
+    );
+    let drm = match resultado {
+        Ok(drm) => drm,
+        Err(error) => {
+            eprintln!("Kaze: no se pudo encender {nombre}: {error:?}");
+            return;
+        }
+    };
+    let global = salida.create_global::<Kaze>(&kaze.display_handle);
+    println!(
+        "🖥  Monitor {nombre}: {}×{} a {} Hz",
+        modo.size().0,
+        modo.size().1,
+        modo.vrefresh()
+    );
+    s.pantallas.push(Pantalla {
+        crtc,
+        conector,
+        salida: salida.clone(),
+        global: Some(global),
+        drm,
+        en_vuelo: false,
+        programado: None,
+    });
+    kaze.space.map_output(&salida, (0, 0));
+}
+
+/// Un monitor desenchufado.
+fn desconectar(kaze: &mut Kaze, crtc: crtc::Handle) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let Some(posicion) = s.pantallas.iter().position(|p| p.crtc == crtc) else { return };
+    let mut pantalla = s.pantallas.remove(posicion);
+    if let Some(token) = pantalla.programado.take() {
+        kaze.handle.remove(token);
+    }
+    if let Some(global) = pantalla.global.take() {
+        kaze.display_handle.remove_global::<Kaze>(global);
+    }
+    kaze.space.unmap_output(&pantalla.salida);
+    println!("🖥  Monitor desconectado: {}", pantalla.salida.name());
+}
+
+/// Coloca los monitores uno al lado de otro, de izquierda a derecha.
+pub fn colocar_salidas(kaze: &mut Kaze) {
+    let Some(s) = kaze.sesion.as_ref() else { return };
+    let salidas: Vec<Output> = s.pantallas.iter().map(|p| p.salida.clone()).collect();
+    let mut x = 0;
+    for salida in salidas {
+        let Some(modo) = salida.current_mode() else { continue };
+        let escala = salida.current_scale().fractional_scale();
+        let ancho = (modo.size.w as f64 / escala).round() as i32;
+        salida.change_current_state(None, None, None, Some((x, 0).into()));
+        kaze.space.map_output(&salida, (x, 0));
+        smithay::desktop::layer_map_for_output(&salida).arrange();
+        x += ancho;
+    }
+}
+
+/// Las resoluciones que admite el monitor principal.
+pub fn modos(kaze: &Kaze) -> Option<Vec<Modo>> {
+    let s = kaze.sesion.as_ref()?;
+    let pantalla = s.pantallas.first()?;
+    let mut modos: Vec<Modo> = pantalla
+        .conector
+        .modes()
+        .iter()
+        .map(|m| Modo {
+            ancho: m.size().0 as i32,
+            alto: m.size().1 as i32,
+        })
+        .collect();
+    modos.sort_by_key(|m| std::cmp::Reverse((m.ancho, m.alto)));
+    modos.dedup();
+    Some(modos)
+}
+
+/// Cambia la resolución del monitor principal (con la frecuencia más alta posible).
+pub fn cambiar_modo(kaze: &mut Kaze, modo: Modo) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let Some(pantalla) = s.pantallas.first_mut() else { return };
+    let Some(nuevo) = pantalla
+        .conector
+        .modes()
+        .iter()
+        .filter(|m| m.size() == (modo.ancho as u16, modo.alto as u16))
+        .max_by_key(|m| m.vrefresh())
+        .copied()
+    else {
+        return;
+    };
+    if let Err(error) = pantalla
+        .drm
+        .use_mode::<_, KazeElemento>(nuevo, &mut s.renderer, &DrmOutputRenderElements::default())
+    {
+        eprintln!("Kaze: no se pudo cambiar la resolución: {error:?}");
+        return;
+    }
+    pantalla.salida.change_current_state(Some(ModoSalida::from(nuevo)), None, None, None);
+    colocar_salidas(kaze);
+    kaze.meter_ventanas_en_pantalla();
+    kaze.pedir_fotograma();
+}
+
+/// Hay algo que pintar: programamos un fotograma en cada monitor que esté libre.
+pub fn despertar(kaze: &mut Kaze) {
+    let manejador = kaze.handle.clone();
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    if !s.activa {
+        return;
+    }
+    for pantalla in &mut s.pantallas {
+        if pantalla.en_vuelo || pantalla.programado.is_some() {
+            continue;
+        }
+        let crtc = pantalla.crtc;
+        pantalla.programado = manejador
+            .insert_source(Timer::immediate(), move |_, _, kaze| {
+                pintar(kaze, crtc);
+                TimeoutAction::Drop
+            })
+            .ok();
+    }
+}
+
+/// Lo que dura un fotograma en un monitor (16,7 ms a 60 Hz).
+fn duracion_fotograma(salida: &Output) -> Duration {
+    let refresco = salida.current_mode().map(|m| m.refresh).unwrap_or(60_000).max(1);
+    Duration::from_micros(1_000_000_000 / refresco as u64)
+}
+
+/// Pinta un fotograma en un monitor.
+fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
+    // Sacamos la sesión mientras pintamos (y la devolvemos al final)
+    let Some(mut s) = kaze.sesion.take() else { return };
+    let Some(indice) = s.pantallas.iter().position(|p| p.crtc == crtc) else {
+        kaze.sesion = Some(s);
+        return;
+    };
+    s.pantallas[indice].programado = None;
+    if !s.activa || s.pantallas[indice].en_vuelo || !kaze.hay_que_dibujar() {
+        kaze.sesion = Some(s);
+        return;
+    }
+
+    kaze.preparar_fotograma();
+    let salida = s.pantallas[indice].salida.clone();
+    let elementos = kaze.elementos_salida(&mut s.renderer, &salida);
+    let pantalla = &mut s.pantallas[indice];
+    let mut reiniciar = false;
+    let hay_cambios = match pantalla
+        .drm
+        .render_frame(&mut s.renderer, &elementos, KAZE_FONDO, FrameFlags::DEFAULT)
+    {
+        Ok(resultado) => !resultado.is_empty,
+        Err(error) => {
+            // Suele pasar al volver de otra terminal: la tarjeta quedó como la dejó otro programa
+            eprintln!("Kaze: no se pudo pintar {}: {error:?}", salida.name());
+            reiniciar = true;
+            false
+        }
+    };
+    if hay_cambios {
+        match pantalla.drm.queue_frame(()) {
+            Ok(()) => pantalla.en_vuelo = true,
+            Err(error) => eprintln!("Kaze: no se pudo mandar el fotograma a {}: {error:?}", salida.name()),
+        }
+    }
+    let enviado = pantalla.en_vuelo;
+    if reiniciar && let Err(error) = s.gestor.device_mut().reset_state() {
+        eprintln!("Kaze: no se pudo reiniciar la tarjeta gráfica: {error:?}");
+    }
+    kaze.sesion = Some(s);
+
+    if enviado {
+        // Las apps ya pueden preparar su siguiente fotograma mientras el monitor muestra este
+        kaze.enviar_fotogramas(&salida);
+    } else {
+        // Nada nuevo: dentro de un fotograma avisamos a las apps y volvemos a mirar
+        let duracion = duracion_fotograma(&salida);
+        let token = kaze
+            .handle
+            .insert_source(Timer::from_duration(duracion), move |_, _, kaze| {
+                if let Some(p) = kaze.sesion.as_mut().and_then(|s| s.pantallas.iter_mut().find(|p| p.crtc == crtc)) {
+                    p.programado = None;
+                }
+                kaze.enviar_fotogramas(&salida);
+                if kaze.hay_que_dibujar() {
+                    pintar(kaze, crtc);
+                }
+                let _ = kaze.display_handle.flush_clients();
+                TimeoutAction::Drop
+            })
+            .ok();
+        if let Some(p) = kaze.sesion.as_mut().and_then(|s| s.pantallas.iter_mut().find(|p| p.crtc == crtc)) {
+            p.programado = token;
+        }
+    }
+    kaze.despues_de_pintar();
+}
+
+/// El monitor ha mostrado nuestro fotograma: si sigue habiendo cambios, preparamos el siguiente.
+fn vblank(kaze: &mut Kaze, crtc: crtc::Handle) {
+    let manejador = kaze.handle.clone();
+    let seguir = kaze.hay_que_dibujar();
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let Some(pantalla) = s.pantallas.iter_mut().find(|p| p.crtc == crtc) else { return };
+    if let Err(error) = pantalla.drm.frame_submitted() {
+        eprintln!("Kaze: aviso del monitor: {error:?}");
+    }
+    pantalla.en_vuelo = false;
+    if seguir && pantalla.programado.is_none() {
+        // Esperamos un poco antes de pintar: así las apps tienen tiempo de mandarnos
+        // su imagen nueva y sale en este mismo fotograma (menos retardo)
+        let espera = duracion_fotograma(&pantalla.salida).mul_f64(0.6);
+        pantalla.programado = manejador
+            .insert_source(Timer::from_duration(espera), move |_, _, kaze| {
+                pintar(kaze, crtc);
+                TimeoutAction::Drop
+            })
+            .ok();
+    }
+}
+
+/// Cambiar de terminal (Ctrl+Alt+F1…F12).
+pub fn cambiar_terminal(kaze: &mut Kaze, numero: i32) {
+    if let Some(s) = kaze.sesion.as_mut()
+        && let Err(error) = s.sesion.change_vt(numero)
+    {
+        eprintln!("Kaze: no se pudo cambiar a la terminal {numero}: {error}");
+    }
+}
+
+/// Las luces del teclado (Bloq Mayús, Bloq Num) siguen lo que pasa.
+pub fn luces_teclado(kaze: &mut Kaze, luces: LedState) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    for dispositivo in &mut s.dispositivos {
+        if dispositivo.has_capability(DeviceCapability::Keyboard) {
+            dispositivo.led_update(luces.into());
+        }
+    }
+}
+
+// ───────────────────────── Ratón y touchpad ─────────────────────────
+
+fn archivo_entrada() -> Option<std::path::PathBuf> {
+    Some(crate::fondo::carpeta_config()?.join("entrada.json"))
+}
+
+/// Los ajustes de ratón y touchpad guardados (o los de serie).
+pub fn entrada_guardada() -> Entrada {
+    archivo_entrada()
+        .and_then(|ruta| std::fs::read_to_string(ruta).ok())
+        .and_then(|texto| serde_json::from_str(&texto).ok())
+        .unwrap_or_default()
+}
+
+fn guardar_entrada(entrada: &Entrada) {
+    let Some(ruta) = archivo_entrada() else { return };
+    if let Some(carpeta) = ruta.parent() {
+        let _ = std::fs::create_dir_all(carpeta);
+    }
+    if let Ok(texto) = serde_json::to_string_pretty(entrada) {
+        let _ = std::fs::write(ruta, texto);
+    }
+}
+
+/// ¿Es un touchpad? (los touchpads se pueden "tocar para hacer clic")
+fn es_touchpad(dispositivo: &smithay::reexports::input::Device) -> bool {
+    dispositivo.config_tap_finger_count() > 0
+}
+
+/// Aplica los ajustes a un ratón o touchpad.
+fn aplicar_ajustes(dispositivo: &mut smithay::reexports::input::Device, entrada: &Entrada) {
+    if !dispositivo.has_capability(DeviceCapability::Pointer) {
+        return;
+    }
+    let _ = dispositivo.config_left_handed_set(entrada.zurdo);
+    if es_touchpad(dispositivo) {
+        let _ = dispositivo.config_tap_set_enabled(entrada.toque_para_clic);
+        let _ = dispositivo.config_scroll_set_natural_scroll_enabled(entrada.natural_touchpad);
+        let _ = dispositivo.config_dwt_set_enabled(entrada.ignorar_al_escribir);
+        let _ = dispositivo.config_accel_set_speed(entrada.velocidad_touchpad.clamp(-1.0, 1.0));
+    } else {
+        let _ = dispositivo.config_scroll_set_natural_scroll_enabled(entrada.natural_raton);
+        let _ = dispositivo.config_accel_set_speed(entrada.velocidad_raton.clamp(-1.0, 1.0));
+        let perfil = if entrada.aceleracion_raton { AccelProfile::Adaptive } else { AccelProfile::Flat };
+        let _ = dispositivo.config_accel_set_profile(perfil);
+    }
+}
+
+impl Kaze {
+    /// Nuevos ajustes de ratón y touchpad: se guardan y se aplican al momento.
+    pub fn cambiar_entrada(&mut self, entrada: Entrada) {
+        guardar_entrada(&entrada);
+        if let Some(s) = self.sesion.as_mut() {
+            for dispositivo in &mut s.dispositivos {
+                aplicar_ajustes(dispositivo, &entrada);
+            }
+        }
+        self.entrada = entrada;
+    }
+}

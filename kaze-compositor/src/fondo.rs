@@ -32,7 +32,7 @@ use smithay::{
     utils::{Logical, Physical, Rectangle, Size, Transform},
 };
 
-use crate::{Kaze, winit::KazeElemento};
+use crate::{Kaze, render::KazeElemento};
 
 /// El fondo de Kaze que viene de serie (oscuro y claro).
 const FONDO_KAZE: &[u8] = include_bytes!("../recursos/fondo.png");
@@ -132,6 +132,7 @@ impl Kaze {
         guardar: bool,
         resultado: Result<Decodificada, String>,
     ) {
+        self.pedir_fotograma();
         if pedido != self.fondos.pedido {
             return; // Mientras se leía, se pidió otro fondo
         }
@@ -292,6 +293,7 @@ fn decodificar(eleccion: &Eleccion, tema: kaze_ipc::Tema) -> Result<Decodificada
 impl Kaze {
     /// Cambio entre claro y oscuro: si el fondo es el de Kaze, se pasa a su versión.
     pub fn cambiar_tema(&mut self, tema: kaze_ipc::Tema) {
+        self.pedir_fotograma();
         if tema == self.tema {
             return;
         }
@@ -302,7 +304,7 @@ impl Kaze {
     }
 }
 
-fn carpeta_config() -> Option<PathBuf> {
+pub fn carpeta_config() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|casa| PathBuf::from(casa).join(".config")))?;

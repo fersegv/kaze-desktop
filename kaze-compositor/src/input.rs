@@ -1,19 +1,19 @@
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-        KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
-    input::{
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
-    },
+    input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::SERIAL_COUNTER,
+    utils::{Logical, Point, SERIAL_COUNTER},
 };
 
 use crate::state::Kaze;
 
 impl Kaze {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
+        // Cualquier tecla o movimiento puede cambiar algo en pantalla
+        self.pedir_fotograma();
         match event {
             InputEvent::Keyboard { event, .. } => {
                 let serial = SERIAL_COUNTER.next_serial();
@@ -32,9 +32,36 @@ impl Kaze {
                 );
                 self.despues_de_tecla(accion);
             }
-            InputEvent::PointerMotion { .. } => {}
+            InputEvent::PointerMotion { event, .. } => {
+                // Ratón y touchpad de verdad (sesión real): llegan movimientos relativos
+                let puntero = self.seat.get_pointer().unwrap();
+                let antes = puntero.current_location();
+                let pos = self.dentro_de_pantallas(antes + event.delta());
+                let serial = SERIAL_COUNTER.next_serial();
+                let under = self.surface_under(pos);
+                puntero.motion(
+                    self,
+                    under.clone(),
+                    &MotionEvent {
+                        location: pos,
+                        serial,
+                        time: event.time(),
+                    },
+                );
+                // Los juegos usan el movimiento "en crudo" (sin aceleración)
+                puntero.relative_motion(
+                    self,
+                    under,
+                    &RelativeMotionEvent {
+                        delta: event.delta(),
+                        delta_unaccel: event.delta_unaccel(),
+                        time: event.time(),
+                    },
+                );
+                puntero.frame(self);
+            }
             InputEvent::PointerMotionAbsolute { event, .. } => {
-                let output = self.space.outputs().next().unwrap();
+                let Some(output) = self.space.outputs().next() else { return };
 
                 let output_geo = self.space.output_geometry(output).unwrap();
 
@@ -152,5 +179,29 @@ impl Kaze {
             }
             _ => {}
         }
+    }
+}
+
+impl Kaze {
+    /// Que el puntero no se salga de las pantallas (si cae fuera, al borde más cercano).
+    fn dentro_de_pantallas(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+        let zonas: Vec<_> = self.space.outputs().filter_map(|s| self.space.output_geometry(s)).collect();
+        if zonas.iter().any(|z| z.to_f64().contains(pos)) {
+            return pos;
+        }
+        zonas
+            .iter()
+            .map(|z| {
+                let z = z.to_f64();
+                let x = pos.x.clamp(z.loc.x, z.loc.x + z.size.w - 1.0);
+                let y = pos.y.clamp(z.loc.y, z.loc.y + z.size.h - 1.0);
+                Point::from((x, y))
+            })
+            .min_by(|a: &Point<f64, Logical>, b| {
+                let da = (a.x - pos.x).powi(2) + (a.y - pos.y).powi(2);
+                let db = (b.x - pos.x).powi(2) + (b.y - pos.y).powi(2);
+                da.total_cmp(&db)
+            })
+            .unwrap_or(pos)
     }
 }

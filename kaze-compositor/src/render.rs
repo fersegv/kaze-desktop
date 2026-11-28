@@ -1,0 +1,249 @@
+//! Qué se dibuja en cada pantalla y cuándo.
+//!
+//! Lo comparten los dos modos de Kaze: dentro de una ventana (desarrollo, `winit.rs`)
+//! y la sesión real sobre la tarjeta gráfica (`sesion.rs`).
+//!
+//! Kaze solo pinta cuando algo cambia: una app que se redibuja, el ratón, una
+//! animación… Cuando todo está quieto, no gasta nada. Cada vez que pasa algo se
+//! llama a `pedir_fotograma()`, y durante un momento se sigue pintando por si hay
+//! animaciones en marcha (abrir y cerrar ventanas, fundido del fondo…).
+
+use std::time::{Duration, Instant};
+
+use smithay::{
+    backend::renderer::{
+        element::{
+            AsRenderElements,
+            memory::MemoryRenderBufferRenderElement,
+            surface::WaylandSurfaceRenderElement,
+            texture::TextureRenderElement,
+            utils::RescaleRenderElement,
+        },
+        gles::{GlesRenderer, GlesTexture},
+    },
+    desktop::Window,
+    output::Output,
+    utils::{Logical, Point, Rectangle},
+    wayland::shell::wlr_layer::Layer,
+};
+
+use crate::Kaze;
+
+smithay::backend::renderer::element::render_elements! {
+    /// Todo lo que Kaze sabe dibujar.
+    pub KazeElemento<=GlesRenderer>;
+    Ventana=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Cierre=RescaleRenderElement<TextureRenderElement<GlesTexture>>,
+    Forma=smithay::backend::renderer::gles::element::PixelShaderElement,
+    Fondo=TextureRenderElement<GlesTexture>,
+    Capa=WaylandSurfaceRenderElement<GlesRenderer>,
+    Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
+}
+
+/// Color de reserva si el fondo no se pudiera cargar (gris casi negro).
+/// Formato: [rojo, verde, azul, opacidad], cada uno de 0.0 a 1.0.
+pub const KAZE_FONDO: [f32; 4] = [0.055, 0.055, 0.063, 1.0];
+
+/// Tras cualquier cambio, seguimos pintando este rato (cubre todas las animaciones,
+/// la más larga es abrir una ventana: 0,7 s).
+const GRACIA: Duration = Duration::from_millis(900);
+
+impl Kaze {
+    /// Algo ha cambiado: hay que pintar (y seguir pintando un momento, por las animaciones).
+    pub fn pedir_fotograma(&mut self) {
+        let hasta = Instant::now() + GRACIA;
+        if hasta > self.animar_hasta {
+            self.animar_hasta = hasta;
+        }
+        // Despertamos al modo que esté funcionando
+        if let Some(backend) = self.backend.as_ref() {
+            backend.window().request_redraw();
+        }
+        crate::sesion::despertar(self);
+    }
+
+    /// ¿Hay algo que pintar ahora mismo?
+    pub fn hay_que_dibujar(&self) -> bool {
+        Instant::now() < self.animar_hasta
+    }
+
+    /// Lo que se hace una vez por fotograma, antes de pintar las pantallas:
+    /// olvidar animaciones acabadas y colocar las ventanas recién abiertas.
+    pub fn preparar_fotograma(&mut self) {
+        self.aperturas.limpiar(&self.space);
+        self.cierres.retain(|cierre| !cierre.terminado());
+
+        let ventanas: Vec<Window> = self.space.elements().cloned().collect();
+        for ventana in ventanas {
+            if !self.aperturas.progreso(&ventana).recien_abierta {
+                continue;
+            }
+            // Las ventanas nuevas se abren centradas en la pantalla donde está el ratón,
+            // en cascada: cada una un poco más abajo y a la derecha
+            let raton = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
+            let Some(zona) = self.salida_en(raton).and_then(|s| self.space.output_geometry(&s)) else {
+                continue;
+            };
+            let tamano = ventana.geometry().size;
+            let otras = (self.space.elements().count() as i32 - 1).max(0);
+            let desplazamiento = (otras % 8) * 32;
+            let centrada: Point<i32, Logical> = (
+                zona.loc.x + ((zona.size.w - tamano.w) / 2).max(0) + desplazamiento,
+                zona.loc.y + ((zona.size.h - tamano.h) / 2).max(0) + desplazamiento,
+            )
+                .into();
+            self.space.map_element(ventana.clone(), centrada, true);
+            // La ventana nueva recibe el teclado
+            self.enfocar(&ventana);
+        }
+    }
+
+    /// La pantalla que contiene un punto (o la primera, si el punto cae fuera de todas).
+    pub fn salida_en(&self, punto: Point<f64, Logical>) -> Option<Output> {
+        self.space
+            .outputs()
+            .find(|salida| {
+                self.space
+                    .output_geometry(salida)
+                    .is_some_and(|zona| zona.to_f64().contains(punto))
+            })
+            .or_else(|| self.space.outputs().next())
+            .cloned()
+    }
+
+    /// ¿Es la pantalla principal? (la de la barra, el selector de Alt+Tab…)
+    pub fn es_principal(&self, salida: &Output) -> bool {
+        self.space.outputs().next() == Some(salida)
+    }
+
+    /// Todo lo que hay que pintar en una pantalla, de delante hacia atrás.
+    pub fn elementos_salida(&mut self, renderer: &mut GlesRenderer, salida: &Output) -> Vec<KazeElemento> {
+        let escala = salida.current_scale().fractional_scale();
+        let Some(zona) = self.space.output_geometry(salida) else { return Vec::new() };
+        let principal = self.es_principal(salida);
+        let mut elementos: Vec<KazeElemento> = Vec::new();
+
+        // Delante de todo: el puntero (solo en la sesión real; en una ventana lo pinta tu escritorio)
+        if !self.modo_ventana {
+            elementos.extend(self.elementos_cursor(renderer, salida));
+        }
+
+        // El selector de Alt+Tab (si está abierto)
+        if principal {
+            elementos.extend(self.dibujar_selector(renderer, escala));
+        }
+
+        // Las ventanas que se están cerrando van por encima de las demás
+        if principal {
+            elementos.extend(self.cierres.iter().rev().map(|cierre| KazeElemento::Cierre(cierre.elemento())));
+        }
+
+        // Encima de las ventanas: menús y barras
+        elementos.extend(elementos_capa(renderer, salida, Layer::Overlay, escala));
+        elementos.extend(elementos_capa(renderer, salida, Layer::Top, escala));
+
+        let ventanas: Vec<Window> = self.space.elements().rev().cloned().collect();
+        for ventana in ventanas {
+            let Some(posicion) = self.space.element_location(&ventana) else { continue };
+            let geometria = ventana.geometry();
+            // Solo las que se ven en esta pantalla
+            let caja = Rectangle::new(posicion, geometria.size);
+            if !caja.overlaps(zona) {
+                continue;
+            }
+            let estado = self.aperturas.progreso(&ventana);
+            // Apertura × efecto de levantar/aterrizar al arrastrar
+            let (opacidad_arrastre, escala_arrastre) = self.efecto_arrastre(&ventana);
+            let opacidad = estado.opacidad * opacidad_arrastre;
+            let escala_ventana = estado.escala * escala_arrastre;
+
+            // Las ventanas crecen desde su centro
+            let local = posicion - zona.loc;
+            let centro = (local + Point::from((geometria.size.w / 2, geometria.size.h / 2)))
+                .to_physical_precise_round(escala);
+            let donde_pintar = (local - geometria.loc).to_physical_precise_round(escala);
+
+            let superficies: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+                ventana.render_elements(renderer, donde_pintar, escala.into(), opacidad);
+            elementos.extend(superficies.into_iter().map(|superficie| {
+                KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, centro, escala_ventana))
+            }));
+
+            // Justo debajo de la ventana que arrastras: dónde va a encajar
+            let es_la_arrastrada = self.arrastre.as_ref().map(|a| a.ventana == ventana).unwrap_or(false);
+            if es_la_arrastrada
+                && let Some((mut zona_encaje, aparicion)) = self.vista_previa_encaje()
+                && zona_encaje.overlaps(zona)
+                && let Some(forma) = self.asegurar_forma(renderer)
+            {
+                zona_encaje.loc -= zona.loc;
+                let a = aparicion as f32;
+                elementos.push(KazeElemento::Forma(crate::atajos::rectangulo_redondeado(
+                    &forma,
+                    zona_encaje,
+                    [0.85, 0.85, 0.9, 0.16 * a],
+                    16.0,
+                )));
+            }
+        }
+
+        // Debajo de las ventanas: el escritorio y lo que vaya pegado al fondo
+        elementos.extend(elementos_capa(renderer, salida, Layer::Bottom, escala));
+        elementos.extend(elementos_capa(renderer, salida, Layer::Background, escala));
+
+        // Al fondo de todo: el fondo de pantalla
+        if let Some(modo) = salida.current_mode() {
+            elementos.extend(self.elementos_fondo(renderer, modo.size, escala));
+        }
+        elementos
+    }
+
+    /// Avisa a las apps de esta pantalla de que ya pueden pintar su siguiente fotograma.
+    pub fn enviar_fotogramas(&mut self, salida: &Output) {
+        let ahora = self.start_time.elapsed();
+        for ventana in self.space.elements() {
+            if self.space.outputs_for_element(ventana).contains(salida) {
+                ventana.send_frame(salida, ahora, Some(Duration::ZERO), |_, _| Some(salida.clone()));
+            }
+        }
+        let mapa = smithay::desktop::layer_map_for_output(salida);
+        for capa in mapa.layers() {
+            capa.send_frame(salida, ahora, Some(Duration::ZERO), |_, _| Some(salida.clone()));
+        }
+        drop(mapa);
+        // El puntero de las apps (por ejemplo, la "I" de escribir) también se anima
+        if let smithay::input::pointer::CursorImageStatus::Surface(superficie) = &self.cursor {
+            smithay::desktop::utils::send_frames_surface_tree(
+                superficie,
+                salida,
+                ahora,
+                Some(Duration::ZERO),
+                |_, _| Some(salida.clone()),
+            );
+        }
+    }
+
+    /// Lo que se hace después de pintar: avisar a la shell, ordenar y mandar todo a las apps.
+    pub fn despues_de_pintar(&mut self) {
+        self.actualizar_escalas();
+        self.publicar_ipc();
+        self.space.refresh();
+        self.popups.cleanup();
+        let _ = self.display_handle.flush_clients();
+    }
+}
+
+/// Elementos de una capa (Overlay, Top, Bottom o Background) en este fotograma.
+fn elementos_capa(renderer: &mut GlesRenderer, salida: &Output, capa: Layer, escala: f64) -> Vec<KazeElemento> {
+    let mapa = smithay::desktop::layer_map_for_output(salida);
+    let mut elementos = Vec::new();
+    // De delante hacia atrás
+    for superficie in mapa.layers_on(capa).rev() {
+        let Some(geometria) = mapa.layer_geometry(superficie) else { continue };
+        let donde = geometria.loc.to_physical_precise_round(escala);
+        let partes: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            superficie.render_elements(renderer, donde, escala.into(), 1.0);
+        elementos.extend(partes.into_iter().map(KazeElemento::Capa));
+    }
+    elementos
+}

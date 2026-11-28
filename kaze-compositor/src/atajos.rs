@@ -33,7 +33,7 @@ use smithay::{
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
 };
 
-use crate::{Kaze, winit::KazeElemento};
+use crate::{Kaze, render::KazeElemento};
 
 /// Lo que puede hacer un atajo.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,6 +51,10 @@ pub enum Accion {
     Restaurar,
     MitadIzquierda,
     MitadDerecha,
+    /// Ctrl+Alt+F1…F12 (sesión real): cambiar a otra terminal
+    CambiarTerminal(i32),
+    /// Ctrl+Alt+Retroceso: salir de Kaze (por si algo se queda colgado)
+    Salir,
 }
 
 /// El selector de Alt+Tab mientras está abierto.
@@ -110,7 +114,22 @@ impl Kaze {
 
         let tecla_windows = mods.logo || (modo_ventana && mods.ctrl && mods.alt);
 
-        let accion = if sym == Keysym::space && modo_ventana && mods.ctrl && mods.alt {
+        // Ctrl+Alt+F1…F12: cambiar de terminal (solo en la sesión real)
+        let modificada = tecla.modified_sym().raw();
+        let primera_terminal = Keysym::XF86_Switch_VT_1.raw();
+        let terminal = if (primera_terminal..=Keysym::XF86_Switch_VT_12.raw()).contains(&modificada) {
+            Some((modificada - primera_terminal + 1) as i32)
+        } else if mods.ctrl && mods.alt && (Keysym::F1.raw()..=Keysym::F12.raw()).contains(&sym.raw()) {
+            Some((sym.raw() - Keysym::F1.raw() + 1) as i32)
+        } else {
+            None
+        };
+
+        let accion = if let Some(numero) = terminal.filter(|_| !modo_ventana) {
+            Some(Accion::CambiarTerminal(numero))
+        } else if sym == Keysym::BackSpace && mods.ctrl && mods.alt {
+            Some(Accion::Salir)
+        } else if sym == Keysym::space && modo_ventana && mods.ctrl && mods.alt {
             // En desarrollo, KDE se queda la tecla Windows: Ctrl+Alt+Espacio abre el menú
             Some(Accion::AlternarMenu)
         } else if sym == Keysym::Tab && mods.alt {
@@ -168,6 +187,8 @@ impl Kaze {
         match accion {
             Accion::AlternarMenu => self.enviar_evento(&kaze_ipc::Evento::AlternarMenu),
             Accion::AlternarCentro => self.enviar_evento(&kaze_ipc::Evento::AlternarCentro),
+            Accion::CambiarTerminal(numero) => crate::sesion::cambiar_terminal(self, numero),
+            Accion::Salir => self.loop_signal.stop(),
             Accion::CambiarVentana { hacia_atras } => self.mover_selector(hacia_atras),
             Accion::CancelarSelector => self.atajos.selector = None,
             Accion::CerrarVentana => {

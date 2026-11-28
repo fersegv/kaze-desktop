@@ -36,6 +36,7 @@ impl WlrLayerShellHandler for Kaze {
     }
 
     fn layer_destroyed(&mut self, superficie: SuperficieCapa) {
+        self.pedir_fotograma();
         // Si el menú tenía el teclado, vuelve a la ventana de arriba
         self.devolver_teclado_si_lo_tiene(superficie.wl_surface());
 

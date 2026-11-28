@@ -143,10 +143,12 @@ impl Kaze {
             .next()
             .map(|salida| salida.current_scale().fractional_scale())
             .unwrap_or(1.0);
-        let Some(backend) = self.backend.as_mut() else {
-            return;
+        // La foto se hace con la GPU (en una ventana o en la sesión real)
+        let foto = {
+            let Some(renderer) = self.renderer() else { return };
+            Cierre::foto(renderer, &ventana, posicion, escala)
         };
-        if let Some(cierre) = Cierre::foto(backend.renderer(), &ventana, posicion, escala) {
+        if let Some(cierre) = foto {
             self.cierres.push(cierre);
         }
     }
