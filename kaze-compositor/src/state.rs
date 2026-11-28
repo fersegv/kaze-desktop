@@ -69,20 +69,16 @@ pub struct Kaze {
     pub handle: smithay::reexports::calloop::LoopHandle<'static, Kaze>,
     /// Hasta cuándo hay que seguir pintando (ver render.rs)
     pub animar_hasta: std::time::Instant,
-    /// Modo ventana: hay un fotograma programado
-    pub espera_ventana: bool,
     /// Modo ventana: su pantalla y lo necesario para pintarla
     pub lienzo: Option<crate::winit::Lienzo>,
-    /// Modo ventana: aún no se ha pintado nada
-    pub primer_fotograma: bool,
     /// La forma del puntero que pide la app de debajo
     pub cursor: smithay::input::pointer::CursorImageStatus,
     /// Imágenes de punteros (sesión real)
     pub cursores: crate::cursor::Cursores,
     /// Imágenes de las apps en la GPU (ver gpu.rs)
     pub dmabuf: Option<(smithay::wayland::dmabuf::DmabufState, smithay::wayland::dmabuf::DmabufGlobal)>,
-    pub viewporter_state: smithay::wayland::viewporter::ViewporterState,
-    pub escalas_state: smithay::wayland::fractional_scale::FractionalScaleManagerState,
+    pub viewporter_state: Option<smithay::wayland::viewporter::ViewporterState>,
+    pub escalas_state: Option<smithay::wayland::fractional_scale::FractionalScaleManagerState>,
     /// Ajustes del ratón y el touchpad
     pub entrada: kaze_ipc::Entrada,
     /// La sesión real: tarjeta gráfica, pantallas, teclado y ratón (ver sesion.rs)
@@ -109,9 +105,12 @@ impl Kaze {
         let capas_state = WlrLayerShellState::new::<Self>(&dh);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
         let popups = PopupManager::default();
-        // Escalado fraccionado (125 %, 150 %…): las apps pintan a la resolución justa
-        let viewporter_state = smithay::wayland::viewporter::ViewporterState::new::<Self>(&dh);
-        let escalas_state = smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(&dh);
+        // Escalado fraccionado (125 %, 150 %…): las apps pintan a la resolución justa.
+        // Con KAZE_SIN_FRACCIONAL=1 no se ofrece (por si alguna app se ve mal con él)
+        let fraccional = std::env::var_os("KAZE_SIN_FRACCIONAL").is_none();
+        let viewporter_state = fraccional.then(|| smithay::wayland::viewporter::ViewporterState::new::<Self>(&dh));
+        let escalas_state =
+            fraccional.then(|| smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(&dh));
         // Movimiento "en crudo" del ratón (lo usan los juegos)
         smithay::wayland::relative_pointer::RelativePointerManagerState::new::<Self>(&dh);
 
@@ -183,9 +182,7 @@ impl Kaze {
             aterrizajes: Vec::new(),
             handle: event_loop.handle(),
             animar_hasta: std::time::Instant::now(),
-            espera_ventana: false,
             lienzo: None,
-            primer_fotograma: true,
             cursor: smithay::input::pointer::CursorImageStatus::default_named(),
             cursores: Default::default(),
             sesion: None,

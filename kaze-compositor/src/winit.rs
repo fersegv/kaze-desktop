@@ -1,25 +1,16 @@
 //! Modo desarrollo: Kaze dentro de una ventana de tu escritorio actual (KDE).
 
-use std::time::Duration;
-
 use smithay::{
     backend::{
         renderer::damage::OutputDamageTracker,
         winit::{self, WinitEvent},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::calloop::{
-        EventLoop,
-        timer::{TimeoutAction, Timer},
-    },
+    reexports::calloop::EventLoop,
     utils::{Rectangle, Transform},
 };
 
 use crate::{Kaze, render::KAZE_FONDO};
-
-/// Cuando no hay nada nuevo que enseñar, avisamos a las apps a este ritmo (60 por segundo)
-/// en vez de al instante, para no gastar CPU dando vueltas.
-const RITMO: Duration = Duration::from_micros(16_667);
 
 pub fn init_winit(
     event_loop: &mut EventLoop<Kaze>,
@@ -63,16 +54,17 @@ pub fn init_winit(
     // (como la animación de cierre) puedan usar la GPU.
     state.backend = Some(backend);
     state.modo_ventana = true;
-    // Las apps pueden darnos sus imágenes directamente en la GPU
-    state.iniciar_dmabuf();
+    // Las apps pueden darnos sus imágenes directamente en la GPU (solo si hay
+    // aceleración gráfica: pintando por software no aporta nada)
+    if std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none() && !pinta_por_software(state) {
+        state.iniciar_dmabuf();
+    }
 
     event_loop.handle().insert_source(winit, move |event, _, state| {
         match event {
             WinitEvent::Resized { size, .. } => state.pantalla_cambia(size),
             WinitEvent::Input(event) => state.process_input_event(event),
-            WinitEvent::Redraw => {
-                state.pedir_fotograma();
-            }
+            WinitEvent::Redraw => pintar(state),
             WinitEvent::CloseRequested => state.loop_signal.stop(),
             _ => (),
         };
@@ -81,42 +73,32 @@ pub fn init_winit(
     Ok(())
 }
 
+/// ¿La "GPU" es en realidad el procesador? (máquina virtual sin aceleración)
+fn pinta_por_software(state: &mut Kaze) -> bool {
+    let Some(renderer) = state.renderer() else { return true };
+    smithay::backend::egl::EGLDevice::device_for_display(renderer.egl_context().display())
+        .map(|dispositivo| dispositivo.is_software())
+        .unwrap_or(true)
+}
+
 /// La pantalla de la ventana de desarrollo y lo necesario para pintarla.
 pub struct Lienzo {
     salida: Output,
     pintor: OutputDamageTracker,
 }
 
-/// Hay algo que pintar: lo programamos en nuestro propio bucle.
-///
-/// (No esperamos al aviso de "redibujar" de la ventana: dentro de KDE ese aviso
-/// solo llega cuando la ventana recibe algo, como el ratón, y Kaze se quedaba
-/// enseñando imágenes viejas.)
+/// Hay algo que pintar: se lo pedimos a la ventana.
 pub fn despertar(state: &mut Kaze) {
-    if state.lienzo.is_some() {
-        programar(state, Duration::ZERO, false);
+    if let Some(backend) = state.backend.as_ref() {
+        backend.window().request_redraw();
     }
 }
 
-/// Pinta dentro de un rato (y, si hace falta, avisa antes a las apps).
-fn programar(state: &mut Kaze, espera: Duration, avisar_apps: bool) {
-    if std::mem::replace(&mut state.espera_ventana, true) {
-        return;
-    }
-    let _ = state.handle.insert_source(Timer::from_duration(espera), move |_, _, state| {
-        state.espera_ventana = false;
-        if avisar_apps && let Some(salida) = state.lienzo.as_ref().map(|l| l.salida.clone()) {
-            state.enviar_fotogramas(&salida);
-        }
-        if state.hay_que_dibujar() {
-            pintar(state);
-        }
-        let _ = state.display_handle.flush_clients();
-        TimeoutAction::Drop
-    });
-}
-
-/// Pinta un fotograma (si hay algo nuevo) y avisa a las apps.
+/// Pinta un fotograma entero y, mientras haya movimiento, pide el siguiente.
+///
+/// Igual que antes de la Fase 1 (pantalla entera en cada fotograma: dentro de KDE,
+/// en una máquina virtual, repintar solo trozos dejaba rayas). La diferencia es
+/// que, cuando todo está quieto, se para y no gasta nada.
 fn pintar(state: &mut Kaze) {
     let Some(mut lienzo) = state.lienzo.take() else { return };
     let output = lienzo.salida.clone();
@@ -130,6 +112,10 @@ fn pintar(state: &mut Kaze) {
         let Some(otra_vez) = state.lienzo.take() else { return };
         lienzo = otra_vez;
     }
+    if !state.hay_que_dibujar() {
+        state.lienzo = Some(lienzo);
+        return;
+    }
     state.preparar_fotograma();
 
     // Sacamos el backend del estado mientras dibujamos (y lo devolvemos al final)
@@ -137,54 +123,34 @@ fn pintar(state: &mut Kaze) {
         state.lienzo = Some(lienzo);
         return;
     };
-    // En una ventana pintamos siempre la pantalla entera mientras hay movimiento
-    // (como antes de la Fase 1: dentro de KDE en una máquina virtual, repintar solo
-    // trozos dejaba rayas). Lo que ahorra CPU es que, cuando todo está quieto, no
-    // se pinta nada. Con KAZE_EDAD_BUFFER=1 se repintan solo los trozos que cambian.
-    let usar_edad = std::env::var_os("KAZE_EDAD_BUFFER").is_some();
-    let edad = if std::mem::replace(&mut state.primer_fotograma, false) || !usar_edad {
-        0
-    } else {
-        backend.buffer_age().unwrap_or(0)
-    };
-    let danado = 'fotograma: {
+    let tamano = backend.window_size();
+    let dibujado = 'fotograma: {
         let (renderer, mut framebuffer) = match backend.bind() {
             Ok(enlace) => enlace,
             Err(error) => {
                 // Un fotograma que no se puede dibujar no debe tumbar Kaze
                 eprintln!("Kaze: no se pudo preparar el fotograma: {error:?}");
-                break 'fotograma None;
+                break 'fotograma false;
             }
         };
         let elementos = state.elementos_salida(renderer, &output);
-        match lienzo.pintor.render_output(renderer, &mut framebuffer, edad, &elementos, KAZE_FONDO) {
-            Ok(resultado) => resultado.damage.cloned(),
-            Err(error) => {
-                eprintln!("Kaze: no se pudo dibujar el fotograma: {error:?}");
-                None
-            }
+        if let Err(error) = lienzo.pintor.render_output(renderer, &mut framebuffer, 0, &elementos, KAZE_FONDO) {
+            eprintln!("Kaze: no se pudo dibujar el fotograma: {error:?}");
+            break 'fotograma false;
         }
+        true
     };
-    // Se manda la ventana entera: así tu escritorio nunca enseña trozos viejos
-    let enviado = match danado {
-        Some(_) => {
-            let entera = Rectangle::from_size(backend.window_size());
-            backend.submit(Some(&[entera])).is_ok()
-        }
-        None => false,
-    };
+    let enviado = dibujado && backend.submit(Some(&[Rectangle::from_size(tamano)])).is_ok();
     state.backend = Some(backend);
     state.lienzo = Some(lienzo);
 
     if enviado {
-        // Las apps ya pueden preparar su siguiente fotograma
         state.enviar_fotogramas(&output);
     }
-    // Si sigue habiendo movimiento, el siguiente fotograma dentro de un momento.
-    // Si no se ha enseñado nada nuevo, las apps reciben el aviso entonces (no al
-    // instante, para no dar vueltas sin parar).
-    if state.hay_que_dibujar() || !enviado {
-        programar(state, RITMO, !enviado);
-    }
     state.despues_de_pintar();
+
+    // Mientras haya movimiento, el siguiente fotograma
+    if state.hay_que_dibujar() || !enviado {
+        despertar(state);
+    }
 }
