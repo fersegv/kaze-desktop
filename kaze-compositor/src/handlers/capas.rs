@@ -1,6 +1,7 @@
 //! Capas (protocolo "layer-shell"): barras, menús y fondos que no son ventanas normales.
 //! Es lo que usa kaze-shell para pegar la barra de tareas abajo y reservarle su sitio.
 
+use crate::ventana::Ventana;
 use smithay::{
     desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
     output::Output,
@@ -108,11 +109,11 @@ impl Kaze {
             });
             if let Some(teclado) = self.seat.get_keyboard() {
                 // Apuntamos quién lo tenía, para devolvérselo cuando el menú se cierre
-                let anterior = teclado.current_focus().filter(|foco| foco != superficie);
+                let anterior = teclado.current_focus().filter(|foco| !foco.es(superficie));
                 if anterior.is_some() {
                     self.foco_previo = anterior;
                 }
-                teclado.set_focus(self, Some(superficie.clone()), smithay::utils::SERIAL_COUNTER.next_serial());
+                teclado.set_focus(self, Some(superficie.clone().into()), smithay::utils::SERIAL_COUNTER.next_serial());
             }
         } else if !tiene_imagen && dado {
             // El menú se ha escondido: el teclado vuelve a las ventanas
@@ -132,30 +133,29 @@ impl Kaze {
     fn devolver_teclado_si_lo_tiene(&mut self, superficie: &WlSurface) {
         let previo = self.foco_previo.take();
         let Some(teclado) = self.seat.get_keyboard() else { return };
-        if teclado.current_focus().as_ref() != Some(superficie) {
+        if !teclado.current_focus().is_some_and(|f| f.es(superficie)) {
             return;
         }
-        if let Some(previo) = previo.filter(|p| p != superficie && smithay::reexports::wayland_server::Resource::is_alive(p)) {
-            let ventana = self
-                .space
-                .elements()
-                .find(|v| v.toplevel().map(|t| t.wl_surface() == &previo).unwrap_or(false))
-                .cloned();
+        if let Some(previo) = previo.filter(|p| !p.es(superficie) && smithay::utils::IsAlive::alive(p)) {
+            let ventana = self.space.elements().find(|v| v.foco().as_ref() == Some(&previo)).cloned();
             if let Some(ventana) = ventana {
                 self.enfocar(&ventana);
                 return;
             }
-            let es_capa_visible = self.space.outputs().any(|salida| {
-                layer_map_for_output(salida)
-                    .layer_for_surface(&previo, WindowSurfaceType::TOPLEVEL)
-                    .is_some()
+            let es_capa_visible = previo.superficie().is_some_and(|previa| {
+                self.space.outputs().any(|salida| {
+                    layer_map_for_output(salida)
+                        .layer_for_surface(&previa, WindowSurfaceType::TOPLEVEL)
+                        .is_some()
+                })
             });
             if es_capa_visible {
                 teclado.set_focus(self, Some(previo), smithay::utils::SERIAL_COUNTER.next_serial());
                 return;
             }
         }
-        match self.space.elements().last().cloned() {
+        let arriba = self.space.elements().rev().find(|v| !v.es_suelta()).cloned();
+        match arriba {
             Some(ventana) => self.enfocar(&ventana),
             None => teclado.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial()),
         }

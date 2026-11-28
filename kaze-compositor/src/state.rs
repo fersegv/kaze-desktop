@@ -62,7 +62,7 @@ pub struct Kaze {
     /// Resoluciones posibles y pantalla completa
     pub pantalla: crate::pantalla::Pantalla,
     /// Quién tenía el teclado antes de que un menú se lo quedara (para devolvérselo)
-    pub foco_previo: Option<WlSurface>,
+    pub foco_previo: Option<crate::foco::Foco>,
     /// Modo claro u oscuro (cambia el fondo de Kaze y el selector de Alt+Tab)
     pub tema: kaze_ipc::Tema,
     /// Para programar cosas en el bucle de Kaze (temporizadores, tareas)
@@ -83,6 +83,11 @@ pub struct Kaze {
     pub entrada: kaze_ipc::Entrada,
     /// La sesión real: tarjeta gráfica, pantallas, teclado y ratón (ver sesion.rs)
     pub sesion: Option<crate::sesion::Sesion>,
+    /// Gestor de ventanas X11 (XWayland), cuando ya está en marcha
+    pub xwm: Option<smithay::xwayland::X11Wm>,
+    pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
+    /// Ventanas a pantalla completa y dónde estaban antes
+    pub antes_completa: Vec<(Window, smithay::utils::Rectangle<i32, Logical>)>,
     /// La ventana de desarrollo y la GPU
     pub backend: Option<
         smithay::backend::winit::WinitGraphicsBackend<smithay::backend::renderer::gles::GlesRenderer>,
@@ -116,6 +121,8 @@ impl Kaze {
         smithay::wayland::relative_pointer::RelativePointerManagerState::new::<Self>(&dh);
 
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
+        // Para asociar cada ventana X11 con su superficie Wayland
+        let xwayland_shell_state = smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
 
         // Data device is responsible for clipboard and drag-and-drop
         let data_device_state = DataDeviceState::new::<Self>(&dh);
@@ -192,6 +199,9 @@ impl Kaze {
             escalas_state,
             entrada: crate::sesion::entrada_guardada(),
             backend: None,
+            xwm: None,
+            xwayland_shell_state,
+            antes_completa: Vec::new(),
         }
     }
 
@@ -265,9 +275,7 @@ impl Kaze {
     pub fn desactivar_ventanas(&mut self) {
         self.space.elements().for_each(|window| {
             window.set_activated(false);
-            if let Some(toplevel) = window.toplevel() {
-                toplevel.send_pending_configure();
-            }
+            crate::ventana::Ventana::enviar_pendiente(window);
         });
     }
 
@@ -277,6 +285,7 @@ impl Kaze {
         let Some(foco) = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus()) else {
             return false;
         };
+        let Some(foco) = foco.superficie() else { return false };
         self.space.outputs().any(|salida| {
             layer_map_for_output(salida)
                 .layer_for_surface(&foco, WindowSurfaceType::TOPLEVEL)

@@ -29,11 +29,10 @@ use smithay::{
     },
     desktop::Window,
     input::keyboard::{FilterResult, Keysym, KeysymHandle, ModifiersState},
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
 };
 
-use crate::{Kaze, render::KazeElemento};
+use crate::{Kaze, render::KazeElemento, ventana::Ventana};
 
 /// Lo que puede hacer un atajo.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -192,11 +191,10 @@ impl Kaze {
             Accion::CambiarVentana { hacia_atras } => self.mover_selector(hacia_atras),
             Accion::CancelarSelector => self.atajos.selector = None,
             Accion::CerrarVentana => {
-                if let Some(ventana) = self.ventana_activa()
-                    && let Some(toplevel) = ventana.toplevel() {
-                        // Pedimos a la app que se cierre (puede preguntar "¿guardar cambios?")
-                        toplevel.send_close();
-                    }
+                if let Some(ventana) = self.ventana_activa() {
+                    // Pedimos a la app que se cierre (puede preguntar "¿guardar cambios?")
+                    ventana.cerrar();
+                }
             }
             Accion::AbrirTerminal => lanzar(&[&["foot"], &["konsole"]], "konsole", &self.socket_name),
             Accion::AbrirArchivos => {
@@ -220,29 +218,29 @@ impl Kaze {
     /// La ventana que tiene el foco del teclado ahora mismo.
     fn ventana_activa(&self) -> Option<Window> {
         let foco = self.seat.get_keyboard()?.current_focus()?;
-        self.space
-            .elements()
-            .find(|v| v.toplevel().map(|t| t.wl_surface() == &foco).unwrap_or(false))
-            .cloned()
+        self.space.elements().find(|v| v.foco().as_ref() == Some(&foco)).cloned()
     }
 
     /// Sube una ventana arriba del todo y le da el teclado.
     pub fn enfocar(&mut self, ventana: &Window) {
         self.space.raise_element(ventana, true);
-        if let (Some(teclado), Some(toplevel)) = (self.seat.get_keyboard(), ventana.toplevel()) {
-            let superficie = toplevel.wl_surface().clone();
-            teclado.set_focus(self, Some(superficie), SERIAL_COUNTER.next_serial());
+        // En X11, además, al frente también para su servidor X
+        if let (Some(xwm), Some(x11)) = (self.xwm.as_mut(), ventana.x11_surface())
+            && let Err(error) = xwm.raise_window(x11)
+        {
+            eprintln!("Kaze: no se pudo subir la ventana X11: {error}");
         }
-        self.space.elements().for_each(|v| {
-            if let Some(toplevel) = v.toplevel() {
-                toplevel.send_pending_configure();
-            }
-        });
+        // Los menús sueltos de X11 siguen por encima
+        self.subir_sueltas();
+        if let (Some(teclado), Some(foco)) = (self.seat.get_keyboard(), ventana.foco()) {
+            teclado.set_focus(self, Some(foco), SERIAL_COUNTER.next_serial());
+        }
+        self.space.elements().for_each(|v| v.enviar_pendiente());
     }
 
     fn mover_selector(&mut self, hacia_atras: bool) {
         let selector = self.atajos.selector.get_or_insert_with(|| Selector {
-            ventanas: self.space.elements().rev().cloned().collect(),
+            ventanas: self.space.elements().rev().filter(|v| !v.es_suelta()).cloned().collect(),
             elegida: 0,
         });
         let total = selector.ventanas.len();
@@ -310,7 +308,9 @@ impl Kaze {
     /// Maximiza una ventana o la pega a media pantalla.
     pub fn colocar_ventana(&mut self, ventana: &Window, colocacion: Colocacion) {
         let Some(destino) = self.zona_de(colocacion) else { return };
-        let Some(toplevel) = ventana.toplevel() else { return };
+        if ventana.es_suelta() {
+            return;
+        }
 
         // Recordamos cómo estaba, para poder restaurarla
         if !self.atajos.antes.iter().any(|(v, _)| v == ventana)
@@ -320,15 +320,7 @@ impl Kaze {
             self.atajos.antes.push((ventana.clone(), Rectangle::new(posicion, tamano)));
         }
 
-        toplevel.with_pending_state(|estado| {
-            estado.size = Some(destino.size);
-            if colocacion == Colocacion::Maximizada {
-                estado.states.set(xdg_toplevel::State::Maximized);
-            } else {
-                estado.states.unset(xdg_toplevel::State::Maximized);
-            }
-        });
-        toplevel.send_configure();
+        ventana.pedir_zona(destino, colocacion == Colocacion::Maximizada);
         self.space.map_element(ventana.clone(), destino.loc, true);
     }
 
@@ -347,13 +339,7 @@ impl Kaze {
         };
         let ventana = ventana.clone();
         let (_, antes) = self.atajos.antes.remove(indice);
-        if let Some(toplevel) = ventana.toplevel() {
-            toplevel.with_pending_state(|estado| {
-                estado.size = Some(antes.size);
-                estado.states.unset(xdg_toplevel::State::Maximized);
-            });
-            toplevel.send_configure();
-        }
+        ventana.pedir_zona(antes, false);
         self.space.map_element(ventana, antes.loc, true);
         true
     }

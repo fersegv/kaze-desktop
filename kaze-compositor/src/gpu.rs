@@ -61,8 +61,8 @@ impl Kaze {
         };
         for ventana in self.space.elements() {
             let salida = self.space.outputs_for_element(ventana).into_iter().next().or_else(|| self.space.outputs().next().cloned());
-            if let (Some(salida), Some(toplevel)) = (salida, ventana.toplevel()) {
-                poner(toplevel.wl_surface(), salida.current_scale().fractional_scale());
+            if let (Some(salida), Some(superficie)) = (salida, crate::ventana::Ventana::superficie(ventana)) {
+                poner(&superficie, salida.current_scale().fractional_scale());
             }
         }
         for salida in self.space.outputs() {
@@ -99,7 +99,7 @@ impl FractionalScaleHandler for Kaze {
         let salida = self
             .space
             .elements()
-            .find(|v| v.toplevel().is_some_and(|t| t.wl_surface() == &raiz))
+            .find(|v| crate::ventana::Ventana::es(*v, &raiz))
             .and_then(|v| self.space.outputs_for_element(v).into_iter().next())
             .or_else(|| self.space.outputs().next().cloned());
         if let Some(salida) = salida {

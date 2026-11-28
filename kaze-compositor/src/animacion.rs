@@ -11,6 +11,8 @@ use std::{
 
 use smithay::desktop::{Space, Window};
 
+use crate::ventana::Ventana;
+
 /// Cuánto dura como mucho la animación de abrir una ventana.
 const DURACION_APERTURA: Duration = Duration::from_millis(700);
 /// Tamaño con el que aparece una ventana nueva (0.9 = al 90%) antes de crecer.
@@ -62,11 +64,18 @@ impl Aperturas {
     /// Devuelve el estado de una ventana en este fotograma.
     /// La primera vez que vemos una ventana con contenido, empieza su animación.
     pub fn progreso(&mut self, ventana: &Window) -> Estado {
+        // Los menús sueltos de X11 salen tal cual, sin animación
+        if ventana.es_suelta() {
+            return Estado { opacidad: 1.0, escala: 1.0, recien_abierta: false };
+        }
         let inicio = match self.ventanas.iter().find(|(v, _)| v == ventana) {
             Some((_, inicio)) => *inicio,
             None => {
-                // Aún no ha pintado nada: no la mostramos todavía
-                if ventana.geometry().size.is_empty() {
+                // Aún no ha pintado nada: no la mostramos todavía (en X11, la ventana
+                // existe antes de tener su superficie Wayland)
+                let sin_imagen = ventana.geometry().size.is_empty()
+                    || (ventana.es_x11() && ventana.superficie().is_none());
+                if sin_imagen {
                     return Estado { opacidad: 0.0, escala: ESCALA_INICIAL, recien_abierta: false };
                 }
                 let ahora = Instant::now();

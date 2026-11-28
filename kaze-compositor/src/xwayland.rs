@@ -1,0 +1,428 @@
+//! XWayland: las apps antiguas de X11 dentro de Kaze.
+//!
+//! Wayland es lo nuevo, pero muchas cosas siguen hablando X11: Steam, casi todos los
+//! juegos (Proton y Wine), apps de Java, programas viejos… XWayland es un servidor X
+//! que corre como una app más de Kaze: cada ventana X11 se convierte en una superficie
+//! Wayland, y aquí la tratamos como cualquier otra ventana (barra de tareas, Alt+Tab,
+//! encajar, animaciones…).
+//!
+//! Kaze hace también de "gestor de ventanas" de X11 (el X11Wm de Smithay): decide dónde
+//! va cada ventana, cuál está activa, y pasa el portapapeles entre X11 y Wayland.
+
+use std::os::fd::OwnedFd;
+
+use smithay::{
+    desktop::Window,
+    input::pointer::Focus,
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+    wayland::{
+        selection::{
+            SelectionTarget,
+            data_device::{
+                clear_data_device_selection, current_data_device_selection_userdata,
+                request_data_device_client_selection, set_data_device_selection,
+            },
+        },
+        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
+    },
+    xwayland::{
+        X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
+        xwm::{Reorder, ResizeEdge as BordeX11, XwmId},
+    },
+};
+
+use crate::{
+    Kaze,
+    foco::Foco,
+    grabs::{MoveSurfaceGrab, ResizeSurfaceGrab, resize_grab::ResizeEdge},
+    ventana::Ventana,
+};
+
+impl Kaze {
+    /// Arranca XWayland. Si no está instalado, Kaze sigue funcionando sin él
+    /// (solo con apps Wayland). Se puede desactivar con KAZE_SIN_X11=1.
+    pub fn iniciar_xwayland(&mut self) {
+        if std::env::var_os("KAZE_SIN_X11").is_some() {
+            return;
+        }
+        let (xwayland, cliente) = match XWayland::spawn(
+            &self.display_handle,
+            None,
+            std::iter::empty::<(String, String)>(),
+            std::iter::empty::<String>(),
+            true,
+            std::process::Stdio::null(),
+            std::process::Stdio::null(),
+            |_| (),
+        ) {
+            Ok(arrancado) => arrancado,
+            Err(error) => {
+                eprintln!("Kaze: no se pudo arrancar XWayland ({error}); las apps X11 no funcionarán");
+                return;
+            }
+        };
+        // Las apps que lancemos a partir de ahora encontrarán este servidor X
+        let pantalla_x = format!(":{}", xwayland.display_number());
+        unsafe { std::env::set_var("DISPLAY", &pantalla_x) };
+        println!("🪟  XWayland en {pantalla_x}");
+
+        let dh = self.display_handle.clone();
+        let resultado = self.handle.insert_source(xwayland, move |evento, _, kaze| match evento {
+            XWaylandEvent::Ready { x11_socket, .. } => {
+                match X11Wm::start_wm(kaze.handle.clone(), &dh, x11_socket, cliente.clone()) {
+                    Ok(mut wm) => {
+                        // El puntero por defecto de las ventanas X11 (el mismo que el de Kaze)
+                        let (pixeles, tamano, punta) = kaze.cursores.flecha_x11();
+                        if let Err(error) = wm.set_cursor(&pixeles, tamano, punta) {
+                            eprintln!("Kaze: XWayland no aceptó el puntero: {error}");
+                        }
+                        kaze.xwm = Some(wm);
+                    }
+                    Err(error) => eprintln!("Kaze: no se pudo gestionar las ventanas X11: {error}"),
+                }
+            }
+            XWaylandEvent::Error => eprintln!("Kaze: XWayland se ha cerrado al arrancar"),
+        });
+        if let Err(error) = resultado {
+            eprintln!("Kaze: no se pudo vigilar XWayland: {error}");
+        }
+    }
+
+    /// La ventana X11 que está en pantalla (no minimizada).
+    fn en_pantalla(&self, x11: &X11Surface) -> Option<Window> {
+        self.space.elements().find(|v| v.x11_surface() == Some(x11)).cloned()
+    }
+
+    /// La ventana de Kaze que corresponde a una ventana X11.
+    fn ventana_x11(&self, x11: &X11Surface) -> Option<Window> {
+        self.space
+            .elements()
+            .find(|v| v.x11_surface() == Some(x11))
+            .cloned()
+            .or_else(|| self.ipc.minimizadas.iter().map(|(v, _)| v).find(|v| v.x11_surface() == Some(x11)).cloned())
+    }
+
+    /// Le cuenta al servidor X dónde está cada ventana (cuando la movemos nosotros:
+    /// arrastrar, encajar, centrar…). Si no, sus menús saldrían en el sitio equivocado.
+    pub fn ajustar_x11(&mut self) {
+        for ventana in self.space.elements() {
+            let Some(x11) = ventana.x11_surface() else { continue };
+            if x11.is_override_redirect() {
+                continue;
+            }
+            let Some(donde) = self.space.element_location(ventana) else { continue };
+            let ultima = x11.pending_configure().unwrap_or_else(|| x11.last_configure());
+            if ultima.loc != donde {
+                let _ = x11.configure(Rectangle::new(donde, ultima.size));
+            }
+        }
+    }
+
+    /// Las ventanas sueltas de X11 (menús, desplegables) siempre por encima del resto.
+    pub fn subir_sueltas(&mut self) {
+        let sueltas: Vec<Window> = self.space.elements().filter(|v| v.es_suelta()).cloned().collect();
+        for suelta in sueltas {
+            self.space.raise_element(&suelta, false);
+        }
+    }
+
+    /// Pone o quita una ventana a pantalla completa (Wayland o X11).
+    pub fn pantalla_completa(&mut self, ventana: &Window, activar: bool) {
+        if activar {
+            let salida = self
+                .space
+                .outputs_for_element(ventana)
+                .into_iter()
+                .next()
+                .or_else(|| self.space.outputs().next().cloned());
+            let Some(zona) = salida.and_then(|s| self.space.output_geometry(&s)) else { return };
+            // Recordamos dónde estaba para volver luego
+            if !self.antes_completa.iter().any(|(v, _)| v == ventana)
+                && let Some(donde) = self.space.element_location(ventana)
+            {
+                self.antes_completa.push((ventana.clone(), Rectangle::new(donde, ventana.geometry().size)));
+            }
+            if let Some(toplevel) = ventana.toplevel() {
+                toplevel.with_pending_state(|estado| {
+                    estado.size = Some(zona.size);
+                    estado.states.set(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Fullscreen);
+                });
+                toplevel.send_configure();
+            } else if let Some(x11) = ventana.x11_surface() {
+                let _ = x11.set_fullscreen(true);
+                let _ = x11.configure(zona);
+            }
+            self.space.map_element(ventana.clone(), zona.loc, true);
+            self.enfocar(ventana);
+        } else {
+            let antes = self
+                .antes_completa
+                .iter()
+                .position(|(v, _)| v == ventana)
+                .map(|i| self.antes_completa.remove(i).1);
+            if let Some(toplevel) = ventana.toplevel() {
+                toplevel.with_pending_state(|estado| {
+                    estado.size = antes.map(|a| a.size);
+                    estado.states.unset(smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State::Fullscreen);
+                });
+                toplevel.send_configure();
+            } else if let Some(x11) = ventana.x11_surface() {
+                let _ = x11.set_fullscreen(false);
+                if let Some(antes) = antes {
+                    let _ = x11.configure(antes);
+                }
+            }
+            if let Some(antes) = antes {
+                self.space.map_element(ventana.clone(), antes.loc, true);
+            }
+        }
+        self.pedir_fotograma();
+    }
+}
+
+impl XWaylandShellHandler for Kaze {
+    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
+        &mut self.xwayland_shell_state
+    }
+}
+
+impl XwmHandler for Kaze {
+    fn xwm_state(&mut self, _xwm: XwmId) -> &mut X11Wm {
+        self.xwm.as_mut().expect("XWayland en marcha")
+    }
+
+    fn new_window(&mut self, _xwm: XwmId, _ventana: X11Surface) {}
+    fn new_override_redirect_window(&mut self, _xwm: XwmId, _ventana: X11Surface) {}
+
+    /// Una app X11 quiere enseñar una ventana: la ponemos donde está el ratón
+    /// (luego se centra y se anima como las demás, en render.rs).
+    fn map_window_request(&mut self, _xwm: XwmId, x11: X11Surface) {
+        if x11.set_mapped(true).is_err() {
+            return;
+        }
+        let ventana = Window::new_x11_window(x11.clone());
+        let raton = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
+        let zona = self.salida_en(raton).and_then(|s| self.space.output_geometry(&s)).unwrap_or_default();
+        let tamano = x11.geometry().size;
+        let donde = zona.loc + Point::from(((zona.size.w - tamano.w).max(0) / 2, (zona.size.h - tamano.h).max(0) / 2));
+        let _ = x11.configure(Rectangle::new(donde, tamano));
+        self.space.map_element(ventana, donde, false);
+        self.pedir_fotograma();
+    }
+
+    /// Menús y avisos de X11: van exactamente donde diga la app, por encima de todo.
+    fn mapped_override_redirect_window(&mut self, _xwm: XwmId, x11: X11Surface) {
+        let donde = x11.geometry().loc;
+        self.space.map_element(Window::new_x11_window(x11), donde, false);
+        self.pedir_fotograma();
+    }
+
+    fn unmapped_window(&mut self, _xwm: XwmId, x11: X11Surface) {
+        self.pedir_fotograma();
+        if !x11.is_override_redirect() {
+            // La "foto" para la animación de cierre, mientras todavía tiene imagen
+            if let Some(superficie) = x11.wl_surface() {
+                self.fotografiar_cierre(&superficie);
+            }
+        }
+        let tenia_teclado = self
+            .seat
+            .get_keyboard()
+            .and_then(|t| t.current_focus())
+            .is_some_and(|f| f == Foco::X11(x11.clone()));
+        let ventana = self.en_pantalla(&x11);
+        if let Some(ventana) = ventana {
+            self.space.unmap_elem(&ventana);
+        }
+        self.ipc.minimizadas.retain(|(v, _)| v.x11_surface() != Some(&x11));
+        self.antes_completa.retain(|(v, _)| v.x11_surface() != Some(&x11));
+        self.atajos.antes.retain(|(v, _)| v.x11_surface() != Some(&x11));
+        if !x11.is_override_redirect() {
+            let _ = x11.set_mapped(false);
+        }
+        // El teclado pasa a la ventana que queda arriba
+        let siguiente = self.space.elements().rev().find(|v| !v.es_suelta()).cloned();
+        if tenia_teclado && let Some(siguiente) = siguiente {
+            self.enfocar(&siguiente);
+        }
+    }
+
+    fn destroyed_window(&mut self, _xwm: XwmId, _x11: X11Surface) {}
+
+    /// La app quiere otro tamaño (o, antes de enseñarse, otra posición).
+    fn configure_request(
+        &mut self,
+        _xwm: XwmId,
+        x11: X11Surface,
+        x: Option<i32>,
+        y: Option<i32>,
+        w: Option<u32>,
+        h: Option<u32>,
+        _reorder: Option<Reorder>,
+    ) {
+        let mut zona = x11.last_configure();
+        if let Some(w) = w {
+            zona.size.w = w as i32;
+        }
+        if let Some(h) = h {
+            zona.size.h = h as i32;
+        }
+        // Moverse sola solo puede antes de estar en pantalla (luego la movemos nosotros)
+        let en_pantalla = self.space.elements().any(|v| v.x11_surface() == Some(&x11));
+        if !en_pantalla {
+            if let Some(x) = x {
+                zona.loc.x = x;
+            }
+            if let Some(y) = y {
+                zona.loc.y = y;
+            }
+        }
+        let _ = x11.configure(zona);
+    }
+
+    fn configure_notify(
+        &mut self,
+        _xwm: XwmId,
+        x11: X11Surface,
+        zona: Rectangle<i32, Logical>,
+        _encima_de: Option<u32>,
+    ) {
+        // Las sueltas (menús) se colocan solas; las normales las colocamos nosotros
+        if !x11.is_override_redirect() {
+            return;
+        }
+        if let Some(ventana) = self.en_pantalla(&x11) {
+            self.space.map_element(ventana, zona.loc, false);
+            self.pedir_fotograma();
+        }
+    }
+
+    fn maximize_request(&mut self, _xwm: XwmId, x11: X11Surface) {
+        if let Some(ventana) = self.ventana_x11(&x11) {
+            self.colocar_ventana(&ventana, crate::atajos::Colocacion::Maximizada);
+        }
+    }
+
+    fn unmaximize_request(&mut self, _xwm: XwmId, x11: X11Surface) {
+        if let Some(ventana) = self.ventana_x11(&x11)
+            && !self.restaurar_ventana(&ventana)
+        {
+            let _ = x11.set_maximized(false);
+        }
+    }
+
+    fn fullscreen_request(&mut self, _xwm: XwmId, x11: X11Surface) {
+        if let Some(ventana) = self.ventana_x11(&x11) {
+            self.pantalla_completa(&ventana, true);
+        } else {
+            // Aún no está en pantalla: que ya salga a pantalla completa
+            let _ = x11.set_fullscreen(true);
+            if let Some(zona) = self.space.outputs().next().and_then(|s| self.space.output_geometry(s)) {
+                let _ = x11.configure(zona);
+            }
+        }
+    }
+
+    fn unfullscreen_request(&mut self, _xwm: XwmId, x11: X11Surface) {
+        if let Some(ventana) = self.ventana_x11(&x11) {
+            self.pantalla_completa(&ventana, false);
+        } else {
+            let _ = x11.set_fullscreen(false);
+        }
+    }
+
+    fn minimize_request(&mut self, _xwm: XwmId, x11: X11Surface) {
+        if let Some(ventana) = self.en_pantalla(&x11) {
+            self.minimizar(&ventana);
+        }
+    }
+
+    /// Una app X11 pide pasar al frente (por ejemplo, Steam al abrir un juego).
+    fn active_window_request(
+        &mut self,
+        _xwm: XwmId,
+        x11: X11Surface,
+        _momento: u32,
+        _activa_ahora: Option<X11Surface>,
+    ) {
+        if let Some(ventana) = self.en_pantalla(&x11) {
+            self.enfocar(&ventana);
+        }
+    }
+
+    /// Su barra de título propia (como la de Steam): mover la ventana.
+    fn move_request(&mut self, _xwm: XwmId, x11: X11Surface, _boton: u32) {
+        let Some(puntero) = self.seat.get_pointer() else { return };
+        let Some(start_data) = puntero.grab_start_data() else { return };
+        let Some(ventana) = self.en_pantalla(&x11) else {
+            return;
+        };
+        let Some(initial_window_location) = self.space.element_location(&ventana) else { return };
+        self.empezar_arrastre(&ventana);
+        let grab = MoveSurfaceGrab {
+            start_data,
+            window: ventana,
+            initial_window_location,
+            desencajada: false,
+        };
+        puntero.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
+    }
+
+    /// Sus bordes propios: cambiar el tamaño.
+    fn resize_request(&mut self, _xwm: XwmId, x11: X11Surface, _boton: u32, borde: BordeX11) {
+        let Some(puntero) = self.seat.get_pointer() else { return };
+        let Some(start_data) = puntero.grab_start_data() else { return };
+        let Some(ventana) = self.en_pantalla(&x11) else {
+            return;
+        };
+        let Some(donde) = self.space.element_location(&ventana) else { return };
+        let bordes = match borde {
+            BordeX11::Top => ResizeEdge::TOP,
+            BordeX11::Bottom => ResizeEdge::BOTTOM,
+            BordeX11::Left => ResizeEdge::LEFT,
+            BordeX11::Right => ResizeEdge::RIGHT,
+            BordeX11::TopLeft => ResizeEdge::TOP_LEFT,
+            BordeX11::TopRight => ResizeEdge::TOP_RIGHT,
+            BordeX11::BottomLeft => ResizeEdge::BOTTOM_LEFT,
+            BordeX11::BottomRight => ResizeEdge::BOTTOM_RIGHT,
+        };
+        let tamano: Size<i32, Logical> = ventana.geometry().size;
+        let grab = ResizeSurfaceGrab::start(start_data, ventana, bordes, Rectangle::new(donde, tamano));
+        puntero.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
+    }
+
+    // Portapapeles: X11 → Wayland y Wayland → X11
+
+    /// Solo la ventana X11 activa puede leer el portapapeles (como en Wayland).
+    fn allow_selection_access(&mut self, xwm: XwmId, _seleccion: SelectionTarget) -> bool {
+        matches!(
+            self.seat.get_keyboard().and_then(|t| t.current_focus()),
+            Some(Foco::X11(x11)) if x11.xwm_id() == Some(xwm)
+        )
+    }
+
+    fn send_selection(&mut self, _xwm: XwmId, seleccion: SelectionTarget, tipo: String, fd: OwnedFd) {
+        if seleccion == SelectionTarget::Clipboard
+            && let Err(error) = request_data_device_client_selection(&self.seat, tipo, fd)
+        {
+            eprintln!("Kaze: no se pudo pasar el portapapeles a X11: {error:?}");
+        }
+    }
+
+    fn new_selection(&mut self, _xwm: XwmId, seleccion: SelectionTarget, tipos: Vec<String>) {
+        if seleccion == SelectionTarget::Clipboard {
+            set_data_device_selection(&self.display_handle, &self.seat, tipos, ());
+        }
+    }
+
+    fn cleared_selection(&mut self, _xwm: XwmId, seleccion: SelectionTarget) {
+        if seleccion == SelectionTarget::Clipboard && current_data_device_selection_userdata(&self.seat).is_some() {
+            clear_data_device_selection(&self.display_handle, &self.seat);
+        }
+    }
+
+    fn disconnected(&mut self, _xwm: XwmId) {
+        eprintln!("Kaze: XWayland se ha desconectado");
+        self.xwm = None;
+    }
+}

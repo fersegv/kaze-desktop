@@ -27,7 +27,7 @@ use smithay::{
     wayland::shell::wlr_layer::Layer,
 };
 
-use crate::Kaze;
+use crate::{Kaze, ventana::Ventana};
 
 smithay::backend::renderer::element::render_elements! {
     /// Todo lo que Kaze sabe dibujar.
@@ -75,6 +75,14 @@ impl Kaze {
         let ventanas: Vec<Window> = self.space.elements().cloned().collect();
         for ventana in ventanas {
             if !self.aperturas.progreso(&ventana).recien_abierta {
+                continue;
+            }
+            // A pantalla completa o maximizada ya está en su sitio: solo le damos el teclado
+            let colocada = ventana.a_pantalla_completa()
+                || self.antes_completa.iter().any(|(v, _)| v == &ventana)
+                || self.atajos.antes.iter().any(|(v, _)| v == &ventana);
+            if colocada {
+                self.enfocar(&ventana);
                 continue;
             }
             // Las ventanas nuevas se abren centradas en la pantalla donde está el ratón,
@@ -137,12 +145,22 @@ impl Kaze {
             elementos.extend(self.cierres.iter().rev().map(|cierre| KazeElemento::Cierre(cierre.elemento())));
         }
 
-        // Encima de las ventanas: menús y barras
+        // Encima de las ventanas: menús y barras. Una ventana a pantalla completa (un
+        // juego, un vídeo) tapa la barra de tareas; los menús de Kaze siguen encima.
         elementos.extend(elementos_capa(renderer, salida, Layer::Overlay, escala));
-        elementos.extend(elementos_capa(renderer, salida, Layer::Top, escala));
+        let barras = elementos_capa(renderer, salida, Layer::Top, escala);
+        let mut ventanas_normales: Vec<KazeElemento> = Vec::new();
+        let mut completa: Vec<KazeElemento> = Vec::new();
 
         let ventanas: Vec<Window> = self.space.elements().rev().cloned().collect();
         for ventana in ventanas {
+            // La de pantalla completa que está arriba va por encima de la barra;
+            // si otra ventana se le pone delante, vuelve a su sitio normal
+            let destino = if ventana.a_pantalla_completa() && ventanas_normales.is_empty() {
+                &mut completa
+            } else {
+                &mut ventanas_normales
+            };
             let Some(posicion) = self.space.element_location(&ventana) else { continue };
             let geometria = ventana.geometry();
             // Solo las que se ven en esta pantalla
@@ -164,7 +182,7 @@ impl Kaze {
 
             let superficies: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
                 ventana.render_elements(renderer, donde_pintar, escala.into(), opacidad);
-            elementos.extend(superficies.into_iter().map(|superficie| {
+            destino.extend(superficies.into_iter().map(|superficie| {
                 KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, centro, escala_ventana))
             }));
 
@@ -177,7 +195,7 @@ impl Kaze {
             {
                 zona_encaje.loc -= zona.loc;
                 let a = aparicion as f32;
-                elementos.push(KazeElemento::Forma(crate::atajos::rectangulo_redondeado(
+                ventanas_normales.push(KazeElemento::Forma(crate::atajos::rectangulo_redondeado(
                     &forma,
                     zona_encaje,
                     [0.85, 0.85, 0.9, 0.16 * a],
@@ -185,6 +203,10 @@ impl Kaze {
                 )));
             }
         }
+
+        elementos.extend(completa);
+        elementos.extend(barras);
+        elementos.extend(ventanas_normales);
 
         // Debajo de las ventanas: el escritorio y lo que vaya pegado al fondo
         elementos.extend(elementos_capa(renderer, salida, Layer::Bottom, escala));

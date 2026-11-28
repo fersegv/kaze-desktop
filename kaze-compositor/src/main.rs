@@ -12,6 +12,7 @@ mod arrastre;
 mod atajos;
 mod cierre;
 mod cursor;
+mod foco;
 mod fondo;
 mod gpu;
 mod handlers;
@@ -19,6 +20,8 @@ mod ipc;
 mod pantalla;
 mod render;
 mod sesion;
+mod ventana;
+mod xwayland;
 
 mod grabs;
 mod input;
@@ -53,6 +56,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Las apps que lancemos desde aquí se conectarán a Kaze y no a tu escritorio actual
     unsafe { std::env::set_var("WAYLAND_DISPLAY", &state.socket_name) };
+    // Las apps antiguas de X11 (Steam, juegos, Wine…) por XWayland. Pone DISPLAY.
+    state.iniciar_xwayland();
     if sesion_real {
         anunciar_sesion();
     }
@@ -77,6 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // (si no, una app nueva puede quedarse esperando hasta el siguiente fotograma)
         state.space.refresh();
         state.popups.cleanup();
+        state.ajustar_x11();
         let _ = state.display_handle.flush_clients();
     })?;
 
@@ -90,7 +96,7 @@ fn anunciar_sesion() {
         std::env::set_var("XDG_CURRENT_DESKTOP", "Kaze");
         std::env::set_var("XDG_SESSION_DESKTOP", "kaze");
         std::env::set_var("XDG_SESSION_TYPE", "wayland");
-        // Que las apps usen Wayland siempre que puedan (aún no hay XWayland)
+        // Que las apps usen Wayland siempre que puedan (X11 queda para las que no saben)
         std::env::set_var("MOZ_ENABLE_WAYLAND", "1");
         std::env::set_var("QT_QPA_PLATFORM", "wayland;xcb");
         std::env::set_var("ELECTRON_OZONE_PLATFORM_HINT", "auto");
@@ -98,6 +104,7 @@ fn anunciar_sesion() {
     }
     let variables = [
         "WAYLAND_DISPLAY",
+        "DISPLAY",
         "XDG_CURRENT_DESKTOP",
         "XDG_SESSION_DESKTOP",
         "XDG_SESSION_TYPE",

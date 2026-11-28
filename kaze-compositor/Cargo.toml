@@ -30,6 +30,8 @@ features = [
     "renderer_gl",
     "wayland_frontend",
     "desktop",
+    # Apps antiguas de X11 (Steam, juegos, Wine…)
+    "xwayland",
 ]
 
 [dependencies.smithay-drm-extras]

@@ -4,7 +4,6 @@ use smithay::{
         KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
     input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
@@ -94,6 +93,42 @@ impl Kaze {
 
                 let button_state = event.state();
 
+                // Tecla Windows + arrastrar con el botón izquierdo: mover cualquier ventana
+                // cogiéndola por donde sea (sirve para las apps X11 sin barra de título).
+                // En una ventana de desarrollo, Ctrl+Alt hace de tecla Windows.
+                const BTN_IZQUIERDO: u32 = 0x110;
+                let mods = keyboard.modifier_state();
+                let tecla_windows = mods.logo || (self.modo_ventana && mods.ctrl && mods.alt);
+                if ButtonState::Pressed == button_state
+                    && button == BTN_IZQUIERDO
+                    && tecla_windows
+                    && !pointer.is_grabbed()
+                    && !self.sobre_capa_superior(pointer.current_location())
+                    && let Some(ventana) = self
+                        .space
+                        .element_under(pointer.current_location())
+                        .map(|(v, _)| v.clone())
+                    && !crate::ventana::Ventana::es_suelta(&ventana)
+                    && let Some(donde) = self.space.element_location(&ventana)
+                {
+                    self.enfocar(&ventana);
+                    self.empezar_arrastre(&ventana);
+                    let start_data = smithay::input::pointer::GrabStartData {
+                        focus: None,
+                        button,
+                        location: pointer.current_location(),
+                    };
+                    let grab = crate::grabs::MoveSurfaceGrab {
+                        start_data,
+                        window: ventana,
+                        initial_window_location: donde,
+                        desencajada: false,
+                    };
+                    pointer.set_grab(self, grab, serial, smithay::input::pointer::Focus::Clear);
+                    pointer.frame(self);
+                    return;
+                }
+
                 if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
                     let sobre_capa = self.sobre_capa_superior(pointer.current_location());
                     // Clic fuera de un menú que tenía el teclado: le decimos que se cierre
@@ -108,22 +143,17 @@ impl Kaze {
                         .element_under(pointer.current_location())
                         .map(|(w, l)| (w.clone(), l))
                     {
-                        self.space.raise_element(&window, true);
-                        keyboard.set_focus(
-                            self,
-                            Some(window.toplevel().unwrap().wl_surface().clone()),
-                            serial,
-                        );
-                        self.space.elements().for_each(|window| {
-                            window.toplevel().unwrap().send_pending_configure();
-                        });
+                        // Un menú suelto de X11 se gestiona solo: no cambia la ventana activa
+                        if !crate::ventana::Ventana::es_suelta(&window) {
+                            self.enfocar(&window);
+                        }
                     } else if let Some(escritorio) = self.escritorio_bajo(pointer.current_location()) {
                         // Clic en el escritorio: él recibe el teclado (Supr, F2, Ctrl+A…)
                         self.desactivar_ventanas();
-                        keyboard.set_focus(self, Some(escritorio), serial);
+                        keyboard.set_focus(self, Some(escritorio.into()), serial);
                     } else {
                         self.desactivar_ventanas();
-                        keyboard.set_focus(self, Option::<WlSurface>::None, serial);
+                        keyboard.set_focus(self, None, serial);
                     }
                 };
 

@@ -22,7 +22,7 @@ use smithay::{
     },
     input::pointer::{CursorIcon, CursorImageAttributes, CursorImageStatus},
     output::Output,
-    utils::{IsAlive, Logical, Point, Transform},
+    utils::{IsAlive, Logical, Point, Size, Transform},
     wayland::compositor::with_states,
 };
 
@@ -99,6 +99,34 @@ impl Cursores {
                 }
             })
             .clone()
+    }
+}
+
+impl Cursores {
+    /// La flecha para las ventanas X11 (XWayland): píxeles como los da xcursor,
+    /// tamaño y punta. Si no hay tema, nuestra flecha.
+    pub fn flecha_x11(&mut self) -> (Vec<u8>, Size<u16, Logical>, Point<u16, Logical>) {
+        let del_tema = ["default", "left_ptr"]
+            .iter()
+            .filter_map(|nombre| self.tema.load_icon(nombre))
+            .find_map(|ruta| {
+                let datos = std::fs::read(ruta).ok()?;
+                let imagenes = xcursor::parser::parse_xcursor(&datos)?;
+                let i = imagenes.into_iter().min_by_key(|i| (self.tamano as i32 - i.size as i32).abs())?;
+                Some((
+                    i.pixels_rgba,
+                    Size::from((i.width as u16, i.height as u16)),
+                    Point::from((i.xhot as u16, i.yhot as u16)),
+                ))
+            });
+        del_tema.unwrap_or_else(|| {
+            // Nuestra flecha está en RGBA; X11 la quiere en BGRA
+            let mut pixeles = dibujar_flecha(32);
+            for p in pixeles.chunks_exact_mut(4) {
+                p.swap(0, 2);
+            }
+            (pixeles, Size::from((32, 32)), Point::from((1, 1)))
+        })
     }
 }
 

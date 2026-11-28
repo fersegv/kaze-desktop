@@ -79,7 +79,7 @@ Kaze también puede arrancar directamente sobre la tarjeta gráfica, sin KDE deb
 2. Compila con `./kaze.sh --compilar` (dentro de la caja).
 3. Cierra sesión y, en la pantalla de inicio de sesión, elige **Kaze** (abajo a la izquierda, donde pone "Plasma") y entra.
 
-Usa lo último que hayas compilado en `~/kaze-desktop`. Si algo va mal, vuelves al inicio de sesión: lo que pasó queda en `~/.local/state/kaze/sesion.log`. Para salir: Inicio/Apagado → Cerrar sesión, o **Ctrl+Alt+Retroceso**. **Ctrl+Alt+F1…F12** cambia a otra terminal. Aún no hay XWayland: las apps que solo funcionan con X11 no abren todavía.
+Usa lo último que hayas compilado en `~/kaze-desktop`. Si algo va mal, vuelves al inicio de sesión: lo que pasó queda en `~/.local/state/kaze/sesion.log`. Para salir: Inicio/Apagado → Cerrar sesión, o **Ctrl+Alt+Retroceso**. **Ctrl+Alt+F1…F12** cambia a otra terminal. Las apps antiguas de X11 (Steam, juegos, Wine…) funcionan por **XWayland**, que arranca solo con Kaze.
 
 **Para volver otro día**, solo necesitas:
 ```bash
@@ -110,6 +110,7 @@ Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 
 | Maximizar / restaurar | Win+↑ / Win+↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
 | Minimizar (ventana normal) | Win+↓ | Ctrl+Alt+↓ |
 | Media pantalla izquierda / derecha | Win+← / Win+→ | Ctrl+Alt+← / Ctrl+Alt+→ |
+| Mover una ventana cogiéndola por donde sea | Win + arrastrar | Ctrl+Alt + arrastrar |
 
 Ctrl+C, Ctrl+V, Ctrl+Tab, Ctrl+Z… no son del sistema: los gestiona cada app, y Kaze se los pasa tal cual.
 
@@ -199,6 +200,9 @@ kaze-compositor/src/
 ├── gpu.rs         → las apps comparten su imagen en la GPU (dmabuf) y escalado fraccionado
 ├── ipc.rs         → el canal con la shell (ventanas, pantalla, fondo)
 ├── arrastre.rs    → arrastrar ventanas: levantar, encajar al borde y aterrizar
+├── xwayland.rs    → apps antiguas de X11 (Steam, juegos, Wine): ventanas, pantalla completa y portapapeles
+├── ventana.rs     → lo que Kaze sabe hacer con cualquier ventana, sea Wayland o X11
+├── foco.rs        → quién tiene el teclado (una superficie Wayland o una ventana X11)
 ├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
 │   ├── compositor.rs → recibir lo que pintan las apps
 │   ├── capas.rs      → barras, menús y escritorio (layer-shell) y a quién va el teclado
@@ -254,7 +258,7 @@ kaze-ui/
 - [x] **Fondo de pantalla de Kaze** dentro del compositor (`fondo.rs`); otro con `KAZE_FONDO_IMAGEN=/ruta/imagen.png cargo run`
 - [x] **Arrastrar ventanas**: efecto "levantar", encajar al borde con vista previa (izquierda, derecha y arriba para maximizar), desencajar al volver a arrastrar y "aterrizaje" suave (`arrastre.rs`)
 - [x] **2. Atajos de Windows** y selector Alt+Tab con miniaturas reales (`atajos.rs`)
-- [ ] **3. XWayland**: apps antiguas, Steam y juegos
+- [x] **3. XWayland**: apps antiguas, Steam y juegos; pantalla completa por encima de la barra; portapapeles entre X11 y Wayland (`xwayland.rs`)
 - [x] **4a. Barra de tareas** con botón de inicio y reloj (`kaze-shell`), y el compositor ya reserva su sitio (protocolo layer-shell, `handlers/capas.rs`)
 - [x] **4b. Apps abiertas en la barra** con su icono: clic para traer al frente, clic en la activa para minimizar, rueda del ratón para cerrar (`kaze-compositor/src/ipc.rs`, `kaze-shell/src/ipc.rs`)
 - [x] **4c. Menú inicio con buscador**: tecla Windows sola (Ctrl+Alt+Espacio en desarrollo) o botón K; lector de apps `.desktop` y buscador propios (sin tildes ni mayúsculas, "chr" encuentra Chrome); Intro abre, Esc o clic fuera cierra (`kaze-shell/src/menu.rs`, `apps.rs`)
@@ -264,7 +268,7 @@ kaze-ui/
 - [x] **6a. Rendimiento**: se pinta solo cuando algo cambia (en reposo, la CPU no hace nada), versión optimizada por defecto, imágenes de las apps directamente en la GPU (dmabuf) (`render.rs`, `gpu.rs`)
 - [x] **6b. Sesión real** (primera versión): Kaze sobre la tarjeta gráfica, al ritmo del monitor, varios monitores lado a lado con conexión en caliente, puntero propio, cambio de terminal, por software si no hay aceleración; sesión "Kaze" en el inicio de sesión (`sesion.rs`)
 - [x] **6c. Escala** 100–250 % con escalado fraccionado, y **ratón y touchpad** (velocidad, tocar para clic, desplazamiento natural, zurdos…) en Configuración
-- [ ] **6d. Juegos y apps X11**: XWayland, bloquear el ratón en juegos, compartir pantalla (portal)
+- [ ] **6d. Juegos y apps X11**: ~~XWayland~~ (hecho), bloquear el ratón en juegos, compartir pantalla (portal)
 - [x] **7a. Kaze Archivos**: explorador propio con lateral, ruta con migas, buscador, vistas de iconos y lista (ordenable por columnas), miniaturas, copiar/cortar/pegar, arrastrar y soltar, renombrar, papelera con restaurar, comprimir y extraer, propiedades (`kaze-archivos`)
 - [x] **7b. Configuración**: fondo de pantalla, **modo claro y oscuro** para todo Kaze, y pantalla (`personalizar.rs`, `kaze-ui/src/tema.rs`)
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, bienvenida, visor de fotos, editor de texto

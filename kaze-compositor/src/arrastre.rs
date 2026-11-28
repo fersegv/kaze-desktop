@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use smithay::{
     desktop::Window,
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
     utils::{Logical, Point, Rectangle, Size},
 };
 
@@ -97,13 +96,7 @@ impl Kaze {
             posicion.y,
         ));
 
-        if let Some(toplevel) = ventana.toplevel() {
-            toplevel.with_pending_state(|estado| {
-                estado.size = Some(antes.size);
-                estado.states.unset(xdg_toplevel::State::Maximized);
-            });
-            toplevel.send_configure();
-        }
+        crate::ventana::Ventana::pedir_zona(ventana, Rectangle::new(nueva, antes.size), false);
         Some(nueva)
     }
 

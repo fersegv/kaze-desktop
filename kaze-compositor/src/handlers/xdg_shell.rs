@@ -23,6 +23,7 @@ use smithay::{
 
 use crate::{
     Kaze,
+    ventana::Ventana,
     grabs::{MoveSurfaceGrab, ResizeSurfaceGrab},
 };
 
@@ -59,9 +60,11 @@ impl XdgShellHandler for Kaze {
         let ventana = self.space.elements().find(|v| v.toplevel() == Some(&surface)).cloned();
         if let Some(ventana) = ventana {
             self.space.unmap_elem(&ventana);
+            self.antes_completa.retain(|(v, _)| v != &ventana);
         }
         // El teclado pasa a la ventana que queda arriba
-        if let Some(siguiente) = self.space.elements().last().cloned() {
+        let siguiente = self.space.elements().rev().find(|v| !v.es_suelta()).cloned();
+        if let Some(siguiente) = siguiente {
             self.enfocar(&siguiente);
         }
     }
@@ -89,13 +92,8 @@ impl XdgShellHandler for Kaze {
         if let Some(start_data) = check_grab(&seat, wl_surface, serial) {
             let pointer = seat.get_pointer().unwrap();
 
-            let window = self
-                .space
-                .elements()
-                .find(|w| w.toplevel().unwrap().wl_surface() == wl_surface)
-                .unwrap()
-                .clone();
-            let initial_window_location = self.space.element_location(&window).unwrap();
+            let Some(window) = self.ventana_de(wl_surface) else { return };
+            let Some(initial_window_location) = self.space.element_location(&window) else { return };
 
             self.empezar_arrastre(&window);
             let grab = MoveSurfaceGrab {
@@ -123,13 +121,8 @@ impl XdgShellHandler for Kaze {
         if let Some(start_data) = check_grab(&seat, wl_surface, serial) {
             let pointer = seat.get_pointer().unwrap();
 
-            let window = self
-                .space
-                .elements()
-                .find(|w| w.toplevel().unwrap().wl_surface() == wl_surface)
-                .unwrap()
-                .clone();
-            let initial_window_location = self.space.element_location(&window).unwrap();
+            let Some(window) = self.ventana_de(wl_surface) else { return };
+            let Some(initial_window_location) = self.space.element_location(&window) else { return };
             let initial_window_size = window.geometry().size;
 
             surface.with_pending_state(|state| {
@@ -167,6 +160,25 @@ impl XdgShellHandler for Kaze {
         surface.send_configure();
     }
 
+    /// La app pide pantalla completa (juegos, vídeos, F11 en el navegador…).
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _salida: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>) {
+        match self.ventana_de(surface.wl_surface()) {
+            Some(ventana) => self.pantalla_completa(&ventana, true),
+            None => {
+                surface.send_configure();
+            }
+        }
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        match self.ventana_de(surface.wl_surface()) {
+            Some(ventana) => self.pantalla_completa(&ventana, false),
+            None => {
+                surface.send_configure();
+            }
+        }
+    }
+
     /// Botón de minimizar de la app.
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         if let Some(ventana) = self.ventana_de(surface.wl_surface()) {
@@ -181,7 +193,7 @@ impl XdgShellHandler for Kaze {
         let Some(seat) = Seat::<Kaze>::from_resource(&seat) else { return };
         let menu = PopupKind::Xdg(surface);
         let Ok(raiz) = find_popup_root_surface(&menu) else { return };
-        let Ok(mut agarre) = self.popups.grab_popup(raiz, menu, &seat, serial) else { return };
+        let Ok(mut agarre) = self.popups.grab_popup(raiz.into(), menu, &seat, serial) else { return };
 
         if let Some(teclado) = seat.get_keyboard() {
             if teclado.is_grabbed()
@@ -208,10 +220,7 @@ impl XdgShellHandler for Kaze {
 
 impl Kaze {
     fn ventana_de(&self, superficie: &WlSurface) -> Option<Window> {
-        self.space
-            .elements()
-            .find(|v| v.toplevel().map(|t| t.wl_surface() == superficie).unwrap_or(false))
-            .cloned()
+        self.space.elements().find(|v| v.es(superficie)).cloned()
     }
 }
 
@@ -243,7 +252,7 @@ pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: 
     // Handle toplevel commits.
     if let Some(window) = space
         .elements()
-        .find(|w| w.toplevel().unwrap().wl_surface() == surface)
+        .find(|w| w.toplevel().is_some_and(|t| t.wl_surface() == surface))
         .cloned()
     {
         let initial_configure_sent = with_states(surface, |states| {
@@ -282,11 +291,7 @@ impl Kaze {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
-        let Some(window) = self
-            .space
-            .elements()
-            .find(|w| w.toplevel().unwrap().wl_surface() == &root)
-        else {
+        let Some(window) = self.space.elements().find(|w| w.es(&root)) else {
             return;
         };
 

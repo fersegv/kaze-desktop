@@ -22,7 +22,7 @@ use smithay::wayland::selection::data_device::{
 };
 
 impl SeatHandler for Kaze {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = crate::foco::Foco;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -38,9 +38,9 @@ impl SeatHandler for Kaze {
         crate::sesion::luces_teclado(self, luces);
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&crate::foco::Foco>) {
         let dh = &self.display_handle;
-        let client = focused.and_then(|s| dh.get_client(s.id()).ok());
+        let client = focused.and_then(|f| f.superficie()).and_then(|s| dh.get_client(s.id()).ok());
         set_data_device_focus(dh, seat, client);
     }
 }
@@ -53,6 +53,36 @@ impl PointerConstraintsHandler for Kaze {}
 
 impl SelectionHandler for Kaze {
     type SelectionUserData = ();
+
+    /// Algo copiado en una app Wayland: se lo ofrecemos también a las apps X11
+    fn new_selection(
+        &mut self,
+        tipo: smithay::wayland::selection::SelectionTarget,
+        origen: Option<smithay::wayland::selection::SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        if let Some(xwm) = self.xwm.as_mut()
+            && let Err(error) = xwm.new_selection(tipo, origen.map(|o| o.mime_types()))
+        {
+            eprintln!("Kaze: no se pudo pasar el portapapeles a X11: {error}");
+        }
+    }
+
+    /// Una app Wayland pega algo que se copió en una app X11
+    fn send_selection(
+        &mut self,
+        tipo: smithay::wayland::selection::SelectionTarget,
+        formato: String,
+        fd: std::os::fd::OwnedFd,
+        _seat: Seat<Self>,
+        _datos: &(),
+    ) {
+        if let Some(xwm) = self.xwm.as_mut()
+            && let Err(error) = xwm.send_selection(tipo, formato, fd)
+        {
+            eprintln!("Kaze: no se pudo leer el portapapeles de X11: {error}");
+        }
+    }
 }
 
 impl DataDeviceHandler for Kaze {

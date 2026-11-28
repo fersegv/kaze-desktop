@@ -39,6 +39,17 @@ if [ ${#faltan[@]} -gt 0 ]; then
   fi
 fi
 
+# XWayland: para las apps antiguas de X11 (Steam, juegos, Wine…). En Kaze OS ya viene;
+# en la caja de desarrollo lo instalamos si falta.
+if ! command -v Xwayland >/dev/null 2>&1; then
+  if [ -e /run/.toolboxenv ] || [ -e /run/.containerenv ]; then
+    echo "Kaze: instalo XWayland en la caja (sudo dnf install xorg-x11-server-Xwayland)…"
+    sudo dnf install -y xorg-x11-server-Xwayland libxkbcommon-x11 || true
+  else
+    echo "Kaze: falta XWayland (sudo dnf install xorg-x11-server-Xwayland); las apps X11 no funcionarán"
+  fi
+fi
+
 if [ "$perfil" = "release" ]; then
   cargo build --release
 else

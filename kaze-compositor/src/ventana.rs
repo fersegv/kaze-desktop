@@ -1,0 +1,123 @@
+//! Lo que Kaze sabe hacer con cualquier ventana, sea de una app Wayland o de una
+//! app antigua de X11 (por XWayland). Así el resto del código no tiene que preguntar
+//! cada vez "¿de qué tipo es?".
+
+use smithay::{
+    desktop::Window,
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::protocol::wl_surface::WlSurface,
+    },
+    utils::{Logical, Rectangle},
+    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+};
+
+use smithay::wayland::seat::WaylandFocus;
+
+use crate::foco::Foco;
+
+pub trait Ventana {
+    /// Su superficie Wayland (en X11, cuando ya está asociada).
+    fn superficie(&self) -> Option<WlSurface>;
+    /// ¿Es la ventana de esta superficie?
+    fn es(&self, superficie: &WlSurface) -> bool;
+    /// Lo que recibe el teclado cuando esta ventana está activa.
+    fn foco(&self) -> Option<Foco>;
+    /// Ventanas sueltas de X11 (menús, desplegables, avisos): las coloca la propia app
+    /// y no son ventanas "de verdad" (ni barra de tareas, ni Alt+Tab, ni animaciones).
+    fn es_suelta(&self) -> bool;
+    /// ¿Es una ventana de X11?
+    fn es_x11(&self) -> bool;
+    /// Pide a la app que se cierre (puede preguntar "¿guardar cambios?").
+    fn cerrar(&self);
+    /// Título y nombre de la app (para la barra de tareas).
+    fn titulo_y_app(&self) -> (String, String);
+    /// Le pide un tamaño (y en X11 también la posición, que es parte de su geometría).
+    fn pedir_zona(&self, zona: Rectangle<i32, Logical>, maximizada: bool);
+    /// Manda a la app los cambios pendientes (activa, tamaño…). En X11 no hace falta.
+    fn enviar_pendiente(&self);
+    /// ¿Está a pantalla completa?
+    fn a_pantalla_completa(&self) -> bool;
+}
+
+impl Ventana for Window {
+    fn superficie(&self) -> Option<WlSurface> {
+        self.wl_surface().map(|s| s.into_owned())
+    }
+
+    fn es(&self, superficie: &WlSurface) -> bool {
+        self.wl_surface().as_deref() == Some(superficie)
+    }
+
+    fn foco(&self) -> Option<Foco> {
+        if let Some(x11) = self.x11_surface() {
+            return Some(Foco::X11(x11.clone()));
+        }
+        self.toplevel().map(|t| Foco::Superficie(t.wl_surface().clone()))
+    }
+
+    fn es_suelta(&self) -> bool {
+        self.x11_surface().is_some_and(|x| x.is_override_redirect())
+    }
+
+    fn es_x11(&self) -> bool {
+        self.x11_surface().is_some()
+    }
+
+    fn cerrar(&self) {
+        if let Some(toplevel) = self.toplevel() {
+            toplevel.send_close();
+        } else if let Some(x11) = self.x11_surface() {
+            let _ = x11.close();
+        }
+    }
+
+    fn titulo_y_app(&self) -> (String, String) {
+        if let Some(x11) = self.x11_surface() {
+            // En X11 el "nombre de la app" es su clase (ej. "steam", "Wine")
+            return (x11.title(), x11.class());
+        }
+        let Some(toplevel) = self.toplevel() else { return Default::default() };
+        with_states(toplevel.wl_surface(), |estados| {
+            estados
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|d| d.lock().ok())
+                .map(|d| (d.title.clone().unwrap_or_default(), d.app_id.clone().unwrap_or_default()))
+                .unwrap_or_default()
+        })
+    }
+
+    fn pedir_zona(&self, zona: Rectangle<i32, Logical>, maximizada: bool) {
+        if let Some(toplevel) = self.toplevel() {
+            toplevel.with_pending_state(|estado| {
+                estado.size = Some(zona.size);
+                if maximizada {
+                    estado.states.set(xdg_toplevel::State::Maximized);
+                } else {
+                    estado.states.unset(xdg_toplevel::State::Maximized);
+                }
+            });
+            toplevel.send_configure();
+        } else if let Some(x11) = self.x11_surface() {
+            let _ = x11.set_maximized(maximizada);
+            let _ = x11.configure(zona);
+        }
+    }
+
+    fn enviar_pendiente(&self) {
+        if let Some(toplevel) = self.toplevel() {
+            toplevel.send_pending_configure();
+        }
+    }
+
+    fn a_pantalla_completa(&self) -> bool {
+        if let Some(x11) = self.x11_surface() {
+            return x11.is_fullscreen();
+        }
+        self.toplevel().is_some_and(|t| {
+            t.with_committed_state(|estado| {
+                estado.is_some_and(|e| e.states.contains(xdg_toplevel::State::Fullscreen))
+            })
+        })
+    }
+}

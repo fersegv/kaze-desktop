@@ -125,7 +125,7 @@ impl Kaze {
         let Some(ventana) = self
             .space
             .elements()
-            .find(|v| v.toplevel().map(|t| t.wl_surface() == superficie).unwrap_or(false))
+            .find(|v| crate::ventana::Ventana::es(*v, superficie))
             .cloned()
         else {
             return;

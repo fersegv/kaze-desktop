@@ -22,6 +22,10 @@ impl CompositorHandler for Kaze {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        // XWayland es un cliente especial con sus propios datos
+        if let Some(xwayland) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            return &xwayland.compositor_state;
+        }
         &client.get_data::<ClientState>().unwrap().compositor_state
     }
 
@@ -35,7 +39,7 @@ impl CompositorHandler for Kaze {
             if let Some(window) = self
                 .space
                 .elements()
-                .find(|w| w.toplevel().unwrap().wl_surface() == &root)
+                .find(|w| crate::ventana::Ventana::es(*w, &root))
             {
                 window.on_commit();
             }

@@ -16,10 +16,9 @@ use smithay::{
     desktop::Window,
     reexports::calloop::{EventLoop, Interest, Mode, PostAction, generic::Generic},
     utils::{Logical, Point},
-    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
 };
 
-use crate::Kaze;
+use crate::{Kaze, ventana::Ventana};
 
 /// Número único de cada ventana (se guarda dentro de la propia ventana).
 struct IdVentana(u64);
@@ -107,19 +106,17 @@ impl Kaze {
         let minimizadas = self.ipc.minimizadas.iter().map(|(v, _)| (v, true));
         let mut lista: Vec<InfoVentana> = visibles
             .chain(minimizadas)
-            .filter_map(|(ventana, minimizada)| {
-                let toplevel = ventana.toplevel()?;
-                let (titulo, app_id) = with_states(toplevel.wl_surface(), |estados| {
-                    let datos = estados.data_map.get::<XdgToplevelSurfaceData>()?.lock().ok()?;
-                    Some((datos.title.clone().unwrap_or_default(), datos.app_id.clone().unwrap_or_default()))
-                })?;
-                Some(InfoVentana {
+            // Los menús sueltos de X11 no son ventanas de verdad
+            .filter(|(ventana, _)| !ventana.es_suelta())
+            .map(|(ventana, minimizada)| {
+                let (titulo, app_id) = ventana.titulo_y_app();
+                InfoVentana {
                     id: id_de(ventana),
                     titulo,
                     app_id,
-                    activa: !minimizada && foco.as_ref() == Some(toplevel.wl_surface()),
+                    activa: !minimizada && foco.is_some() && foco == ventana.foco(),
                     minimizada,
-                })
+                }
             })
             .collect();
         // Orden estable en la barra: por orden de apertura
@@ -169,10 +166,9 @@ impl Kaze {
             Orden::CambiarEntrada { entrada } => self.cambiar_entrada(entrada),
             Orden::CambiarTema { tema } => self.cambiar_tema(tema),
             Orden::CerrarVentana { id } => {
-                if let Some(ventana) = self.buscar_ventana(id)
-                    && let Some(toplevel) = ventana.toplevel() {
-                        toplevel.send_close();
-                    }
+                if let Some(ventana) = self.buscar_ventana(id) {
+                    ventana.cerrar();
+                }
             }
         }
     }
@@ -196,7 +192,7 @@ impl Kaze {
         }
         let Some(ventana) = self.buscar_ventana(id) else { return };
         let foco = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus());
-        let es_la_activa = ventana.toplevel().map(|t| foco.as_ref() == Some(t.wl_surface())).unwrap_or(false);
+        let es_la_activa = foco.is_some() && foco == ventana.foco();
         if es_la_activa {
             self.minimizar(&ventana);
         } else {
@@ -224,6 +220,6 @@ impl Kaze {
     pub fn olvidar_minimizada(&mut self, superficie: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
         self.ipc
             .minimizadas
-            .retain(|(v, _)| v.toplevel().map(|t| t.wl_surface() != superficie).unwrap_or(false));
+            .retain(|(v, _)| !v.es(superficie));
     }
 }
