@@ -72,7 +72,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     state.pedir_fotograma();
 
     // El bucle principal: Kaze se queda aquí atendiendo apps, teclado y ratón
-    event_loop.run(None, &mut state, move |_| {})?;
+    event_loop.run(None, &mut state, move |state| {
+        // Después de atender cualquier cosa: ordenar y mandar las respuestas a las apps
+        // (si no, una app nueva puede quedarse esperando hasta el siguiente fotograma)
+        state.space.refresh();
+        state.popups.cleanup();
+        let _ = state.display_handle.flush_clients();
+    })?;
 
     Ok(())
 }

@@ -12,7 +12,7 @@ use smithay::{
         EventLoop,
         timer::{TimeoutAction, Timer},
     },
-    utils::Transform,
+    utils::{Rectangle, Transform},
 };
 
 use crate::{Kaze, render::KAZE_FONDO};
@@ -54,10 +54,7 @@ pub fn init_winit(
 
     state.space.map_output(&output, (0, 0));
 
-    // Dos "vigilantes" de cambios: uno solo mira si algo ha cambiado; el otro pinta.
-    // (Ver `pintar`: en una ventana pintamos siempre la pantalla entera)
     state.lienzo = Some(Lienzo {
-        detector: OutputDamageTracker::from_output(&output),
         pintor: OutputDamageTracker::from_output(&output),
         salida: output,
     });
@@ -84,10 +81,9 @@ pub fn init_winit(
     Ok(())
 }
 
-/// La pantalla de la ventana de desarrollo y sus vigilantes de cambios.
+/// La pantalla de la ventana de desarrollo y lo necesario para pintarla.
 pub struct Lienzo {
     salida: Output,
-    detector: OutputDamageTracker,
     pintor: OutputDamageTracker,
 }
 
@@ -141,11 +137,10 @@ fn pintar(state: &mut Kaze) {
         state.lienzo = Some(lienzo);
         return;
     };
-    // Repintar solo los trozos que cambian necesita saber qué hay en el búfer de antes
-    // ("edad del búfer"). Dentro de KDE, sin aceleración gráfica (en una máquina
-    // virtual), ese dato no es fiable y quedaban rayas de ventanas viejas. Así que
-    // en una ventana pintamos la pantalla entera, pero SOLO cuando algo ha cambiado.
-    // Con KAZE_EDAD_BUFFER=1 se usa la edad (más rápido, si tu gráfica la da bien).
+    // En una ventana pintamos siempre la pantalla entera mientras hay movimiento
+    // (como antes de la Fase 1: dentro de KDE en una máquina virtual, repintar solo
+    // trozos dejaba rayas). Lo que ahorra CPU es que, cuando todo está quieto, no
+    // se pinta nada. Con KAZE_EDAD_BUFFER=1 se repintan solo los trozos que cambian.
     let usar_edad = std::env::var_os("KAZE_EDAD_BUFFER").is_some();
     let edad = if std::mem::replace(&mut state.primer_fotograma, false) || !usar_edad {
         0
@@ -162,14 +157,6 @@ fn pintar(state: &mut Kaze) {
             }
         };
         let elementos = state.elementos_salida(renderer, &output);
-        // ¿Ha cambiado algo desde el último fotograma? Si no, ni pintamos
-        let hay_cambios = match lienzo.detector.damage_output(1, &elementos) {
-            Ok((dano, _)) => dano.is_some_and(|d| !d.is_empty()),
-            Err(_) => true,
-        };
-        if !hay_cambios {
-            break 'fotograma None;
-        }
         match lienzo.pintor.render_output(renderer, &mut framebuffer, edad, &elementos, KAZE_FONDO) {
             Ok(resultado) => resultado.damage.cloned(),
             Err(error) => {
@@ -178,14 +165,13 @@ fn pintar(state: &mut Kaze) {
             }
         }
     };
-    // Solo se manda a la pantalla si algo ha cambiado de verdad
+    // Se manda la ventana entera: así tu escritorio nunca enseña trozos viejos
     let enviado = match danado {
-        Some(zonas) if !zonas.is_empty() => {
-            // La ventana va a enseñar un fotograma nuevo (winit lo necesita saber en Wayland)
-            backend.window().pre_present_notify();
-            backend.submit(Some(&zonas)).is_ok()
+        Some(_) => {
+            let entera = Rectangle::from_size(backend.window_size());
+            backend.submit(Some(&[entera])).is_ok()
         }
-        _ => false,
+        None => false,
     };
     state.backend = Some(backend);
     state.lienzo = Some(lienzo);
