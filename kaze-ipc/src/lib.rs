@@ -30,6 +30,10 @@ pub struct InfoVentana {
 pub enum Evento {
     /// La lista completa de ventanas abiertas (se manda cada vez que algo cambia)
     Ventanas { lista: Vec<InfoVentana> },
+    /// Se ha pulsado la tecla Windows: abrir o cerrar el menú inicio
+    AlternarMenu,
+    /// Se ha hecho clic fuera del menú: cerrarlo
+    CerrarMenu,
 }
 
 /// Lo que la shell le pide al compositor.
@@ -41,6 +45,8 @@ pub enum Orden {
     PulsarVentana { id: u64 },
     /// Cerrar una ventana
     CerrarVentana { id: u64 },
+    /// Cerrar la sesión de Kaze (botón de apagar del menú inicio)
+    CerrarSesion,
 }
 
 /// Convierte un mensaje en una línea de texto lista para enviar.

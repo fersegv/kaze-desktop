@@ -89,3 +89,112 @@ window.barra {
 .app.minimizada .indicador {
   background-color: rgba(255, 255, 255, 0.25);
 }
+
+/* ───────────── Menú inicio ───────────── */
+
+window.menu-ventana {
+  background: transparent;
+}
+
+.menu-panel {
+  margin: 24px;
+  padding: 20px 20px 0 20px;
+  min-width: 600px;
+  border-radius: 16px;
+  background-color: rgba(22, 22, 25, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+  /* Estado cerrado: transparente y un poco más abajo */
+  opacity: 0;
+  transform: translateY(18px) scale(0.98);
+  transition: opacity 180ms ease-out, transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+/* Abierto: sube a su sitio con suavidad */
+.menu-panel.abierto {
+  opacity: 1;
+  transform: none;
+}
+
+.menu-buscador {
+  min-height: 40px;
+  border-radius: 20px;
+  padding: 0 14px;
+  background-color: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #ececf0;
+  font-size: 14px;
+}
+
+.menu-buscador:focus-within {
+  border-color: rgba(255, 255, 255, 0.28);
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+.menu-titulo {
+  margin: 18px 6px 8px 6px;
+  color: rgba(236, 236, 240, 0.75);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.menu-apps {
+  background: transparent;
+}
+
+.menu-apps flowboxchild {
+  padding: 10px 4px;
+  border-radius: 10px;
+  transition: background-color 120ms ease-out;
+}
+
+.menu-apps flowboxchild:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.menu-apps flowboxchild:selected,
+.menu-apps flowboxchild:focus-visible {
+  background-color: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+
+.menu-app label {
+  color: #e4e4e8;
+  font-size: 12px;
+}
+
+.menu-pie {
+  margin: 12px -20px 0 -20px;
+  padding: 12px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0 0 16px 16px;
+  background-color: rgba(255, 255, 255, 0.025);
+}
+
+.menu-avatar {
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 15px;
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ececf0;
+  font-weight: 600;
+}
+
+.menu-usuario {
+  color: #ececf0;
+  font-size: 13px;
+}
+
+.menu-apagar {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  min-width: 34px;
+  min-height: 34px;
+  color: #ececf0;
+}
+
+.menu-apagar:hover {
+  background-color: rgba(255, 255, 255, 0.10);
+}

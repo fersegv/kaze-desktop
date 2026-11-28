@@ -84,6 +84,7 @@ Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 
 
 | Acción | Sesión real | En ventana (desarrollo) |
 |---|---|---|
+| Menú inicio | Windows (sola) | Ctrl+Alt+Espacio |
 | Cambiar de ventana (con miniaturas) | Alt+Tab · Alt+Mayús+Tab | Ctrl+Alt+Tab (suelta Alt para elegir) |
 | Cancelar el selector | Esc | Esc |
 | Cerrar ventana | Alt+F4 · Win+Q | Ctrl+Alt+Q |
@@ -145,8 +146,9 @@ kaze-compositor/src/
 - [ ] **3. XWayland**: apps antiguas, Steam y juegos
 - [x] **4a. Barra de tareas** con botón de inicio y reloj (`kaze-shell`), y el compositor ya reserva su sitio (protocolo layer-shell, `handlers/capas.rs`)
 - [x] **4b. Apps abiertas en la barra** con su icono: clic para traer al frente, clic en la activa para minimizar, rueda del ratón para cerrar (`kaze-compositor/src/ipc.rs`, `kaze-shell/src/ipc.rs`)
-- [ ] **4c. Menú inicio con buscador** (tecla Windows) y **clic derecho** en el escritorio
-- [ ] **4d. Notificaciones, pantalla de bloqueo**
+- [x] **4c. Menú inicio con buscador**: tecla Windows sola (Ctrl+Alt+Espacio en desarrollo) o botón K; lector de apps `.desktop` y buscador propios (sin tildes ni mayúsculas, "chr" encuentra Chrome); Intro abre, Esc o clic fuera cierra (`kaze-shell/src/menu.rs`, `apps.rs`)
+- [ ] **4d. Clic derecho** en el escritorio
+- [ ] **4e. Notificaciones, pantalla de bloqueo**
 - [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo
 - [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana
 - [ ] **7. Apps Kaze**: ajustes, archivos (con comprimir/descomprimir), bienvenida

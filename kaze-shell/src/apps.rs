@@ -1,0 +1,306 @@
+//! Las apps instaladas: dónde están, cómo se buscan y cómo se abren.
+//!
+//! En Linux cada app instalada deja un archivo `.desktop` (un texto con su nombre,
+//! su icono y el comando para abrirla). Aquí los leemos nosotros, sin librerías.
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+/// Una app que se puede abrir desde el menú inicio.
+#[derive(Debug, Clone)]
+pub struct App {
+    /// Nombre que se ve (en español si la app lo trae traducido)
+    pub nombre: String,
+    /// Descripción corta (ej. "Navegador web")
+    pub descripcion: String,
+    /// Palabras extra para el buscador
+    pub palabras: Vec<String>,
+    /// Nombre del icono o ruta a una imagen
+    pub icono: String,
+    /// Comando para abrirla, ya separado en partes
+    comando: Vec<String>,
+    /// ¿Hay que abrirla dentro de una terminal?
+    en_terminal: bool,
+    /// ¿Está instalada fuera de la "caja" de desarrollo (en Kaze OS)?
+    del_sistema: bool,
+}
+
+/// Carpetas donde buscar apps. Las primeras mandan si una app está repetida.
+fn carpetas() -> Vec<(PathBuf, bool)> {
+    let casa = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let datos_usuario = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| casa.join(".local/share"));
+    let datos_sistema = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+
+    let mut lista = vec![
+        (datos_usuario.join("applications"), false),
+        (datos_usuario.join("flatpak/exports/share/applications"), false),
+    ];
+    lista.extend(
+        datos_sistema
+            .split(':')
+            .filter(|c| !c.is_empty())
+            .map(|c| (Path::new(c).join("applications"), false)),
+    );
+    lista.push((PathBuf::from("/var/lib/flatpak/exports/share/applications"), false));
+
+    // En la caja de desarrollo, el sistema de verdad (Kaze OS) está en /run/host
+    let anfitrion = Path::new("/run/host");
+    if anfitrion.join("usr/share/applications").is_dir() {
+        lista.push((anfitrion.join("usr/share/applications"), true));
+        lista.push((anfitrion.join("usr/local/share/applications"), true));
+        lista.push((anfitrion.join("var/lib/flatpak/exports/share/applications"), true));
+    }
+    lista
+}
+
+/// Carpetas de iconos que hay que añadir para ver los iconos de las apps del sistema.
+pub fn carpetas_de_iconos() -> Vec<PathBuf> {
+    let casa = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    [
+        casa.join(".local/share/flatpak/exports/share/icons"),
+        PathBuf::from("/var/lib/flatpak/exports/share/icons"),
+        PathBuf::from("/run/host/usr/share/icons"),
+        PathBuf::from("/run/host/var/lib/flatpak/exports/share/icons"),
+    ]
+    .into_iter()
+    .filter(|c| c.is_dir())
+    .collect()
+}
+
+/// Todas las apps instaladas, ordenadas por nombre.
+pub fn todas() -> Vec<App> {
+    let mut vistas = HashSet::new();
+    let mut apps = Vec::new();
+    for (carpeta, del_sistema) in carpetas() {
+        let Ok(archivos) = std::fs::read_dir(&carpeta) else { continue };
+        let mut archivos: Vec<PathBuf> = archivos.flatten().map(|a| a.path()).collect();
+        archivos.sort();
+        for ruta in archivos {
+            if ruta.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                continue;
+            }
+            // Cada app cuenta una vez, aunque esté en varias carpetas
+            let Some(id) = ruta.file_name().map(|n| n.to_owned()) else { continue };
+            if !vistas.insert(id) {
+                continue;
+            }
+            if let Some(app) = leer_desktop(&ruta, del_sistema) {
+                apps.push(app);
+            }
+        }
+    }
+    apps.sort_by_key(|app| normalizar(&app.nombre));
+    apps
+}
+
+/// Lee un archivo `.desktop`. Devuelve None si no es una app que deba salir en el menú.
+fn leer_desktop(ruta: &Path, del_sistema: bool) -> Option<App> {
+    let texto = std::fs::read_to_string(ruta).ok()?;
+    let mut en_seccion = false;
+    let mut campos = std::collections::HashMap::new();
+    for linea in texto.lines() {
+        let linea = linea.trim();
+        if linea.starts_with('[') {
+            // Solo nos interesa la sección principal (no las "acciones" extra)
+            en_seccion = linea == "[Desktop Entry]";
+            continue;
+        }
+        if !en_seccion || linea.starts_with('#') {
+            continue;
+        }
+        if let Some((clave, valor)) = linea.split_once('=') {
+            campos.insert(clave.trim().to_string(), valor.trim().to_string());
+        }
+    }
+
+    let es_si = |clave: &str| campos.get(clave).map(|v| v == "true").unwrap_or(false);
+    if campos.get("Type").map(String::as_str) != Some("Application") || es_si("NoDisplay") || es_si("Hidden") {
+        return None;
+    }
+    // La versión en español, si la hay
+    let traducido = |clave: &str| {
+        ["es_ES", "es"]
+            .iter()
+            .find_map(|idioma| campos.get(&format!("{clave}[{idioma}]")))
+            .or_else(|| campos.get(clave))
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    let nombre = traducido("Name");
+    let comando = separar_comando(campos.get("Exec")?);
+    if nombre.is_empty() || comando.is_empty() {
+        return None;
+    }
+    let mut descripcion = traducido("GenericName");
+    if descripcion.is_empty() {
+        descripcion = traducido("Comment");
+    }
+    Some(App {
+        nombre,
+        descripcion,
+        palabras: traducido("Keywords")
+            .split(';')
+            .filter(|p| !p.is_empty())
+            .map(normalizar)
+            .collect(),
+        icono: campos.get("Icon").cloned().unwrap_or_default(),
+        comando,
+        en_terminal: es_si("Terminal"),
+        del_sistema,
+    })
+}
+
+/// Separa el comando en partes, respetando las comillas, y quita los
+/// "huecos" como %U o %f (sirven para abrir archivos; desde el menú no hacen falta).
+fn separar_comando(exec: &str) -> Vec<String> {
+    let mut partes = Vec::new();
+    let mut actual = String::new();
+    let mut entre_comillas = false;
+    let mut escapado = false;
+    for c in exec.chars() {
+        match c {
+            _ if escapado => {
+                actual.push(c);
+                escapado = false;
+            }
+            '\\' => escapado = true,
+            '"' => entre_comillas = !entre_comillas,
+            ' ' if !entre_comillas => {
+                if !actual.is_empty() {
+                    partes.push(std::mem::take(&mut actual));
+                }
+            }
+            _ => actual.push(c),
+        }
+    }
+    if !actual.is_empty() {
+        partes.push(actual);
+    }
+    partes
+        .into_iter()
+        .filter(|p| !(p.len() == 2 && p.starts_with('%')))
+        .map(|p| p.replace("%%", "%"))
+        .collect()
+}
+
+/// Minúsculas y sin tildes, para que "música" y "MUSICA" se encuentren igual.
+pub fn normalizar(texto: &str) -> String {
+    texto
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            other => other,
+        })
+        .collect()
+}
+
+/// Qué tal encaja una app con lo que se ha escrito (0 = nada; más = mejor).
+pub fn puntuacion(app: &App, busqueda: &str) -> u32 {
+    let busqueda = normalizar(busqueda.trim());
+    if busqueda.is_empty() {
+        return 1;
+    }
+    let nombre = normalizar(&app.nombre);
+    if nombre.starts_with(&busqueda) {
+        return 100;
+    }
+    if nombre.split([' ', '-', '.']).any(|palabra| palabra.starts_with(&busqueda)) {
+        return 80;
+    }
+    if nombre.contains(&busqueda) {
+        return 60;
+    }
+    if app.palabras.iter().any(|p| p.starts_with(&busqueda)) || normalizar(&app.descripcion).contains(&busqueda) {
+        return 40;
+    }
+    // Letras en orden aunque haya otras en medio: "chr" encuentra "Google Chrome"
+    let mut letras = nombre.chars();
+    if busqueda.chars().all(|b| letras.any(|n| n == b)) {
+        return 20;
+    }
+    0
+}
+
+/// Las apps que encajan con la búsqueda, de mejor a peor.
+pub fn buscar<'a>(apps: &'a [App], busqueda: &str) -> Vec<&'a App> {
+    let mut encontradas: Vec<(u32, &App)> = apps
+        .iter()
+        .map(|app| (puntuacion(app, busqueda), app))
+        .filter(|(puntos, _)| *puntos > 0)
+        .collect();
+    // De más puntos a menos; a igualdad, por orden alfabético (ya vienen ordenadas)
+    encontradas.sort_by_key(|(puntos, _)| std::cmp::Reverse(*puntos));
+    encontradas.into_iter().map(|(_, app)| app).collect()
+}
+
+impl App {
+    /// Abre la app.
+    pub fn abrir(&self) {
+        let mut comando = self.comando.clone();
+        if self.en_terminal {
+            comando.splice(0..0, ["foot".to_string(), "-e".to_string()]);
+        }
+        let resultado = if self.del_sistema {
+            // Está en Kaze OS, fuera de la caja de desarrollo: la lanzamos desde allí
+            let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+            Command::new("flatpak-spawn")
+                .arg("--host")
+                .arg(format!("--env=WAYLAND_DISPLAY={wayland}"))
+                .args(&comando)
+                .spawn()
+        } else {
+            Command::new(&comando[0]).args(&comando[1..]).spawn()
+        };
+        match resultado {
+            // Esperamos al proceso en otro hilo para que no quede "zombi"
+            Ok(mut proceso) => {
+                std::thread::spawn(move || proceso.wait());
+            }
+            Err(error) => eprintln!("Kaze Shell: no se pudo abrir {}: {error}", self.nombre),
+        }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn app(nombre: &str) -> App {
+        App {
+            nombre: nombre.into(),
+            descripcion: String::new(),
+            palabras: vec![],
+            icono: String::new(),
+            comando: vec!["x".into()],
+            en_terminal: false,
+            del_sistema: false,
+        }
+    }
+
+    #[test]
+    fn separa_comandos_con_comillas_y_huecos() {
+        assert_eq!(
+            separar_comando(r#"/usr/bin/flatpak run --command="my app" org.x %U"#),
+            vec!["/usr/bin/flatpak", "run", "--command=my app", "org.x"]
+        );
+    }
+
+    #[test]
+    fn busca_sin_tildes_ni_mayusculas_y_ordena() {
+        let apps = vec![app("Música"), app("Google Chrome"), app("Chromium")];
+        let nombres: Vec<&str> = buscar(&apps, "chr").iter().map(|a| a.nombre.as_str()).collect();
+        assert_eq!(nombres, vec!["Chromium", "Google Chrome"]);
+        assert_eq!(buscar(&apps, "MUSICA")[0].nombre, "Música");
+    }
+}

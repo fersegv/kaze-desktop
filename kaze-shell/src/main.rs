@@ -4,7 +4,9 @@
 //! se reinicia y tus ventanas siguen ahí. Se pega abajo de la pantalla gracias al
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
+mod apps;
 mod ipc;
+mod menu;
 
 use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
@@ -33,6 +35,17 @@ fn cargar_estilo() {
 }
 
 fn construir_barra(app: &gtk::Application) {
+    // Para ver también los iconos de las apps del sistema (fuera de la caja de desarrollo)
+    if let Some(pantalla) = gdk::Display::default() {
+        let tema = gtk::IconTheme::for_display(&pantalla);
+        for carpeta in apps::carpetas_de_iconos() {
+            tema.add_search_path(carpeta);
+        }
+    }
+
+    let (canal, eventos) = ipc::conectar();
+    let menu = menu::Menu::nuevo(app, canal.clone());
+
     let ventana = gtk::ApplicationWindow::new(app);
     ventana.add_css_class("barra");
 
@@ -49,44 +62,44 @@ fn construir_barra(app: &gtk::Application) {
     // Tres zonas: izquierda (libre de momento), centro (inicio y apps), derecha (reloj)
     let barra = gtk::CenterBox::new();
     barra.add_css_class("barra-fondo");
-    barra.set_center_widget(Some(&zona_central()));
+    let (centro, apps) = zona_central(&menu);
+    barra.set_center_widget(Some(&centro));
     barra.set_end_widget(Some(&reloj()));
 
     ventana.set_child(Some(&barra));
     ventana.present();
+
+    // Lo que nos cuenta el compositor
+    glib::spawn_future_local(async move {
+        while let Ok(evento) = eventos.recv().await {
+            match evento {
+                Evento::Ventanas { lista } => pintar_apps(&apps, &lista, &canal),
+                Evento::AlternarMenu => menu.alternar(),
+                Evento::CerrarMenu => menu.cerrar(),
+            }
+        }
+    });
 }
 
 /// El centro de la barra: botón de inicio y las apps abiertas.
-fn zona_central() -> gtk::Box {
+fn zona_central(menu: &menu::Menu) -> (gtk::Box, gtk::Box) {
     let zona = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 
     let logo = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)).ok();
-    let imagen = gtk::Image::builder().pixel_size(26).build();
+    let imagen = gtk::Image::builder().pixel_size(24).build();
     if let Some(logo) = &logo {
         imagen.set_paintable(Some(logo));
     }
     let inicio = gtk::Button::builder().child(&imagen).tooltip_text("Inicio").build();
     inicio.add_css_class("boton-inicio");
-    inicio.connect_clicked(|_| {
-        // Aquí se abrirá el menú inicio con el buscador
-        println!("Kaze Shell: botón de inicio pulsado");
-    });
+    let menu = menu.clone();
+    inicio.connect_clicked(move |_| menu.alternar());
     zona.append(&inicio);
 
     // Las apps abiertas: se rehacen cada vez que el compositor nos cuenta algo nuevo
     let apps = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     zona.append(&apps);
-
-    let (canal, eventos) = ipc::conectar();
-    glib::spawn_future_local(async move {
-        while let Ok(evento) = eventos.recv().await {
-            match evento {
-                Evento::Ventanas { lista } => pintar_apps(&apps, &lista, &canal),
-            }
-        }
-    });
-
-    zona
+    (zona, apps)
 }
 
 /// Un botón por ventana abierta, con su icono y la rayita de debajo.
@@ -96,8 +109,7 @@ fn pintar_apps(apps: &gtk::Box, lista: &[InfoVentana], canal: &ipc::Canal) {
     }
     for ventana in lista {
         let contenido = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let icono = gtk::Image::from_icon_name(&nombre_icono(&ventana.app_id));
-        icono.set_pixel_size(24);
+        let icono = menu::icono(&nombre_icono(&ventana.app_id), 24);
         let indicador = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         indicador.add_css_class("indicador");
         indicador.set_halign(gtk::Align::Center);

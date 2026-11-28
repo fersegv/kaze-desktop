@@ -2,12 +2,15 @@
 //! Es lo que usa kaze-shell para pegar la barra de tareas abajo y reservarle su sitio.
 
 use smithay::{
-    desktop::{LayerSurface, Space, Window, WindowSurfaceType, layer_map_for_output},
+    desktop::{LayerSurface, WindowSurfaceType, layer_map_for_output},
     output::Output,
     reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     wayland::{
         compositor::with_states,
-        shell::wlr_layer::{Layer, LayerSurface as SuperficieCapa, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState},
+        shell::wlr_layer::{
+            KeyboardInteractivity, Layer, LayerSurface as SuperficieCapa, LayerSurfaceData, WlrLayerShellHandler,
+            WlrLayerShellState,
+        },
     },
 };
 
@@ -33,6 +36,9 @@ impl WlrLayerShellHandler for Kaze {
     }
 
     fn layer_destroyed(&mut self, superficie: SuperficieCapa) {
+        // Si el menú tenía el teclado, vuelve a la ventana de arriba
+        self.devolver_teclado_si_lo_tiene(superficie.wl_surface());
+
         for salida in self.space.outputs() {
             let mut mapa = layer_map_for_output(salida);
             let capa = mapa.layers().find(|c| c.layer_surface() == &superficie).cloned();
@@ -43,25 +49,87 @@ impl WlrLayerShellHandler for Kaze {
     }
 }
 
-/// Cuando una capa cambia: recolocamos todo y, la primera vez, le decimos su tamaño.
-pub fn handle_commit(space: &Space<Window>, superficie: &WlSurface) {
-    let Some(salida) = space.outputs().find(|salida| {
-        layer_map_for_output(salida)
-            .layer_for_surface(superficie, WindowSurfaceType::TOPLEVEL)
-            .is_some()
-    }) else {
-        return;
-    };
-    let configurada = with_states(superficie, |estados| {
-        estados
-            .data_map
-            .get::<LayerSurfaceData>()
-            .map(|datos| datos.lock().unwrap().initial_configure_sent)
-            .unwrap_or(true)
-    });
-    let mut mapa = layer_map_for_output(salida);
-    mapa.arrange();
-    if !configurada && let Some(capa) = mapa.layer_for_surface(superficie, WindowSurfaceType::TOPLEVEL) {
-        capa.layer_surface().send_configure();
+/// Si a esta capa le hemos dado el teclado (para no dárselo dos veces, y para
+/// devolverlo a las ventanas cuando se esconda).
+struct TecladoDado(std::cell::Cell<bool>);
+
+impl Kaze {
+    /// Cuando una capa cambia: recolocamos todo y, la primera vez, le decimos su tamaño.
+    /// Si es un menú que pide el teclado (como el menú inicio), se lo damos al aparecer.
+    pub fn commit_capa(&mut self, superficie: &WlSurface) {
+        let Some(salida) = self
+            .space
+            .outputs()
+            .find(|salida| {
+                layer_map_for_output(salida)
+                    .layer_for_surface(superficie, WindowSurfaceType::TOPLEVEL)
+                    .is_some()
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let configurada = with_states(superficie, |estados| {
+            estados
+                .data_map
+                .get::<LayerSurfaceData>()
+                .map(|datos| datos.lock().unwrap().initial_configure_sent)
+                .unwrap_or(true)
+        });
+        let quiere_teclado = {
+            let mut mapa = layer_map_for_output(&salida);
+            mapa.arrange();
+            let capa = mapa.layer_for_surface(superficie, WindowSurfaceType::TOPLEVEL).cloned();
+            if !configurada && let Some(capa) = &capa {
+                capa.layer_surface().send_configure();
+            }
+            capa.map(|capa| {
+                let estado = capa.cached_state();
+                matches!(estado.layer, Layer::Top | Layer::Overlay)
+                    && estado.keyboard_interactivity == KeyboardInteractivity::Exclusive
+            })
+            .unwrap_or(false)
+        };
+
+        let tiene_imagen = smithay::backend::renderer::utils::with_renderer_surface_state(superficie, |estado| {
+            estado.buffer().is_some()
+        })
+        .unwrap_or(false);
+        let dado = with_states(superficie, |estados| {
+            estados.data_map.insert_if_missing(|| TecladoDado(std::cell::Cell::new(false)));
+            estados.data_map.get::<TecladoDado>().map(|d| d.0.get()).unwrap_or(false)
+        });
+        if quiere_teclado && tiene_imagen && !dado {
+            with_states(superficie, |estados| {
+                if let Some(d) = estados.data_map.get::<TecladoDado>() {
+                    d.0.set(true);
+                }
+            });
+            if let Some(teclado) = self.seat.get_keyboard() {
+                teclado.set_focus(self, Some(superficie.clone()), smithay::utils::SERIAL_COUNTER.next_serial());
+            }
+        } else if !tiene_imagen && dado {
+            // El menú se ha escondido: el teclado vuelve a las ventanas
+            with_states(superficie, |estados| {
+                if let Some(d) = estados.data_map.get::<TecladoDado>() {
+                    d.0.set(false);
+                }
+            });
+            self.devolver_teclado_si_lo_tiene(superficie);
+        }
+    }
+}
+
+impl Kaze {
+    /// Si `superficie` tiene el teclado, se lo pasamos a la ventana de arriba (o a nadie).
+    fn devolver_teclado_si_lo_tiene(&mut self, superficie: &WlSurface) {
+        let Some(teclado) = self.seat.get_keyboard() else { return };
+        if teclado.current_focus().as_ref() != Some(superficie) {
+            return;
+        }
+        match self.space.elements().last().cloned() {
+            Some(ventana) => self.enfocar(&ventana),
+            None => teclado.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial()),
+        }
     }
 }

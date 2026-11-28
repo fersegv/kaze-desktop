@@ -140,10 +140,19 @@ impl Kaze {
         self.ipc.ultimo_enviado = linea;
     }
 
+    /// Manda un aviso a todas las shells conectadas (por ejemplo, "abre el menú").
+    pub fn enviar_evento(&mut self, evento: &Evento) {
+        let linea = kaze_ipc::a_linea(evento);
+        self.ipc
+            .clientes
+            .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
+    }
+
     /// Hace lo que pide la shell.
     fn obedecer(&mut self, orden: Orden) {
         match orden {
             Orden::PulsarVentana { id } => self.pulsar_ventana(id),
+            Orden::CerrarSesion => self.loop_signal.stop(),
             Orden::CerrarVentana { id } => {
                 if let Some(ventana) = self.buscar_ventana(id)
                     && let Some(toplevel) = ventana.toplevel() {

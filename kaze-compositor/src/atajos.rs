@@ -9,6 +9,7 @@
 //!
 //! | Acción                     | Sesión real          | En ventana (desarrollo) |
 //! |----------------------------|----------------------|-------------------------|
+//! | Menú inicio                | Windows (sola)       | Ctrl+Alt+Espacio        |
 //! | Cambiar de ventana         | Alt+Tab (+Mayús)     | Ctrl+Alt+Tab (+Mayús)   |
 //! | Cerrar ventana             | Alt+F4 · Win+Q       | Ctrl+Alt+Q              |
 //! | Abrir terminal             | Win+Intro            | Ctrl+Alt+Intro          |
@@ -37,6 +38,7 @@ use crate::{Kaze, winit::KazeElemento};
 /// Lo que puede hacer un atajo.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Accion {
+    AlternarMenu,
     CambiarVentana { hacia_atras: bool },
     CancelarSelector,
     CerrarVentana,
@@ -63,6 +65,10 @@ pub struct Atajos {
     pub selector: Option<Selector>,
     /// Se ha soltado Alt: hay que confirmar el selector al acabar de procesar la tecla
     confirmar_pendiente: bool,
+    /// La tecla Windows está pulsada y no se ha pulsado nada más con ella
+    windows_sola: bool,
+    /// Se ha soltado la tecla Windows "sola": hay que abrir/cerrar el menú
+    menu_pendiente: bool,
     /// Ventanas escondidas con "Mostrar escritorio" y dónde estaban
     escondidas: Vec<(Window, Point<i32, Logical>)>,
     /// Tamaño y posición de las ventanas antes de maximizarlas o pegarlas a un lado
@@ -83,17 +89,29 @@ impl Kaze {
         // La tecla "sin modificar" (Tab y no ISO_Left_Tab, 'e' y no 'E'…)
         let sym = tecla.raw_latin_sym_or_raw_current_sym().unwrap_or(tecla.modified_sym());
 
+        let es_tecla_windows = sym == Keysym::Super_L || sym == Keysym::Super_R;
+
         if estado_tecla == KeyState::Released {
             // Al soltar Alt con el selector abierto, se elige la ventana marcada
             if self.atajos.selector.is_some() && !mods.alt {
                 self.atajos.confirmar_pendiente = true;
             }
+            // Tecla Windows pulsada y soltada sin nada más: menú inicio (como en Windows)
+            if es_tecla_windows && std::mem::take(&mut self.atajos.windows_sola) {
+                self.atajos.menu_pendiente = true;
+            }
             return FilterResult::Forward;
         }
 
+        // Si se pulsa otra tecla con Windows, ya no es "Windows sola" (es un atajo)
+        self.atajos.windows_sola = es_tecla_windows;
+
         let tecla_windows = mods.logo || (modo_ventana && mods.ctrl && mods.alt);
 
-        let accion = if sym == Keysym::Tab && mods.alt {
+        let accion = if sym == Keysym::space && modo_ventana && mods.ctrl && mods.alt {
+            // En desarrollo, KDE se queda la tecla Windows: Ctrl+Alt+Espacio abre el menú
+            Some(Accion::AlternarMenu)
+        } else if sym == Keysym::Tab && mods.alt {
             Some(Accion::CambiarVentana { hacia_atras: mods.shift })
         } else if sym == Keysym::Escape && self.atajos.selector.is_some() {
             Some(Accion::CancelarSelector)
@@ -132,6 +150,9 @@ impl Kaze {
         if let Some(accion) = accion {
             self.ejecutar(accion);
         }
+        if std::mem::take(&mut self.atajos.menu_pendiente) {
+            self.ejecutar(Accion::AlternarMenu);
+        }
         if std::mem::take(&mut self.atajos.confirmar_pendiente)
             && let Some(selector) = self.atajos.selector.take()
                 && let Some(ventana) = selector.ventanas.get(selector.elegida).cloned() {
@@ -141,6 +162,7 @@ impl Kaze {
 
     fn ejecutar(&mut self, accion: Accion) {
         match accion {
+            Accion::AlternarMenu => self.enviar_evento(&kaze_ipc::Evento::AlternarMenu),
             Accion::CambiarVentana { hacia_atras } => self.mover_selector(hacia_atras),
             Accion::CancelarSelector => self.atajos.selector = None,
             Accion::CerrarVentana => {

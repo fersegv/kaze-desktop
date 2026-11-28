@@ -195,6 +195,19 @@ impl Kaze {
         mapa.layer_under(Layer::Overlay, local).is_some() || mapa.layer_under(Layer::Top, local).is_some()
     }
 
+    /// ¿Tiene el teclado una capa (un menú) en vez de una ventana?
+    pub fn teclado_en_capa(&self) -> bool {
+        use smithay::desktop::{WindowSurfaceType, layer_map_for_output};
+        let Some(foco) = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus()) else {
+            return false;
+        };
+        self.space.outputs().any(|salida| {
+            layer_map_for_output(salida)
+                .layer_for_surface(&foco, WindowSurfaceType::TOPLEVEL)
+                .is_some()
+        })
+    }
+
     /// Qué hay debajo del ratón: primero menús y barras, luego ventanas, luego el fondo.
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         use smithay::{desktop::layer_map_for_output, wayland::shell::wlr_layer::Layer};

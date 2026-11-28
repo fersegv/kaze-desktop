@@ -68,7 +68,12 @@ impl Kaze {
                 let button_state = event.state();
 
                 if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
-                    if self.sobre_capa_superior(pointer.current_location()) {
+                    let sobre_capa = self.sobre_capa_superior(pointer.current_location());
+                    // Clic fuera de un menú que tenía el teclado: le decimos que se cierre
+                    if !sobre_capa && self.teclado_en_capa() {
+                        self.enviar_evento(&kaze_ipc::Evento::CerrarMenu);
+                    }
+                    if sobre_capa {
                         // Clic en la barra o en un menú: la ventana activa sigue activa
                         // (como en Windows: pulsar la barra de tareas no le quita el foco)
                     } else if let Some((window, _loc)) = self

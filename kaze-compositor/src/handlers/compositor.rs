@@ -43,7 +43,7 @@ impl CompositorHandler for Kaze {
 
         xdg_shell::handle_commit(&mut self.popups, &self.space, surface);
         resize_grab::handle_commit(&mut self.space, surface);
-        super::capas::handle_commit(&self.space, surface);
+        self.commit_capa(surface);
     }
 }
 
