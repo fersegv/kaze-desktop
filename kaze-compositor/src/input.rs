@@ -68,7 +68,10 @@ impl Kaze {
                 let button_state = event.state();
 
                 if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
-                    if let Some((window, _loc)) = self
+                    if self.sobre_capa_superior(pointer.current_location()) {
+                        // Clic en la barra o en un menú: la ventana activa sigue activa
+                        // (como en Windows: pulsar la barra de tareas no le quita el foco)
+                    } else if let Some((window, _loc)) = self
                         .space
                         .element_under(pointer.current_location())
                         .map(|(w, l)| (w.clone(), l))

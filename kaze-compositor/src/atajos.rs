@@ -15,6 +15,7 @@
 //! | Explorador de archivos     | Win+E                | Ctrl+Alt+E              |
 //! | Mostrar escritorio         | Win+D                | Ctrl+Alt+D              |
 //! | Maximizar / restaurar      | Win+↑ / Win+↓        | Ctrl+Alt+↑ / ↓          |
+//! | Minimizar (ventana normal) | Win+↓                | Ctrl+Alt+↓              |
 //! | Media pantalla izq. / der. | Win+← / Win+→        | Ctrl+Alt+← / →          |
 
 use smithay::{
@@ -277,6 +278,8 @@ impl Kaze {
     fn restaurar(&mut self) {
         let Some(ventana) = self.ventana_activa() else { return };
         let Some(indice) = self.atajos.antes.iter().position(|(v, _)| v == &ventana) else {
+            // Como en Windows: Win+↓ sobre una ventana normal la minimiza
+            self.minimizar(&ventana);
             return;
         };
         let (_, antes) = self.atajos.antes.remove(indice);

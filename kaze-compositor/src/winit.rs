@@ -240,6 +240,9 @@ pub fn init_winit(
                     }
                 }
 
+                // Contamos a la barra de tareas si ha cambiado algo
+                state.publicar_ipc();
+
                 state.space.refresh();
                 state.popups.cleanup();
                 let _ = state.display_handle.flush_clients();

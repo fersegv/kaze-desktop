@@ -55,6 +55,8 @@ pub struct Kaze {
     pub arrastre: Option<crate::arrastre::Arrastre>,
     /// Ventanas recién soltadas que están "aterrizando"
     pub aterrizajes: Vec<(Window, std::time::Instant)>,
+    /// Canal con la shell y ventanas minimizadas
+    pub ipc: crate::ipc::Ipc,
     /// Fondo de pantalla (se carga en la GPU con el primer fotograma)
     pub fondo: Option<crate::fondo::Fondo>,
     /// La ventana de desarrollo y la GPU
@@ -137,6 +139,7 @@ impl Kaze {
             atajos: Default::default(),
             modo_ventana: true,
             fondo: None,
+            ipc: Default::default(),
             arrastre: None,
             aterrizajes: Vec::new(),
             backend: None,
@@ -180,6 +183,16 @@ impl Kaze {
             .unwrap();
 
         socket_name
+    }
+
+    /// ¿Está el ratón encima de una barra o un menú (capas que van por encima de las ventanas)?
+    pub fn sobre_capa_superior(&self, pos: Point<f64, Logical>) -> bool {
+        use smithay::{desktop::layer_map_for_output, wayland::shell::wlr_layer::Layer};
+        let Some(salida) = self.space.outputs().next() else { return false };
+        let Some(pantalla) = self.space.output_geometry(salida) else { return false };
+        let mapa = layer_map_for_output(salida);
+        let local = pos - pantalla.loc.to_f64();
+        mapa.layer_under(Layer::Overlay, local).is_some() || mapa.layer_under(Layer::Top, local).is_some()
     }
 
     /// Qué hay debajo del ratón: primero menús y barras, luego ventanas, luego el fondo.

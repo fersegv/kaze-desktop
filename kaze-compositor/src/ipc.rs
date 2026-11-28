@@ -1,0 +1,205 @@
+//! Canal de comunicación con Kaze Shell (barra de tareas, menú inicio…).
+//!
+//! El compositor abre un socket de Unix y la shell se conecta. Por él le contamos
+//! qué ventanas hay abiertas y ella nos pide cosas (activar, minimizar, cerrar).
+//! El "idioma" está definido en el crate `kaze-ipc`.
+
+use std::{
+    io::{Read, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use kaze_ipc::{Evento, InfoVentana, Orden};
+use smithay::{
+    desktop::Window,
+    reexports::calloop::{EventLoop, Interest, Mode, PostAction, generic::Generic},
+    utils::{Logical, Point},
+    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+};
+
+use crate::Kaze;
+
+/// Número único de cada ventana (se guarda dentro de la propia ventana).
+struct IdVentana(u64);
+static SIGUIENTE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Estado del canal: las shells conectadas y lo último que les contamos.
+#[derive(Default)]
+pub struct Ipc {
+    clientes: Vec<UnixStream>,
+    ultimo_enviado: String,
+    /// Ventanas minimizadas y dónde estaban
+    pub minimizadas: Vec<(Window, Point<i32, Logical>)>,
+}
+
+/// El número de una ventana (se le asigna la primera vez que se pregunta).
+pub fn id_de(ventana: &Window) -> u64 {
+    ventana
+        .user_data()
+        .get_or_insert(|| IdVentana(SIGUIENTE_ID.fetch_add(1, Ordering::Relaxed)))
+        .0
+}
+
+/// Abre el socket y lo conecta al bucle principal de Kaze. Devuelve su ruta.
+pub fn iniciar(event_loop: &mut EventLoop<Kaze>, nombre_wayland: &str) -> Option<PathBuf> {
+    let carpeta = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let ruta = carpeta.join(format!("kaze-{nombre_wayland}.sock"));
+    let _ = std::fs::remove_file(&ruta);
+    let escucha = UnixListener::bind(&ruta)
+        .map_err(|error| eprintln!("Kaze: no se pudo abrir el canal con la shell: {error}"))
+        .ok()?;
+    escucha.set_nonblocking(true).ok()?;
+
+    let manejador = event_loop.handle();
+    event_loop
+        .handle()
+        .insert_source(Generic::new(escucha, Interest::READ, Mode::Level), move |_, escucha, _| {
+            // Nueva shell conectada
+            while let Ok((conexion, _)) = escucha.accept() {
+                let _ = conexion.set_nonblocking(true);
+                let Ok(para_escribir) = conexion.try_clone() else { continue };
+                let mut pendiente = Vec::new();
+                let _ = manejador.insert_source(
+                    Generic::new(conexion, Interest::READ, Mode::Level),
+                    move |_, conexion, kaze: &mut Kaze| {
+                        // Safety: no cerramos el socket mientras calloop lo vigila
+                        let conexion = unsafe { conexion.get_mut() };
+                        let mut trozo = [0u8; 4096];
+                        loop {
+                            match conexion.read(&mut trozo) {
+                                Ok(0) => return Ok(PostAction::Remove),
+                                Ok(n) => pendiente.extend_from_slice(&trozo[..n]),
+                                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                                Err(_) => return Ok(PostAction::Remove),
+                            }
+                        }
+                        // Una orden por línea
+                        while let Some(fin) = pendiente.iter().position(|&b| b == b'\n') {
+                            let linea: Vec<u8> = pendiente.drain(..=fin).collect();
+                            if let Some(orden) = kaze_ipc::de_linea::<Orden>(&String::from_utf8_lossy(&linea)) {
+                                kaze.obedecer(orden);
+                            }
+                        }
+                        Ok(PostAction::Continue)
+                    },
+                );
+                // Se la guarda el estado para poder escribirle; forzamos un envío nuevo
+                manejador.insert_idle(move |kaze: &mut Kaze| {
+                    kaze.ipc.clientes.push(para_escribir);
+                    kaze.ipc.ultimo_enviado.clear();
+                });
+            }
+            Ok(PostAction::Continue)
+        })
+        .ok()?;
+    Some(ruta)
+}
+
+impl Kaze {
+    /// Lo que la barra ve de las ventanas ahora mismo.
+    fn lista_ventanas(&self) -> Vec<InfoVentana> {
+        let foco = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus());
+        let visibles = self.space.elements().map(|v| (v, false));
+        let minimizadas = self.ipc.minimizadas.iter().map(|(v, _)| (v, true));
+        let mut lista: Vec<InfoVentana> = visibles
+            .chain(minimizadas)
+            .filter_map(|(ventana, minimizada)| {
+                let toplevel = ventana.toplevel()?;
+                let (titulo, app_id) = with_states(toplevel.wl_surface(), |estados| {
+                    let datos = estados.data_map.get::<XdgToplevelSurfaceData>()?.lock().ok()?;
+                    Some((datos.title.clone().unwrap_or_default(), datos.app_id.clone().unwrap_or_default()))
+                })?;
+                Some(InfoVentana {
+                    id: id_de(ventana),
+                    titulo,
+                    app_id,
+                    activa: !minimizada && foco.as_ref() == Some(toplevel.wl_surface()),
+                    minimizada,
+                })
+            })
+            .collect();
+        // Orden estable en la barra: por orden de apertura
+        lista.sort_by_key(|info| info.id);
+        lista
+    }
+
+    /// Si algo ha cambiado, se lo contamos a las shells conectadas. Se llama en cada fotograma.
+    pub fn publicar_ipc(&mut self) {
+        if self.ipc.clientes.is_empty() {
+            return;
+        }
+        let linea = kaze_ipc::a_linea(&Evento::Ventanas { lista: self.lista_ventanas() });
+        if linea == self.ipc.ultimo_enviado {
+            return;
+        }
+        self.ipc
+            .clientes
+            .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
+        self.ipc.ultimo_enviado = linea;
+    }
+
+    /// Hace lo que pide la shell.
+    fn obedecer(&mut self, orden: Orden) {
+        match orden {
+            Orden::PulsarVentana { id } => self.pulsar_ventana(id),
+            Orden::CerrarVentana { id } => {
+                if let Some(ventana) = self.buscar_ventana(id)
+                    && let Some(toplevel) = ventana.toplevel() {
+                        toplevel.send_close();
+                    }
+            }
+        }
+    }
+
+    fn buscar_ventana(&self, id: u64) -> Option<Window> {
+        self.space
+            .elements()
+            .chain(self.ipc.minimizadas.iter().map(|(v, _)| v))
+            .find(|v| id_de(v) == id)
+            .cloned()
+    }
+
+    /// Clic en una app de la barra, como en Windows:
+    /// minimizada → vuelve; activa → se minimiza; otra → pasa al frente.
+    fn pulsar_ventana(&mut self, id: u64) {
+        if let Some(indice) = self.ipc.minimizadas.iter().position(|(v, _)| id_de(v) == id) {
+            let (ventana, posicion) = self.ipc.minimizadas.remove(indice);
+            self.space.map_element(ventana.clone(), posicion, true);
+            self.enfocar(&ventana);
+            return;
+        }
+        let Some(ventana) = self.buscar_ventana(id) else { return };
+        let foco = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus());
+        let es_la_activa = ventana.toplevel().map(|t| foco.as_ref() == Some(t.wl_surface())).unwrap_or(false);
+        if es_la_activa {
+            self.minimizar(&ventana);
+        } else {
+            self.enfocar(&ventana);
+        }
+    }
+
+    /// Esconde una ventana (sigue abierta y en la barra).
+    pub fn minimizar(&mut self, ventana: &Window) {
+        let Some(posicion) = self.space.element_location(ventana) else { return };
+        self.space.unmap_elem(ventana);
+        self.ipc.minimizadas.push((ventana.clone(), posicion));
+        // El teclado pasa a la ventana que queda arriba (o a ninguna)
+        match self.space.elements().last().cloned() {
+            Some(siguiente) => self.enfocar(&siguiente),
+            None => {
+                if let Some(teclado) = self.seat.get_keyboard() {
+                    teclado.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
+                }
+            }
+        }
+    }
+
+    /// Una ventana minimizada que se cierra deja de estar en la lista.
+    pub fn olvidar_minimizada(&mut self, superficie: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
+        self.ipc
+            .minimizadas
+            .retain(|(v, _)| v.toplevel().map(|t| t.wl_surface() != superficie).unwrap_or(false));
+    }
+}

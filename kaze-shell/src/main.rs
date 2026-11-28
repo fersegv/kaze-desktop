@@ -4,8 +4,11 @@
 //! se reinicia y tus ventanas siguen ahí. Se pega abajo de la pantalla gracias al
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
+mod ipc;
+
 use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use kaze_ipc::{Evento, InfoVentana, Orden};
 
 /// Logo de Kaze para el botón de inicio.
 const LOGO: &[u8] = include_bytes!("../recursos/logo.png");
@@ -53,7 +56,7 @@ fn construir_barra(app: &gtk::Application) {
     ventana.present();
 }
 
-/// El centro de la barra: botón de inicio (y, pronto, las apps abiertas).
+/// El centro de la barra: botón de inicio y las apps abiertas.
 fn zona_central() -> gtk::Box {
     let zona = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 
@@ -68,9 +71,75 @@ fn zona_central() -> gtk::Box {
         // Aquí se abrirá el menú inicio con el buscador
         println!("Kaze Shell: botón de inicio pulsado");
     });
-
     zona.append(&inicio);
+
+    // Las apps abiertas: se rehacen cada vez que el compositor nos cuenta algo nuevo
+    let apps = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    zona.append(&apps);
+
+    let (canal, eventos) = ipc::conectar();
+    glib::spawn_future_local(async move {
+        while let Ok(evento) = eventos.recv().await {
+            match evento {
+                Evento::Ventanas { lista } => pintar_apps(&apps, &lista, &canal),
+            }
+        }
+    });
+
     zona
+}
+
+/// Un botón por ventana abierta, con su icono y la rayita de debajo.
+fn pintar_apps(apps: &gtk::Box, lista: &[InfoVentana], canal: &ipc::Canal) {
+    while let Some(hijo) = apps.first_child() {
+        apps.remove(&hijo);
+    }
+    for ventana in lista {
+        let contenido = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let icono = gtk::Image::from_icon_name(&nombre_icono(&ventana.app_id));
+        icono.set_pixel_size(24);
+        let indicador = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        indicador.add_css_class("indicador");
+        indicador.set_halign(gtk::Align::Center);
+        contenido.append(&icono);
+        contenido.append(&indicador);
+
+        let titulo = if ventana.titulo.is_empty() { &ventana.app_id } else { &ventana.titulo };
+        let boton = gtk::Button::builder().child(&contenido).tooltip_text(titulo.as_str()).build();
+        boton.add_css_class("app");
+        if ventana.activa {
+            boton.add_css_class("activa");
+        }
+        if ventana.minimizada {
+            boton.add_css_class("minimizada");
+        }
+
+        // Clic: traer al frente / minimizar (lo decide el compositor, como en Windows)
+        let id = ventana.id;
+        let canal_clic = canal.clone();
+        boton.connect_clicked(move |_| canal_clic.enviar(&Orden::PulsarVentana { id }));
+
+        // Clic con la rueda del ratón: cerrar la ventana (como en Windows)
+        let rueda = gtk::GestureClick::builder().button(2).build();
+        let canal_rueda = canal.clone();
+        rueda.connect_released(move |_, _, _, _| canal_rueda.enviar(&Orden::CerrarVentana { id }));
+        boton.add_controller(rueda);
+
+        apps.append(&boton);
+    }
+}
+
+/// Busca el icono de una app por su identificador; si no hay, uno genérico.
+fn nombre_icono(app_id: &str) -> String {
+    let Some(pantalla) = gdk::Display::default() else {
+        return "application-x-executable".into();
+    };
+    let tema = gtk::IconTheme::for_display(&pantalla);
+    let ultimo_trozo = app_id.rsplit('.').next().unwrap_or(app_id).to_lowercase();
+    [app_id.to_string(), app_id.to_lowercase(), ultimo_trozo]
+        .into_iter()
+        .find(|nombre| !nombre.is_empty() && tema.has_icon(nombre))
+        .unwrap_or_else(|| "application-x-executable".into())
 }
 
 /// El reloj de la derecha: hora arriba y fecha abajo, como en Windows 11.

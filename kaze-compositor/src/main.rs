@@ -13,6 +13,7 @@ mod atajos;
 mod cierre;
 mod fondo;
 mod handlers;
+mod ipc;
 
 mod grabs;
 mod input;
@@ -36,6 +37,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Las apps que lancemos desde aquí se conectarán a Kaze y no a tu escritorio actual
     unsafe { std::env::set_var("WAYLAND_DISPLAY", &state.socket_name) };
+
+    // Canal para hablar con la shell; le pasamos su ruta en KAZE_IPC
+    if let Some(ruta) = ipc::iniciar(&mut event_loop, &state.socket_name.to_string_lossy()) {
+        unsafe { std::env::set_var(kaze_ipc::VARIABLE_SOCKET, ruta) };
+    }
 
     // Arranca la barra de tareas (kaze-shell) y una app de prueba
     lanzar_shell();

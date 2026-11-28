@@ -54,6 +54,7 @@ impl XdgShellHandler for Kaze {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         // Si la app cierra la ventana sin vaciarla antes, la foto se hace aquí
         self.fotografiar_cierre(surface.wl_surface());
+        self.olvidar_minimizada(surface.wl_surface());
         let ventana = self.space.elements().find(|v| v.toplevel() == Some(&surface)).cloned();
         if let Some(ventana) = ventana {
             self.space.unmap_elem(&ventana);

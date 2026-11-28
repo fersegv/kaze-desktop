@@ -50,3 +50,42 @@ window.barra {
   color: rgba(236, 236, 240, 0.65);
   font-size: 11px;
 }
+
+/* Apps abiertas en la barra */
+.app {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 4px 8px 2px 8px;
+  min-width: 36px;
+  min-height: 38px;
+  transition: background-color 150ms ease-out;
+}
+
+.app:hover {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+.app.activa {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* La rayita de debajo: pequeña si está abierta, larga y brillante si es la activa */
+.indicador {
+  min-width: 6px;
+  min-height: 3px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.40);
+  transition: min-width 200ms ease-out, background-color 200ms ease-out;
+}
+
+.app.activa .indicador {
+  min-width: 16px;
+  background-color: #ececf0;
+}
+
+.app.minimizada .indicador {
+  background-color: rgba(255, 255, 255, 0.25);
+}

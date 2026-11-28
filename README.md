@@ -4,6 +4,7 @@ El escritorio de **Kaze OS**: compositor, shell, apps e instalador, hechos por n
 
 Contiene dos programas:
 - **Kaze Compositor** (`kaze-compositor/`): el corazón visual. Dibuja las ventanas, recibe teclado y ratón y hace todas las animaciones. Escrito en **Rust** sobre **Smithay**, la misma base que COSMIC y niri.
+- **Kaze IPC** (`kaze-ipc/`): el "idioma" en que se hablan el compositor y la shell (mensajes JSON por un socket).
 - **Kaze Shell** (`kaze-shell/`): la barra de tareas y, pronto, el menú inicio, el buscador y el clic derecho. Es un programa aparte (como explorer.exe en Windows): si falla, se reinicia y tus ventanas siguen ahí. Hecho en **Rust + GTK4** y con el **diseño en CSS** (`kaze-shell/src/estilo.css`), como una web.
 
 ---
@@ -90,6 +91,7 @@ Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 
 | Explorador de archivos | Win+E | Ctrl+Alt+E |
 | Mostrar escritorio (y volver) | Win+D | Ctrl+Alt+D |
 | Maximizar / restaurar | Win+↑ / Win+↓ | Ctrl+Alt+↑ / Ctrl+Alt+↓ |
+| Minimizar (ventana normal) | Win+↓ | Ctrl+Alt+↓ |
 | Media pantalla izquierda / derecha | Win+← / Win+→ | Ctrl+Alt+← / Ctrl+Alt+→ |
 
 Ctrl+C, Ctrl+V, Ctrl+Tab, Ctrl+Z… no son del sistema: los gestiona cada app, y Kaze se los pasa tal cual.
@@ -136,14 +138,15 @@ kaze-compositor/src/
 - [x] **1b. Teclado en español** (cámbialo con `KAZE_TECLADO=us cargo run`)
 - [x] **1c. Ventanas centradas** al abrirse
 - [x] **1d. Animación de cierre**: foto de la ventana con la GPU justo antes de que desaparezca, que se encoge y se desvanece (`cierre.rs`)
-- [ ] **1e. Minimizar** (cuando exista el dock)
+- [x] **1e. Minimizar** (desde la barra o con Win+↓)
 - [x] **Fondo de pantalla de Kaze** dentro del compositor (`fondo.rs`); otro con `KAZE_FONDO_IMAGEN=/ruta/imagen.png cargo run`
 - [x] **Arrastrar ventanas**: efecto "levantar", encajar al borde con vista previa (izquierda, derecha y arriba para maximizar), desencajar al volver a arrastrar y "aterrizaje" suave (`arrastre.rs`)
 - [x] **2. Atajos de Windows** y selector Alt+Tab con miniaturas reales (`atajos.rs`)
 - [ ] **3. XWayland**: apps antiguas, Steam y juegos
 - [x] **4a. Barra de tareas** con botón de inicio y reloj (`kaze-shell`), y el compositor ya reserva su sitio (protocolo layer-shell, `handlers/capas.rs`)
-- [ ] **4b. Apps abiertas en la barra**, menú inicio con buscador (tecla Windows), clic derecho en el escritorio
-- [ ] **4c. Notificaciones, pantalla de bloqueo**
+- [x] **4b. Apps abiertas en la barra** con su icono: clic para traer al frente, clic en la activa para minimizar, rueda del ratón para cerrar (`kaze-compositor/src/ipc.rs`, `kaze-shell/src/ipc.rs`)
+- [ ] **4c. Menú inicio con buscador** (tecla Windows) y **clic derecho** en el escritorio
+- [ ] **4d. Notificaciones, pantalla de bloqueo**
 - [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo
 - [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana
 - [ ] **7. Apps Kaze**: ajustes, archivos (con comprimir/descomprimir), bienvenida
