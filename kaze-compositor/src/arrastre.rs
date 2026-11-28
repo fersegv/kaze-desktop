@@ -12,7 +12,7 @@ use smithay::{
 use crate::{Kaze, atajos::Colocacion};
 
 /// Cuánto crece la ventana al levantarla (0.015 = un 1,5%).
-const CRECER_AL_LEVANTAR: f64 = 0.015;
+const CRECER_AL_LEVANTAR: f64 = 0.0;
 /// Cuánto se transparenta al levantarla (0.08 = un 8%).
 const TRANSPARENTAR_AL_LEVANTAR: f32 = 0.08;
 /// Lo que tarda en levantarse y en aterrizar.

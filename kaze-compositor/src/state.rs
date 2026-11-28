@@ -107,7 +107,8 @@ impl Kaze {
         let popups = PopupManager::default();
         // Escalado fraccionado (125 %, 150 %…): las apps pintan a la resolución justa.
         // Con KAZE_SIN_FRACCIONAL=1 no se ofrece (por si alguna app se ve mal con él)
-        let fraccional = std::env::var_os("KAZE_SIN_FRACCIONAL").is_none();
+        // En modo ventana (desarrollo) no se ofrece: ahí manda la escala de tu escritorio
+        let fraccional = std::env::var_os("KAZE_SIN_FRACCIONAL").is_none() && crate::sesion::pedida();
         let viewporter_state = fraccional.then(|| smithay::wayland::viewporter::ViewporterState::new::<Self>(&dh));
         let escalas_state =
             fraccional.then(|| smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(&dh));

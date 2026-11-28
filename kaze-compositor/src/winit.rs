@@ -7,7 +7,7 @@ use smithay::{
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::calloop::EventLoop,
-    utils::{Rectangle, Transform},
+    utils::Transform,
 };
 
 use crate::{Kaze, render::KAZE_FONDO};
@@ -112,7 +112,7 @@ fn pintar(state: &mut Kaze) {
         let Some(otra_vez) = state.lienzo.take() else { return };
         lienzo = otra_vez;
     }
-    if !state.hay_que_dibujar() {
+    if !state.hay_que_dibujar() && std::env::var_os("KAZE_AHORRO").is_some() {
         state.lienzo = Some(lienzo);
         return;
     }
@@ -123,7 +123,6 @@ fn pintar(state: &mut Kaze) {
         state.lienzo = Some(lienzo);
         return;
     };
-    let tamano = backend.window_size();
     let dibujado = 'fotograma: {
         let (renderer, mut framebuffer) = match backend.bind() {
             Ok(enlace) => enlace,
@@ -140,7 +139,8 @@ fn pintar(state: &mut Kaze) {
         }
         true
     };
-    let enviado = dibujado && backend.submit(Some(&[Rectangle::from_size(tamano)])).is_ok();
+    // Se manda la imagen entera, sin zonas (la forma más simple y segura)
+    let enviado = dibujado && backend.submit(None).is_ok();
     state.backend = Some(backend);
     state.lienzo = Some(lienzo);
 
@@ -149,8 +149,11 @@ fn pintar(state: &mut Kaze) {
     }
     state.despues_de_pintar();
 
-    // Mientras haya movimiento, el siguiente fotograma
-    if state.hay_que_dibujar() || !enviado {
+    // El siguiente fotograma. En modo ventana pintamos siempre, como antes de la
+    // Fase 1 (a 60 por segundo, al ritmo de tu escritorio): gasta algo más, pero
+    // dentro de KDE en una máquina virtual es lo único que se ve siempre bien.
+    // Con KAZE_AHORRO=1 se para cuando todo está quieto.
+    if state.hay_que_dibujar() || !enviado || std::env::var_os("KAZE_AHORRO").is_none() {
         despertar(state);
     }
 }
