@@ -56,9 +56,7 @@ impl Kaze {
             self.animar_hasta = hasta;
         }
         // Despertamos al modo que esté funcionando
-        if let Some(backend) = self.backend.as_ref() {
-            backend.window().request_redraw();
-        }
+        crate::winit::despertar(self);
         crate::sesion::despertar(self);
     }
 

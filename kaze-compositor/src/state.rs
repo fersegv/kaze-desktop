@@ -69,8 +69,10 @@ pub struct Kaze {
     pub handle: smithay::reexports::calloop::LoopHandle<'static, Kaze>,
     /// Hasta cuándo hay que seguir pintando (ver render.rs)
     pub animar_hasta: std::time::Instant,
-    /// Modo ventana: hay un aviso a las apps programado
+    /// Modo ventana: hay un fotograma programado
     pub espera_ventana: bool,
+    /// Modo ventana: su pantalla y lo necesario para pintarla
+    pub lienzo: Option<crate::winit::Lienzo>,
     /// Modo ventana: aún no se ha pintado nada
     pub primer_fotograma: bool,
     /// La forma del puntero que pide la app de debajo
@@ -182,6 +184,7 @@ impl Kaze {
             handle: event_loop.handle(),
             animar_hasta: std::time::Instant::now(),
             espera_ventana: false,
+            lienzo: None,
             primer_fotograma: true,
             cursor: smithay::input::pointer::CursorImageStatus::default_named(),
             cursores: Default::default(),

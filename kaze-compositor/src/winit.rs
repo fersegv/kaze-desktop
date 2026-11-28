@@ -56,8 +56,11 @@ pub fn init_winit(
 
     // Dos "vigilantes" de cambios: uno solo mira si algo ha cambiado; el otro pinta.
     // (Ver `pintar`: en una ventana pintamos siempre la pantalla entera)
-    let mut detector = OutputDamageTracker::from_output(&output);
-    let mut damage_tracker = OutputDamageTracker::from_output(&output);
+    state.lienzo = Some(Lienzo {
+        detector: OutputDamageTracker::from_output(&output),
+        pintor: OutputDamageTracker::from_output(&output),
+        salida: output,
+    });
 
     // El backend (ventana + GPU) vive en el estado de Kaze, para que otras partes
     // (como la animación de cierre) puedan usar la GPU.
@@ -70,7 +73,9 @@ pub fn init_winit(
         match event {
             WinitEvent::Resized { size, .. } => state.pantalla_cambia(size),
             WinitEvent::Input(event) => state.process_input_event(event),
-            WinitEvent::Redraw => pintar(state, &output, &mut detector, &mut damage_tracker),
+            WinitEvent::Redraw => {
+                state.pedir_fotograma();
+            }
             WinitEvent::CloseRequested => state.loop_signal.stop(),
             _ => (),
         };
@@ -79,27 +84,63 @@ pub fn init_winit(
     Ok(())
 }
 
+/// La pantalla de la ventana de desarrollo y sus vigilantes de cambios.
+pub struct Lienzo {
+    salida: Output,
+    detector: OutputDamageTracker,
+    pintor: OutputDamageTracker,
+}
+
+/// Hay algo que pintar: lo programamos en nuestro propio bucle.
+///
+/// (No esperamos al aviso de "redibujar" de la ventana: dentro de KDE ese aviso
+/// solo llega cuando la ventana recibe algo, como el ratón, y Kaze se quedaba
+/// enseñando imágenes viejas.)
+pub fn despertar(state: &mut Kaze) {
+    if state.lienzo.is_some() {
+        programar(state, Duration::ZERO, false);
+    }
+}
+
+/// Pinta dentro de un rato (y, si hace falta, avisa antes a las apps).
+fn programar(state: &mut Kaze, espera: Duration, avisar_apps: bool) {
+    if std::mem::replace(&mut state.espera_ventana, true) {
+        return;
+    }
+    let _ = state.handle.insert_source(Timer::from_duration(espera), move |_, _, state| {
+        state.espera_ventana = false;
+        if avisar_apps && let Some(salida) = state.lienzo.as_ref().map(|l| l.salida.clone()) {
+            state.enviar_fotogramas(&salida);
+        }
+        if state.hay_que_dibujar() {
+            pintar(state);
+        }
+        let _ = state.display_handle.flush_clients();
+        TimeoutAction::Drop
+    });
+}
+
 /// Pinta un fotograma (si hay algo nuevo) y avisa a las apps.
-fn pintar(
-    state: &mut Kaze,
-    output: &Output,
-    detector: &mut OutputDamageTracker,
-    damage_tracker: &mut OutputDamageTracker,
-) {
+fn pintar(state: &mut Kaze) {
+    let Some(mut lienzo) = state.lienzo.take() else { return };
+    let output = lienzo.salida.clone();
     // ¿Ha cambiado el tamaño sin avisar? (en Wayland, al pedir una resolución,
     // la ventana cambia al momento y no siempre llega el aviso)
     if let Some(real) = state.backend.as_ref().map(|b| b.window_size())
         && output.current_mode().map(|m| m.size) != Some(real)
     {
+        state.lienzo = Some(lienzo);
         state.pantalla_cambia(real);
-    }
-    if !state.hay_que_dibujar() {
-        return;
+        let Some(otra_vez) = state.lienzo.take() else { return };
+        lienzo = otra_vez;
     }
     state.preparar_fotograma();
 
     // Sacamos el backend del estado mientras dibujamos (y lo devolvemos al final)
-    let Some(mut backend) = state.backend.take() else { return };
+    let Some(mut backend) = state.backend.take() else {
+        state.lienzo = Some(lienzo);
+        return;
+    };
     // Repintar solo los trozos que cambian necesita saber qué hay en el búfer de antes
     // ("edad del búfer"). Dentro de KDE, sin aceleración gráfica (en una máquina
     // virtual), ese dato no es fiable y quedaban rayas de ventanas viejas. Así que
@@ -120,16 +161,16 @@ fn pintar(
                 break 'fotograma None;
             }
         };
-        let elementos = state.elementos_salida(renderer, output);
+        let elementos = state.elementos_salida(renderer, &output);
         // ¿Ha cambiado algo desde el último fotograma? Si no, ni pintamos
-        let hay_cambios = match detector.damage_output(1, &elementos) {
+        let hay_cambios = match lienzo.detector.damage_output(1, &elementos) {
             Ok((dano, _)) => dano.is_some_and(|d| !d.is_empty()),
             Err(_) => true,
         };
         if !hay_cambios {
             break 'fotograma None;
         }
-        match damage_tracker.render_output(renderer, &mut framebuffer, edad, &elementos, KAZE_FONDO) {
+        match lienzo.pintor.render_output(renderer, &mut framebuffer, edad, &elementos, KAZE_FONDO) {
             Ok(resultado) => resultado.damage.cloned(),
             Err(error) => {
                 eprintln!("Kaze: no se pudo dibujar el fotograma: {error:?}");
@@ -139,41 +180,25 @@ fn pintar(
     };
     // Solo se manda a la pantalla si algo ha cambiado de verdad
     let enviado = match danado {
-        Some(zonas) if !zonas.is_empty() => backend.submit(Some(&zonas)).is_ok(),
+        Some(zonas) if !zonas.is_empty() => {
+            // La ventana va a enseñar un fotograma nuevo (winit lo necesita saber en Wayland)
+            backend.window().pre_present_notify();
+            backend.submit(Some(&zonas)).is_ok()
+        }
         _ => false,
     };
     state.backend = Some(backend);
+    state.lienzo = Some(lienzo);
 
     if enviado {
-        // La pantalla marca el ritmo: avisamos a las apps y, si sigue habiendo
-        // movimiento, pedimos el siguiente
-        state.enviar_fotogramas(output);
-        if state.hay_que_dibujar()
-            && let Some(backend) = state.backend.as_ref()
-        {
-            backend.window().request_redraw();
-        }
-    } else {
-        esperar_y_seguir(state, output);
+        // Las apps ya pueden preparar su siguiente fotograma
+        state.enviar_fotogramas(&output);
+    }
+    // Si sigue habiendo movimiento, el siguiente fotograma dentro de un momento.
+    // Si no se ha enseñado nada nuevo, las apps reciben el aviso entonces (no al
+    // instante, para no dar vueltas sin parar).
+    if state.hay_que_dibujar() || !enviado {
+        programar(state, RITMO, !enviado);
     }
     state.despues_de_pintar();
-}
-
-/// No había nada nuevo que enseñar: dentro de un momento avisamos a las apps y miramos otra vez.
-fn esperar_y_seguir(state: &mut Kaze, output: &Output) {
-    if std::mem::replace(&mut state.espera_ventana, true) {
-        return;
-    }
-    let output = output.clone();
-    let _ = state.handle.insert_source(Timer::from_duration(RITMO), move |_, _, state| {
-        state.espera_ventana = false;
-        state.enviar_fotogramas(&output);
-        if state.hay_que_dibujar()
-            && let Some(backend) = state.backend.as_ref()
-        {
-            backend.window().request_redraw();
-        }
-        let _ = state.display_handle.flush_clients();
-        TimeoutAction::Drop
-    });
 }
