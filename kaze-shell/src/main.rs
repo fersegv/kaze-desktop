@@ -5,18 +5,13 @@
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
 mod apps;
-mod archivos;
 mod escritorio;
-mod iconos;
 mod ipc;
 mod menu;
-mod menu_contextual;
-mod miniaturas;
 mod personalizar;
-mod sistema;
 
 use gtk::{gdk, glib, prelude::*};
-use gtk4_layer_shell::{Edge, Layer, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use kaze_ipc::{Evento, InfoVentana, Orden};
 
 /// Logo de Kaze para el botón de inicio.
@@ -28,23 +23,10 @@ const ALTO_BARRA: i32 = 48;
 
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder().application_id("os.kaze.Shell").build();
-    app.connect_startup(|_| {
-        // Las partes de GTK que no estilamos nosotros (interruptores, barras de desplazamiento…), en oscuro
-        if let Some(ajustes) = gtk::Settings::default() {
-            ajustes.set_gtk_application_prefer_dark_theme(true);
-        }
-        cargar_estilo();
-    });
+    // Estilos comunes de Kaze + los de la shell, siguiendo el modo claro u oscuro
+    app.connect_startup(|_| kaze_ui::tema::iniciar(ESTILO));
     app.connect_activate(construir_barra);
     app.run()
-}
-
-fn cargar_estilo() {
-    let estilo = gtk::CssProvider::new();
-    estilo.load_from_string(ESTILO);
-    if let Some(pantalla) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(&pantalla, &estilo, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
 }
 
 fn construir_barra(app: &gtk::Application) {
@@ -57,11 +39,14 @@ fn construir_barra(app: &gtk::Application) {
     }
 
     let (canal, eventos) = ipc::conectar();
-    let menu = menu::Menu::nuevo(app, canal.clone());
     let personalizar = personalizar::Personalizar::nuevo(app, canal.clone());
+    let menu = menu::Menu::nuevo(app, canal.clone(), personalizar.clone());
     // El escritorio (iconos y click derecho), debajo de las ventanas
-    let _escritorio =
-        escritorio::Escritorio::nuevo(app, menu_contextual::MenuContextual::nuevo(app), personalizar.clone());
+    let _escritorio = escritorio::Escritorio::nuevo(app, menu_contextual(app), personalizar.clone());
+
+    // Al cambiar entre claro y oscuro, el compositor también (fondo de Kaze, Alt+Tab)
+    let canal_tema = canal.clone();
+    kaze_ui::tema::al_cambiar(move |tema| canal_tema.enviar(&Orden::CambiarTema { tema }));
 
     let ventana = gtk::ApplicationWindow::new(app);
     ventana.add_css_class("barra");
@@ -99,12 +84,28 @@ fn construir_barra(app: &gtk::Application) {
     });
 }
 
+/// La capa del menú de click derecho: cubre toda la pantalla (también la barra)
+/// para que un clic fuera lo cierre.
+fn menu_contextual(app: &gtk::Application) -> kaze_ui::menu_contextual::MenuContextual {
+    let ventana = gtk::ApplicationWindow::new(app);
+    ventana.init_layer_shell();
+    ventana.set_layer(Layer::Overlay);
+    ventana.set_namespace(Some("kaze-contextual"));
+    for borde in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+        ventana.set_anchor(borde, true);
+    }
+    ventana.set_exclusive_zone(-1);
+    ventana.set_keyboard_mode(KeyboardMode::Exclusive);
+    kaze_ui::menu_contextual::MenuContextual::en_ventana(&ventana)
+}
+
 /// El centro de la barra: botón de inicio y las apps abiertas.
 fn zona_central(menu: &menu::Menu) -> (gtk::Box, gtk::Box) {
     let zona = gtk::Box::new(gtk::Orientation::Horizontal, 4);
 
     let logo = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)).ok();
     let imagen = gtk::Image::builder().pixel_size(24).build();
+    imagen.add_css_class("logo-kaze");
     if let Some(logo) = &logo {
         imagen.set_paintable(Some(logo));
     }
@@ -127,15 +128,11 @@ fn pintar_apps(apps: &gtk::Box, lista: &[InfoVentana], canal: &ipc::Canal) {
     }
     for ventana in lista {
         let contenido = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let icono = if ventana.app_id == "os.kaze.Shell" || ventana.app_id == "kaze-shell" {
-            // Nuestras propias ventanas (Personalizar…) llevan el logo de Kaze
-            let imagen = gtk::Image::builder().pixel_size(24).build();
-            if let Ok(logo) = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)) {
-                imagen.set_paintable(Some(&logo));
-            }
-            imagen
-        } else {
-            menu::icono(&nombre_icono(&ventana.app_id), 24)
+        let icono = match ventana.app_id.as_str() {
+            // Nuestras propias ventanas llevan nuestros iconos
+            "os.kaze.Archivos" | "kaze-archivos" => kaze_ui::iconos::imagen_app("archivos", 24),
+            "os.kaze.Shell" | "kaze-shell" => kaze_ui::iconos::imagen_app("configuracion", 24),
+            _ => menu::icono(&nombre_icono(&ventana.app_id), 24),
         };
         let indicador = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         indicador.add_css_class("indicador");

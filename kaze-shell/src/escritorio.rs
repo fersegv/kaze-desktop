@@ -23,12 +23,15 @@ use gtk::{gdk, gio, glib, graphene, pango, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    apps, archivos, menu,
+use kaze_ui::{
+    archivos,
     menu_contextual::{Entrada, Marca, MenuContextual},
-    miniaturas,
+    miniaturas, portapapeles, sistema,
+};
+
+use crate::{
+    apps, menu,
     personalizar::{Pagina, Personalizar},
-    sistema,
 };
 
 /// Espacio entre el borde de la pantalla y los iconos.
@@ -121,12 +124,6 @@ struct Icono {
     celda: (i32, i32),
 }
 
-/// Lo copiado o cortado.
-struct Portapapeles {
-    rutas: Vec<PathBuf>,
-    cortar: bool,
-}
-
 enum Arrastre {
     /// Dibujando el rectángulo de selección
     Rectangulo,
@@ -165,7 +162,6 @@ struct Interior {
     solo_al_soltar: RefCell<Option<PathBuf>>,
     renombrando: RefCell<Option<(PathBuf, gtk::Entry)>>,
     recarga_pendiente: Cell<bool>,
-    portapapeles: RefCell<Option<Portapapeles>>,
     menu: MenuContextual,
     personalizar: Personalizar,
     monitor: RefCell<Option<gio::FileMonitor>>,
@@ -220,7 +216,6 @@ impl Escritorio {
                 solo_al_soltar: RefCell::new(None),
                 renombrando: RefCell::new(None),
                 recarga_pendiente: Cell::new(false),
-                portapapeles: RefCell::new(None),
                 menu,
                 personalizar,
                 monitor: RefCell::new(None),
@@ -281,22 +276,45 @@ impl Escritorio {
         arrastre.connect_drag_end(move |_, dx, dy| escritorio.termina_arrastre(dx, dy));
         capas.add_controller(arrastre);
 
+        // Soltar archivos (desde Kaze Archivos u otra app): se mueven al escritorio (con Ctrl, se copian)
+        let soltar = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY | gdk::DragAction::MOVE);
+        let accion = |objetivo: &gtk::DropTarget| {
+            if objetivo.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+                gdk::DragAction::COPY
+            } else {
+                gdk::DragAction::MOVE
+            }
+        };
+        soltar.connect_enter(move |objetivo, _, _| accion(objetivo));
+        soltar.connect_motion(move |objetivo, _, _| accion(objetivo));
+        let escritorio = self.clone();
+        soltar.connect_drop(move |objetivo, valor, x, y| {
+            let Ok(lista) = valor.get::<gdk::FileList>() else { return false };
+            let carpeta = escritorio.i.carpeta.clone();
+            let rutas: Vec<PathBuf> = lista
+                .files()
+                .iter()
+                .filter_map(|f| f.path())
+                .filter(|r| r.parent() != Some(carpeta.as_path()) && r != &carpeta)
+                .collect();
+            if rutas.is_empty() {
+                return false;
+            }
+            let mover = accion(objetivo) == gdk::DragAction::MOVE;
+            escritorio.pegar_rutas(rutas, mover, Some((x, y)));
+            true
+        });
+        capas.add_controller(soltar);
+
         // Teclado
         let teclas = gtk::EventControllerKey::new();
         let escritorio = self.clone();
         teclas.connect_key_pressed(move |_, tecla, _, estado| escritorio.tecla(tecla, estado));
         self.i.ventana.add_controller(teclas);
 
-        // Si se copia algo en otra app, lo que habíamos copiado aquí deja de contar
-        if let Some(pantalla) = gdk::Display::default() {
-            let escritorio = self.clone();
-            pantalla.clipboard().connect_changed(move |portapapeles| {
-                if !portapapeles.is_local() {
-                    escritorio.i.portapapeles.replace(None);
-                    escritorio.pintar_seleccion();
-                }
-            });
-        }
+        // Lo cortado se ve más tenue; si se copia otra cosa, vuelve a la normalidad
+        let escritorio = self.clone();
+        portapapeles::al_cambiar(move || escritorio.pintar_seleccion());
     }
 
     /// Vigila la carpeta: si algo cambia, se actualiza el escritorio.
@@ -435,10 +453,7 @@ impl Escritorio {
 
     fn pintar_seleccion(&self) {
         let seleccion = self.i.seleccion.borrow();
-        let cortados: HashSet<PathBuf> = match self.i.portapapeles.borrow().as_ref() {
-            Some(p) if p.cortar => p.rutas.iter().cloned().collect(),
-            _ => HashSet::new(),
-        };
+        let cortados: HashSet<PathBuf> = portapapeles::cortados().into_iter().collect();
         for icono in self.i.iconos.borrow().iter() {
             marcar(&icono.widget, "seleccionado", seleccion.contains(&icono.ruta));
             marcar(&icono.widget, "cortado", cortados.contains(&icono.ruta));
@@ -805,7 +820,7 @@ impl Escritorio {
                 sistema::terminal_en(&carpeta_terminal)
             }),
             Entrada::accion("Abrir carpeta Escritorio", Some("carpeta"), move || {
-                sistema::abrir(&carpeta)
+                sistema::abrir_carpeta(&carpeta)
             }),
             Entrada::Separador,
             Entrada::accion("Configuración de pantalla", Some("pantalla"), move || {
@@ -815,7 +830,7 @@ impl Escritorio {
                 personalizar.mostrar(Pagina::Fondo)
             }),
         ];
-        self.i.menu.mostrar(x, y, self.limites(), entradas);
+        self.i.menu.mostrar(x, y, Some(self.limites()), entradas);
     }
 
     fn menu_iconos(&self, x: f64, y: f64) {
@@ -871,7 +886,7 @@ impl Escritorio {
             })
             .atajo("Supr"),
         ];
-        self.i.menu.mostrar(x, y, self.limites(), entradas);
+        self.i.menu.mostrar(x, y, Some(self.limites()), entradas);
     }
 
     fn cambiar_ajustes(&self, cambio: fn(&mut Ajustes)) {
@@ -970,42 +985,24 @@ impl Escritorio {
         if rutas.is_empty() {
             return;
         }
-        // También al portapapeles del sistema, para poder pegarlo en otras apps
-        if let Some(pantalla) = gdk::Display::default() {
-            let archivos: Vec<gio::File> = rutas.iter().map(gio::File::for_path).collect();
-            pantalla.clipboard().set(&gdk::FileList::from_array(&archivos));
-        }
-        self.i.portapapeles.replace(Some(Portapapeles { rutas, cortar }));
+        // Al portapapeles del sistema: se puede pegar en Archivos y en otras apps
+        portapapeles::poner(&rutas, cortar);
         self.pintar_seleccion();
     }
 
     fn hay_algo_que_pegar(&self) -> bool {
-        self.i.portapapeles.borrow().is_some()
-            || gdk::Display::default()
-                .map(|p| p.clipboard().formats().contains_type(gdk::FileList::static_type()))
-                .unwrap_or(false)
+        portapapeles::hay_archivos()
     }
 
     fn pegar(&self, donde: Option<(f64, f64)>) {
-        if let Some(Portapapeles { rutas, cortar }) = self.i.portapapeles.borrow().as_ref() {
-            self.pegar_rutas(rutas.clone(), *cortar, donde);
-            if *cortar {
-                // Lo cortado solo se pega una vez
-                self.i.portapapeles.replace(None);
-            }
-            return;
-        }
-        // Algo copiado en otra app (por ejemplo, Dolphin)
-        let Some(pantalla) = gdk::Display::default() else { return };
         let escritorio = self.clone();
         glib::spawn_future_local(async move {
-            let valor = pantalla
-                .clipboard()
-                .read_value_future(gdk::FileList::static_type(), glib::Priority::DEFAULT)
-                .await;
-            if let Ok(lista) = valor.and_then(|v| v.get::<gdk::FileList>().map_err(|e| glib::Error::new(gio::IOErrorEnum::Failed, &e.to_string()))) {
-                let rutas: Vec<PathBuf> = lista.files().iter().filter_map(|f| f.path()).collect();
-                escritorio.pegar_rutas(rutas, false, donde);
+            if let Some((rutas, cortar)) = portapapeles::leer().await {
+                if cortar {
+                    // Lo cortado solo se pega una vez
+                    portapapeles::vaciar();
+                }
+                escritorio.pegar_rutas(rutas, cortar, donde);
             }
         });
     }

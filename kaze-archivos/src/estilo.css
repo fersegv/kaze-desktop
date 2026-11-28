@@ -1,0 +1,290 @@
+/* Estilo de Kaze Archivos. Colores (@kaze_…): kaze-ui/src/oscuro.css y claro.css */
+
+/* ───────────── Cabecera: navegación, ruta y buscador ───────────── */
+
+.archivos-cabecera {
+  background-color: @kaze_lateral;
+  padding: 6px 4px 6px 8px;
+  min-height: 40px;
+}
+
+.archivos-ruta {
+  background-color: alpha(@kaze_texto, 0.05);
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  border-radius: 6px;
+  min-height: 32px;
+  padding: 0 4px;
+  margin: 0 4px;
+}
+
+.archivos-ruta:hover {
+  border-color: alpha(@kaze_texto, 0.16);
+}
+
+.archivos-ruta-entrada {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  color: @kaze_texto;
+  min-height: 30px;
+}
+
+.archivos-ruta-entrada.error {
+  color: #e0544a;
+}
+
+.miga {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 2px 8px;
+  border-radius: 4px;
+  color: alpha(@kaze_texto, 0.85);
+  min-height: 24px;
+}
+
+.miga:hover {
+  background-color: alpha(@kaze_texto, 0.08);
+}
+
+.miga.actual {
+  color: @kaze_texto;
+  font-weight: 600;
+}
+
+.miga-separador {
+  color: alpha(@kaze_texto, 0.4);
+  margin: 0 1px;
+}
+
+.archivos-buscador {
+  min-height: 32px;
+  border-radius: 6px;
+  background-color: alpha(@kaze_texto, 0.05);
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  color: @kaze_texto;
+  box-shadow: none;
+  margin-right: 6px;
+}
+
+.archivos-buscador:focus-within {
+  border-color: @kaze_acento;
+}
+
+/* ───────────── Barra de comandos ───────────── */
+
+.archivos-comandos {
+  background-color: @kaze_fondo;
+  padding: 6px 8px;
+  border-bottom: 1px solid alpha(@kaze_texto, 0.07);
+}
+
+.comando {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 6px;
+  padding: 4px 10px;
+  min-height: 30px;
+  color: @kaze_texto;
+}
+
+.comando:hover {
+  background-color: alpha(@kaze_texto, 0.08);
+}
+
+.comando:disabled {
+  color: alpha(@kaze_texto, 0.35);
+}
+
+.comando:disabled .icono-kaze {
+  opacity: 0.35;
+}
+
+.comando-flecha {
+  font-size: 10px;
+  color: alpha(@kaze_texto, 0.6);
+}
+
+.comandos-separador {
+  min-width: 1px;
+  background-color: alpha(@kaze_texto, 0.10);
+  margin: 6px 6px;
+}
+
+/* ───────────── Lateral ───────────── */
+
+.archivos-lateral-fondo,
+.archivos-lateral {
+  background-color: @kaze_lateral;
+}
+
+.archivos-lateral {
+  padding: 6px;
+}
+
+.archivos-lateral row {
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: @kaze_texto;
+  margin: 1px 0;
+}
+
+.archivos-lateral row:hover {
+  background-color: alpha(@kaze_texto, 0.06);
+}
+
+.archivos-lateral row:selected {
+  background-color: alpha(@kaze_texto, 0.10);
+  color: @kaze_texto;
+}
+
+.archivos-lateral row.lateral-titulo,
+.archivos-lateral row.lateral-titulo:hover {
+  background: transparent;
+  padding: 14px 10px 4px 10px;
+}
+
+.lateral-seccion {
+  font-size: 11px;
+  font-weight: 600;
+  color: alpha(@kaze_texto, 0.5);
+}
+
+/* ───────────── Contenido ───────────── */
+
+.archivos-contenido {
+  background-color: @kaze_fondo;
+}
+
+gridview.archivo-rejilla {
+  background: transparent;
+  padding: 10px;
+}
+
+gridview.archivo-rejilla > child {
+  border-radius: 8px;
+  padding: 8px 4px 6px 4px;
+  margin: 2px;
+  border: 1px solid transparent;
+}
+
+gridview.archivo-rejilla > child:hover {
+  background-color: alpha(@kaze_texto, 0.06);
+}
+
+gridview.archivo-rejilla > child:selected {
+  background-color: @kaze_seleccion;
+  border-color: @kaze_seleccion_borde;
+}
+
+gridview.archivo-rejilla > child:focus-visible {
+  outline: 1px solid alpha(@kaze_texto, 0.4);
+  outline-offset: -1px;
+}
+
+.archivo-ficha label {
+  font-size: 12px;
+  color: @kaze_texto;
+}
+
+.archivo-ficha.cortado image {
+  opacity: 0.45;
+}
+
+columnview.archivo-lista {
+  background: transparent;
+}
+
+columnview.archivo-lista > header > row > button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-bottom: 1px solid alpha(@kaze_texto, 0.08);
+  color: alpha(@kaze_texto, 0.7);
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+columnview.archivo-lista > header > row > button:hover {
+  background-color: alpha(@kaze_texto, 0.05);
+}
+
+columnview.archivo-lista > listview {
+  background: transparent;
+  padding: 4px 6px;
+}
+
+columnview.archivo-lista > listview > row {
+  border-radius: 6px;
+  min-height: 30px;
+}
+
+columnview.archivo-lista > listview > row:hover {
+  background-color: alpha(@kaze_texto, 0.05);
+}
+
+columnview.archivo-lista > listview > row:selected {
+  background-color: @kaze_seleccion;
+}
+
+.archivo-celda {
+  font-size: 13px;
+  color: @kaze_texto;
+}
+
+.celda-suave {
+  color: alpha(@kaze_texto, 0.65);
+}
+
+rubberband {
+  background-color: alpha(@kaze_acento, 0.16);
+  border: 1px solid alpha(@kaze_acento, 0.8);
+}
+
+.archivos-vacio {
+  color: alpha(@kaze_texto, 0.5);
+  font-size: 14px;
+}
+
+/* ───────────── Barra de estado ───────────── */
+
+.archivos-estado {
+  background-color: @kaze_fondo;
+  padding: 2px 8px 2px 14px;
+  border-top: 1px solid alpha(@kaze_texto, 0.07);
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.75);
+  min-height: 30px;
+}
+
+.archivos-estado .kaze-boton-icono {
+  min-width: 28px;
+  min-height: 26px;
+}
+
+/* ───────────── Propiedades ───────────── */
+
+.propiedades-nombre {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.propiedades-clave {
+  color: alpha(@kaze_texto, 0.6);
+}
+
+/* ───────────── Arrastrar y soltar ───────────── */
+
+.archivo-ficha:drop(active),
+.archivos-lateral row:drop(active),
+.miga:drop(active) {
+  box-shadow: inset 0 0 0 2px @kaze_acento;
+  background-color: alpha(@kaze_acento, 0.12);
+  border-radius: 6px;
+}
+
+.archivos-contenido:drop(active) {
+  box-shadow: none;
+}

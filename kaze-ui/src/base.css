@@ -1,0 +1,251 @@
+/* Estilos comunes de Kaze (shell y apps). Colores: oscuro.css / claro.css */
+
+/* ───────────── Ventanas de las apps ───────────── */
+
+window.kaze-app {
+  background-color: @kaze_fondo;
+  color: @kaze_texto;
+}
+
+.kaze-titulo {
+  min-height: 40px;
+  padding: 0 4px 0 14px;
+  background-color: @kaze_lateral;
+}
+
+.kaze-titulo-texto {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.kaze-control {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  min-width: 44px;
+  min-height: 32px;
+  border-radius: 6px;
+  color: @kaze_texto;
+  padding: 0;
+}
+
+.kaze-control:hover {
+  background-color: alpha(@kaze_texto, 0.08);
+}
+
+.kaze-control.cerrar:hover {
+  background: @kaze_peligro;
+}
+
+.kaze-control.cerrar:hover .icono-kaze {
+  filter: none;
+}
+
+.kaze-boton-icono {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 6px;
+  color: @kaze_texto;
+}
+
+.kaze-boton-icono:hover {
+  background-color: alpha(@kaze_texto, 0.08);
+}
+
+.kaze-boton-icono:active {
+  background-color: alpha(@kaze_texto, 0.05);
+}
+
+.kaze-boton-icono:disabled .icono-kaze {
+  opacity: 0.3;
+}
+
+.kaze-boton-icono.activo {
+  background-color: alpha(@kaze_texto, 0.10);
+}
+
+/* "background:" (y no solo el color) para quitar la capa que pone el tema de GTK */
+.boton-principal {
+  background: @kaze_acento;
+  color: @kaze_texto_acento;
+  border-radius: 6px;
+  padding: 6px 16px;
+  font-weight: 600;
+  border: none;
+  box-shadow: none;
+}
+
+.boton-principal:hover {
+  background: mix(@kaze_acento, @kaze_texto, 0.12);
+}
+
+.boton-secundario {
+  background: alpha(@kaze_texto, 0.08);
+  color: @kaze_texto;
+  border-radius: 6px;
+  padding: 6px 16px;
+  border: 1px solid alpha(@kaze_texto, 0.06);
+  box-shadow: none;
+}
+
+.boton-secundario:hover {
+  background: alpha(@kaze_texto, 0.12);
+}
+
+.boton-peligro {
+  background: @kaze_peligro;
+  color: #ffffff;
+  border-radius: 6px;
+  padding: 6px 16px;
+  font-weight: 600;
+  border: none;
+  box-shadow: none;
+}
+
+/* ───────────── Diálogos ───────────── */
+
+.kaze-velo {
+  background-color: @kaze_velo;
+}
+
+.kaze-dialogo {
+  margin: 24px;
+  padding: 22px 22px 18px 22px;
+  border-radius: 12px;
+  background-color: @kaze_superficie;
+  color: @kaze_texto;
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  box-shadow: 0 16px 48px @kaze_sombra;
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 140ms ease-out, transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+.kaze-dialogo.abierto {
+  opacity: 1;
+  transform: none;
+}
+
+.kaze-dialogo-titulo {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+
+.kaze-dialogo-texto {
+  color: alpha(@kaze_texto, 0.8);
+}
+
+.kaze-dialogo-botones {
+  margin-top: 20px;
+}
+
+.kaze-entrada {
+  min-height: 34px;
+  border-radius: 6px;
+  padding: 0 10px;
+  background: alpha(@kaze_texto, 0.05);
+  color: @kaze_texto;
+  border: 1px solid alpha(@kaze_texto, 0.12);
+  box-shadow: none;
+  outline: none;
+}
+
+.kaze-entrada:focus-within {
+  border-color: @kaze_acento;
+  border-bottom-width: 2px;
+}
+
+.kaze-error {
+  color: #e0544a;
+  font-size: 12px;
+}
+
+/* ───────────── Menú de click derecho ───────────── */
+
+window.contextual-ventana,
+.contextual-capa {
+  background: transparent;
+}
+
+.contextual-panel {
+  padding: 5px;
+  min-width: 230px;
+  border-radius: 10px;
+  background-color: @kaze_menu;
+  border: 1px solid alpha(@kaze_texto, 0.09);
+  box-shadow: 0 10px 32px @kaze_sombra;
+  opacity: 0;
+  transform: scale(0.97);
+  transition: opacity 110ms ease-out, transform 150ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+.contextual-panel.abierto {
+  opacity: 1;
+  transform: none;
+}
+
+.contextual-entrada {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-height: 18px;
+  color: @kaze_texto;
+  outline: none;
+}
+
+.contextual-entrada:hover,
+.contextual-entrada:focus-visible,
+.contextual-entrada.desplegada {
+  background-color: alpha(@kaze_texto, 0.08);
+}
+
+.contextual-entrada:disabled {
+  color: alpha(@kaze_texto, 0.35);
+}
+
+.contextual-entrada:disabled .icono-kaze {
+  opacity: 0.35;
+}
+
+.contextual-entrada label {
+  font-size: 13px;
+}
+
+.contextual-atajo {
+  color: alpha(@kaze_texto, 0.5);
+  font-size: 12px;
+  margin-left: 24px;
+}
+
+.contextual-entrada:disabled .contextual-atajo {
+  color: alpha(@kaze_texto, 0.25);
+}
+
+.contextual-flecha {
+  color: alpha(@kaze_texto, 0.6);
+  margin-left: 24px;
+}
+
+.contextual-separador {
+  min-height: 1px;
+  background-color: alpha(@kaze_texto, 0.08);
+  margin: 4px 8px;
+}
+
+.contextual-punto {
+  min-width: 6px;
+  min-height: 6px;
+  border-radius: 3px;
+  background-color: @kaze_texto;
+}
+
+.contextual-check {
+  font-size: 12px;
+}

@@ -73,11 +73,41 @@ pub fn lanzar(comando: &[&str], del_sistema: bool) -> bool {
     }
 }
 
+/// Un programa de Kaze (ej. "kaze-archivos"): junto a este mismo programa (donde lo
+/// deja `cargo build`) o instalado en el sistema.
+pub fn programa_kaze(nombre: &str) -> Option<PathBuf> {
+    let junto = std::env::current_exe().ok()?.parent()?.join(nombre);
+    if junto.is_file() {
+        return Some(junto);
+    }
+    std::env::var_os("PATH")?
+        .to_string_lossy()
+        .split(':')
+        .map(|carpeta| Path::new(carpeta).join(nombre))
+        .find(|ruta| ruta.is_file())
+}
+
+/// Abre una carpeta en Kaze Archivos (o, si no está, en el explorador del sistema).
+pub fn abrir_carpeta(carpeta: &Path) {
+    let texto = carpeta.to_string_lossy();
+    if let Some(archivos) = programa_kaze("kaze-archivos")
+        && lanzar(&[&archivos.to_string_lossy(), &texto], false)
+    {
+        return;
+    }
+    lanzar(&["xdg-open", &texto], true);
+}
+
 /// Abre un archivo o carpeta con su app de siempre (como el doble clic de Windows).
+/// Las carpetas se abren en Kaze Archivos.
 pub fn abrir(ruta: &Path) {
+    if ruta.is_dir() {
+        abrir_carpeta(ruta);
+        return;
+    }
     let texto = ruta.to_string_lossy();
     if !lanzar(&["xdg-open", &texto], true) {
-        eprintln!("Kaze Shell: no se pudo abrir {texto}");
+        eprintln!("Kaze: no se pudo abrir {texto}");
     }
 }
 
@@ -87,5 +117,22 @@ pub fn terminal_en(carpeta: &Path) {
     let directorio = format!("--working-directory={carpeta}");
     if !lanzar(&["foot", &directorio], false) && !lanzar(&["konsole", "--workdir", &carpeta], true) {
         eprintln!("Kaze Shell: no hay ninguna terminal instalada");
+    }
+}
+
+/// Para ver también los iconos del sistema de verdad (fuera de la caja de desarrollo)
+/// y los de las apps de Flatpak.
+pub fn anadir_iconos_del_sistema() {
+    let Some(pantalla) = gtk::gdk::Display::default() else { return };
+    let tema = gtk::IconTheme::for_display(&pantalla);
+    for carpeta in [
+        casa().join(".local/share/flatpak/exports/share/icons"),
+        PathBuf::from("/var/lib/flatpak/exports/share/icons"),
+        PathBuf::from("/run/host/usr/share/icons"),
+        PathBuf::from("/run/host/var/lib/flatpak/exports/share/icons"),
+    ] {
+        if carpeta.is_dir() {
+            tema.add_search_path(carpeta);
+        }
     }
 }

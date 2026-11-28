@@ -1,8 +1,10 @@
-//! Personalizar: el fondo de pantalla y la pantalla (resolución), como en los
-//! ajustes de Windows. Es una ventana normal de Kaze, hecha por nosotros.
+//! Configuración de Kaze (la abre "Personalizar" del escritorio y "Configuración"
+//! del menú inicio): fondo de pantalla, colores (modo claro u oscuro) y pantalla,
+//! como en los ajustes de Windows. Es una ventana normal de Kaze, hecha por nosotros.
 //!
 //! - Fondo: los de Kaze y los del sistema, tus imágenes (Imágenes, Descargas,
 //!   Escritorio) y colores lisos. Se aplica al momento, con un fundido.
+//! - Colores: modo oscuro o claro. Cambia todo Kaze a la vez (barra, menús, apps…).
 //! - Pantalla: elige resolución; si no la confirmas en 15 segundos, vuelve a la
 //!   anterior (por si la pantalla se queda en negro). En modo desarrollo, también
 //!   pantalla completa.
@@ -16,11 +18,22 @@ use std::{
 use gtk::{gdk, glib, prelude::*};
 use kaze_ipc::{Fondo, InfoPantalla, Modo, Orden};
 
-use crate::{ipc::Canal, miniaturas, sistema};
+use kaze_ui::{miniaturas, sistema, tema::Tema};
 
-/// Miniatura del fondo de Kaze (el de verdad va dentro del compositor).
+use crate::ipc::Canal;
+
+/// Miniaturas del fondo de Kaze, oscuro y claro (los de verdad van dentro del compositor).
 const MINI_KAZE: &[u8] = include_bytes!("../recursos/fondo-mini.jpg");
-const LOGO: &[u8] = include_bytes!("../recursos/logo.png");
+const MINI_KAZE_CLARO: &[u8] = include_bytes!("../recursos/fondo-claro-mini.jpg");
+
+/// La miniatura del fondo de Kaze que toca con el tema elegido.
+fn mini_kaze(tema: Tema) -> Option<gdk::Texture> {
+    let bytes = match tema {
+        Tema::Oscuro => MINI_KAZE,
+        Tema::Claro => MINI_KAZE_CLARO,
+    };
+    gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()
+}
 /// Segundos para confirmar una resolución nueva.
 const SEGUNDOS_CONFIRMAR: u32 = 15;
 /// Tamaño de las miniaturas de fondos.
@@ -45,6 +58,7 @@ const COLORES: &[(&str, u8, u8, u8)] = &[
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pagina {
     Fondo,
+    Colores,
     Pantalla,
 }
 
@@ -78,6 +92,7 @@ struct Partes {
     titulo_tus_imagenes: gtk::Label,
     colores: gtk::Box,
     fichas: RefCell<Vec<(Fondo, gtk::Button)>>,
+    temas: Vec<(Tema, gtk::Button)>,
     resolucion: gtk::Label,
     modos: gtk::ListBox,
     confirmar: gtk::Revealer,
@@ -107,7 +122,15 @@ impl Personalizar {
         if self.i.partes.borrow().is_none() {
             let partes = self.construir();
             self.i.partes.replace(Some(partes));
+            // Si cambia el tema (aquí o desde otra parte), la miniatura del fondo de Kaze cambia
+            let yo = self.clone();
+            kaze_ui::tema::al_cambiar(move |_| {
+                yo.rellenar_fondos();
+                yo.pintar_info();
+                yo.pintar_tema();
+            });
         }
+        self.pintar_tema();
         self.rellenar_fondos();
         self.pintar_info();
         self.ir_a(pagina);
@@ -127,6 +150,7 @@ impl Personalizar {
         let Some(partes) = partes.as_ref() else { return };
         partes.pila.set_visible_child_name(match pagina {
             Pagina::Fondo => "fondo",
+            Pagina::Colores => "colores",
             Pagina::Pantalla => "pantalla",
         });
         for (cual, boton) in &partes.lateral {
@@ -143,13 +167,17 @@ impl Personalizar {
     fn construir(&self) -> Partes {
         let ventana = gtk::Window::builder()
             .application(&self.i.app)
-            .title("Personalizar")
-            .default_width(860)
+            .title("Configuración")
+            .default_width(880)
             .default_height(620)
             .hide_on_close(true)
             .build();
-        ventana.add_css_class("ajustes");
-        ventana.set_titlebar(Some(&barra_titulo(&ventana)));
+        ventana.add_css_class("kaze-app");
+        ventana.set_titlebar(Some(&kaze_ui::ventana::barra_titulo(
+            &ventana,
+            "Configuración",
+            Some(kaze_ui::iconos::imagen_app("configuracion", 16)),
+        )));
 
         let pila = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
@@ -195,6 +223,29 @@ impl Personalizar {
         pagina_fondo.append(&subtitulo("Colores"));
         pagina_fondo.append(&colores);
         pila.add_named(&desplazable(&pagina_fondo), Some("fondo"));
+
+        // Página Colores: modo oscuro o claro
+        let pagina_colores = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pagina_colores.add_css_class("ajustes-pagina");
+        pagina_colores.append(&titulo("Colores"));
+        pagina_colores.append(&subtitulo("Elige tu modo"));
+        let explicacion = gtk::Label::new(Some(
+            "Cambia el color de la barra de tareas, los menús, las ventanas de Kaze y el fondo de Kaze.",
+        ));
+        explicacion.add_css_class("ajustes-nota");
+        explicacion.set_xalign(0.0);
+        explicacion.set_wrap(true);
+        explicacion.set_margin_bottom(14);
+        pagina_colores.append(&explicacion);
+        let fila_temas = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        let mut temas = Vec::new();
+        for (tema, nombre) in [(Tema::Oscuro, "Oscuro"), (Tema::Claro, "Claro")] {
+            let tarjeta = self.tarjeta_tema(tema, nombre);
+            fila_temas.append(&tarjeta);
+            temas.push((tema, tarjeta));
+        }
+        pagina_colores.append(&fila_temas);
+        pila.add_named(&desplazable(&pagina_colores), Some("colores"));
 
         // Página Pantalla
         let resolucion = gtk::Label::new(None);
@@ -254,10 +305,11 @@ impl Personalizar {
         let mut lateral = Vec::new();
         for (pagina, texto, icono) in [
             (Pagina::Fondo, "Fondo de pantalla", "fondo"),
+            (Pagina::Colores, "Colores", "tema"),
             (Pagina::Pantalla, "Pantalla", "pantalla"),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            fila.append(&crate::iconos::imagen(icono, 16));
+            fila.append(&kaze_ui::iconos::imagen(icono, 16));
             fila.append(&gtk::Label::new(Some(texto)));
             let boton = gtk::Button::builder().child(&fila).build();
             let yo = self.clone();
@@ -306,6 +358,7 @@ impl Personalizar {
             titulo_tus_imagenes,
             colores,
             fichas: RefCell::new(Vec::new()),
+            temas,
             resolucion,
             modos,
             confirmar,
@@ -313,6 +366,81 @@ impl Personalizar {
             fila_completa,
             completa,
             nota_ventana,
+        }
+    }
+
+    /// Una tarjeta para elegir modo: un escritorio en miniatura con ese tema.
+    fn tarjeta_tema(&self, tema: Tema, nombre: &str) -> gtk::Button {
+        let fondo = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .can_shrink(true)
+            .build();
+        if let Some(mini) = mini_kaze(tema) {
+            fondo.set_paintable(Some(&mini));
+        }
+        // Una ventanita y la barra de tareas, con los colores de ese modo
+        let dibujo = gtk::DrawingArea::new();
+        dibujo.set_draw_func(move |_, cairo, ancho, alto| {
+            let (ancho, alto) = (ancho as f64, alto as f64);
+            let (ventana, cabecera, texto, barra) = match tema {
+                Tema::Oscuro => ((0.11, 0.11, 0.12), (0.09, 0.09, 0.10), (0.92, 0.92, 0.94), (0.06, 0.06, 0.07)),
+                Tema::Claro => ((0.97, 0.97, 0.98), (0.93, 0.93, 0.95), (0.11, 0.11, 0.13), (0.94, 0.94, 0.96)),
+            };
+            redondeado_en(cairo, ancho * 0.18, alto * 0.16, ancho * 0.58, alto * 0.56, 5.0);
+            cairo.set_source_rgb(ventana.0, ventana.1, ventana.2);
+            let _ = cairo.fill();
+            redondeado_en(cairo, ancho * 0.18, alto * 0.16, ancho * 0.58, alto * 0.11, 5.0);
+            cairo.set_source_rgb(cabecera.0, cabecera.1, cabecera.2);
+            let _ = cairo.fill();
+            cairo.set_source_rgba(texto.0, texto.1, texto.2, 0.55);
+            for (fila, largo) in [(0.36, 0.34), (0.45, 0.42), (0.54, 0.26)] {
+                redondeado_en(cairo, ancho * 0.24, alto * fila, ancho * largo, alto * 0.035, 2.0);
+                let _ = cairo.fill();
+            }
+            cairo.rectangle(0.0, alto * 0.86, ancho, alto * 0.14);
+            cairo.set_source_rgba(barra.0, barra.1, barra.2, 0.92);
+            let _ = cairo.fill();
+            cairo.set_source_rgba(texto.0, texto.1, texto.2, 0.8);
+            for x in [0.44, 0.5, 0.56] {
+                redondeado_en(cairo, ancho * x - 4.0, alto * 0.93 - 4.0, 8.0, 8.0, 2.0);
+                let _ = cairo.fill();
+            }
+        });
+        let hueco = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        hueco.set_size_request(236, 133);
+        let marco = gtk::Overlay::new();
+        marco.add_css_class("ficha-marco");
+        marco.set_overflow(gtk::Overflow::Hidden);
+        marco.set_child(Some(&hueco));
+        marco.add_overlay(&fondo);
+        marco.add_overlay(&dibujo);
+
+        let caja = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        caja.append(&marco);
+        let etiqueta = gtk::Label::new(Some(nombre));
+        etiqueta.set_halign(gtk::Align::Start);
+        caja.append(&etiqueta);
+        let boton = gtk::Button::builder().child(&caja).build();
+        boton.add_css_class("tema-tarjeta");
+        let yo = self.clone();
+        boton.connect_clicked(move |_| {
+            // Se guarda: todo Kaze (y el compositor) cambian a la vez
+            kaze_ui::tema::guardar(tema);
+            yo.pintar_tema();
+        });
+        boton
+    }
+
+    fn pintar_tema(&self) {
+        let partes = self.i.partes.borrow();
+        let Some(partes) = partes.as_ref() else { return };
+        let actual = kaze_ui::tema::actual();
+        for (tema, boton) in &partes.temas {
+            if *tema == actual {
+                boton.add_css_class("elegido");
+            } else {
+                boton.remove_css_class("elegido");
+            }
         }
     }
 
@@ -359,8 +487,8 @@ impl Personalizar {
         }
         let mut fichas = Vec::new();
 
-        // El de Kaze primero
-        let kaze = gdk::Texture::from_bytes(&glib::Bytes::from_static(MINI_KAZE)).ok();
+        // El de Kaze primero (en su versión clara u oscura)
+        let kaze = mini_kaze(kaze_ui::tema::actual());
         let mut fondos = vec![(Fondo::Kaze, "Kaze".to_string(), None, kaze)];
         fondos.extend(
             fondos_del_sistema()
@@ -522,7 +650,7 @@ impl Personalizar {
         }
         match &info.fondo {
             Fondo::Kaze => {
-                if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(MINI_KAZE)) {
+                if let Some(textura) = mini_kaze(kaze_ui::tema::actual()) {
                     partes.vista_previa.set_paintable(Some(&textura));
                 }
                 partes.vista_previa.set_visible(true);
@@ -586,33 +714,6 @@ impl Personalizar {
 
 // ───────────── Piezas ─────────────
 
-/// Nuestra propia barra de título: logo, nombre y cerrar. Se puede arrastrar.
-fn barra_titulo(ventana: &gtk::Window) -> gtk::WindowHandle {
-    let caja = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    caja.add_css_class("ajustes-titulo");
-    let logo = gtk::Image::builder().pixel_size(16).build();
-    if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)) {
-        logo.set_paintable(Some(&textura));
-    }
-    caja.append(&logo);
-    let nombre = gtk::Label::new(Some("Personalizar"));
-    nombre.set_hexpand(true);
-    nombre.set_halign(gtk::Align::Start);
-    caja.append(&nombre);
-    let cerrar = gtk::Button::with_label("✕");
-    cerrar.add_css_class("ajustes-cerrar");
-    let ventana = ventana.downgrade();
-    cerrar.connect_clicked(move |_| {
-        if let Some(ventana) = ventana.upgrade() {
-            ventana.close();
-        }
-    });
-    caja.append(&cerrar);
-    let asa = gtk::WindowHandle::new();
-    asa.set_child(Some(&caja));
-    asa
-}
-
 fn titulo(texto: &str) -> gtk::Label {
     let etiqueta = gtk::Label::new(Some(texto));
     etiqueta.add_css_class("ajustes-h1");
@@ -647,6 +748,13 @@ fn redondeado(cairo: &gtk::cairo::Context, ancho: f64, alto: f64, radio: f64) {
     cairo.arc(radio, alto - radio, radio, pi / 2.0, pi);
     cairo.arc(radio, radio, radio, pi, 3.0 * pi / 2.0);
     cairo.close_path();
+}
+
+fn redondeado_en(cairo: &gtk::cairo::Context, x: f64, y: f64, ancho: f64, alto: f64, radio: f64) {
+    cairo.save().ok();
+    cairo.translate(x, y);
+    redondeado(cairo, ancho, alto, radio);
+    cairo.restore().ok();
 }
 
 fn imagen(ruta: &Path) -> Fondo {

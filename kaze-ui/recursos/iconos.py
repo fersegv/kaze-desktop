@@ -98,6 +98,83 @@ def copiar_ruta(d):
     linea(d,[(11,7),(13,5),(15.5,4.5),(18,5),(19.5,6.5),(19.5,9),(17,11.5)])
     linea(d,[(13,17),(11,19),(8.5,19.5),(6,19),(4.5,17.5),(4.5,15),(7,12.5)])
 
+@icono
+def atras(d):
+    linea(d,[(19,12),(5,12)]); linea(d,[(11,6),(5,12),(11,18)])
+@icono
+def adelante(d):
+    linea(d,[(5,12),(19,12)]); linea(d,[(13,6),(19,12),(13,18)])
+@icono
+def arriba(d):
+    linea(d,[(12,19),(12,5)]); linea(d,[(6,11),(12,5),(18,11)])
+@icono
+def buscar(d):
+    circulo(d,10.5,10.5,6.5); linea(d,[(15.3,15.3),(20,20)])
+@icono
+def minimizar(d):
+    linea(d,[(6,12),(18,12)])
+@icono
+def maximizar(d):
+    caja(d,6,6,18,18,1.5)
+@icono
+def desmaximizar(d):
+    caja(d,5,8.5,15.5,19,1.5); linea(d,[(8.5,5),(18,5),(19,6),(19,15.5)])
+@icono
+def cerrar(d):
+    linea(d,[(6.5,6.5),(17.5,17.5)]); linea(d,[(17.5,6.5),(6.5,17.5)])
+@icono
+def comprimir(d):
+    caja(d,4,3,20,21,2); linea(d,[(12,3),(12,5)]); linea(d,[(12,7),(12,9)]); linea(d,[(12,11),(12,12)])
+    caja(d,10,12.5,14,17,1)
+@icono
+def extraer(d):
+    linea(d,[(4,14),(4,19),(5,20),(19,20),(20,19),(20,14)]); linea(d,[(12,4),(12,15)]); linea(d,[(7.5,10.5),(12,15),(16.5,10.5)])
+@icono
+def info(d):
+    circulo(d,12,12,9); linea(d,[(12,11),(12,16.5)]); circulo(d,12,7.8,1.3,True)
+@icono
+def inicio(d):
+    linea(d,[(3.5,11),(12,4),(20.5,11)]); linea(d,[(6,9),(6,19),(7,20),(17,20),(18,19),(18,9)])
+    linea(d,[(10,20),(10,15),(14,15),(14,20)])
+@icono
+def descargas(d):
+    linea(d,[(12,3.5),(12,14.5)]); linea(d,[(7.5,10),(12,14.5),(16.5,10)]); linea(d,[(5,19.5),(19,19.5)])
+@icono
+def musica(d):
+    linea(d,[(9,17.5),(9,5.5),(19,3.5),(19,15.5)]); circulo(d,6.5,17.5,2.5); circulo(d,16.5,15.5,2.5)
+@icono
+def videos(d):
+    caja(d,3,5,21,19,2.5); d.polygon([p(10,9),p(10,15),p(15,12)],fill=C)
+@icono
+def disco(d):
+    caja(d,3,7,21,17,2.5); circulo(d,17,12,1.2,True); linea(d,[(6.5,12),(11,12)])
+@icono
+def lista(d):
+    for y in (6,12,18):
+        circulo(d,5,y,1.3,True); linea(d,[(9,y),(20,y)])
+@icono
+def restaurar(d):
+    arco(d,12,12,7.5,210,500)
+    a=math.radians(210); ex,ey=12+7.5*math.cos(a),12+7.5*math.sin(a)
+    tx,ty=math.sin(a),-math.cos(a); nx,ny=-ty,tx
+    punta=(ex+tx*1.2,ey+ty*1.2); bx,by=ex-tx*3.2,ey-ty*3.2
+    d.polygon([p(*punta),p(bx+nx*3.6,by+ny*3.6),p(bx-nx*3.6,by-ny*3.6)],fill=C)
+@icono
+def ojo(d):
+    arco(d,12,19,11,-145,-35); arco(d,12,5,11,35,145); circulo(d,12,12,3)
+@icono
+def configuracion(d):
+    circulo(d,12,12,3.2)
+    for k in range(8):
+        a=math.radians(k*45); linea(d,[(12+6.2*math.cos(a),12+6.2*math.sin(a)),(12+8.6*math.cos(a),12+8.6*math.sin(a))])
+    circulo(d,12,12,6.2)
+@icono
+def tema(d):
+    circulo(d,12,12,8.5)
+    capa=Image.new("RGBA",(S,S),(0,0,0,0)); dc=ImageDraw.Draw(capa)
+    dc.pieslice(p(3.5,3.5)+p(20.5,20.5),90,270,fill=C)
+    d._image.alpha_composite(capa)
+
 out=os.path.join(os.path.dirname(os.path.abspath(__file__)),"iconos")
 for n,f in iconos.items():
     im,d=lienzo(); f(d)

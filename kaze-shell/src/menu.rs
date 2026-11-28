@@ -10,7 +10,11 @@ use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use kaze_ipc::Orden;
 
-use crate::{apps, ipc::Canal};
+use crate::{
+    apps,
+    ipc::Canal,
+    personalizar::{Pagina, Personalizar},
+};
 
 /// Icono de apagar (dibujado por nosotros, en recursos/apagar.svg).
 const ICONO_APAGAR: &[u8] = include_bytes!("../recursos/apagar.png");
@@ -26,12 +30,13 @@ pub struct Menu {
     buscador: gtk::SearchEntry,
     cuadricula: gtk::FlowBox,
     apps: Rc<RefCell<Vec<apps::App>>>,
+    personalizar: Personalizar,
     /// Ha llegado a tener el teclado (para cerrar al perderlo, no antes)
     activo_alguna_vez: Rc<RefCell<bool>>,
 }
 
 impl Menu {
-    pub fn nuevo(app: &gtk::Application, canal: Canal) -> Self {
+    pub fn nuevo(app: &gtk::Application, canal: Canal, personalizar: Personalizar) -> Self {
         let ventana = gtk::ApplicationWindow::new(app);
         ventana.add_css_class("menu-ventana");
         ventana.init_layer_shell();
@@ -84,6 +89,7 @@ impl Menu {
             buscador,
             cuadricula,
             apps: Rc::new(RefCell::new(Vec::new())),
+            personalizar,
             activo_alguna_vez: Rc::new(RefCell::new(false)),
         };
         menu.conectar();
@@ -135,7 +141,10 @@ impl Menu {
         self.cuadricula.connect_child_activated(move |_, hijo| {
             let indice = hijo.widget_name().parse::<usize>().ok();
             if let Some(app) = indice.and_then(|i| menu.apps.borrow().get(i).cloned()) {
-                app.abrir();
+                match app.interna() {
+                    Some("configuracion") => menu.personalizar.mostrar(Pagina::Colores),
+                    _ => app.abrir(),
+                }
             }
             menu.cerrar();
         });
@@ -224,6 +233,9 @@ impl Menu {
 
 /// Un icono por nombre (del tema) o por ruta a una imagen.
 pub fn icono(nombre: &str, tamano: i32) -> gtk::Image {
+    if let Some(propia) = nombre.strip_prefix("kaze:") {
+        return kaze_ui::iconos::imagen_app(propia, tamano);
+    }
     let imagen = if nombre.starts_with('/') {
         gtk::Image::from_file(nombre)
     } else {
@@ -254,6 +266,7 @@ fn pie(canal: &Canal) -> gtk::Box {
     pie.append(&espacio);
 
     let simbolo = gtk::Image::builder().pixel_size(18).build();
+    simbolo.add_css_class("icono-kaze");
     if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(ICONO_APAGAR)) {
         simbolo.set_paintable(Some(&textura));
     }

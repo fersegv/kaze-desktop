@@ -37,6 +37,22 @@ pub enum Fondo {
     Color { rojo: u8, verde: u8, azul: u8 },
 }
 
+/// Modo de color del sistema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Tema {
+    #[default]
+    Oscuro,
+    Claro,
+}
+
+/// Lo que se guarda en `~/.config/kaze/apariencia.json` (lo leen todas las partes de Kaze).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Apariencia {
+    pub tema: Tema,
+}
+
 /// Una resolución de pantalla.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Modo {
@@ -90,6 +106,8 @@ pub enum Orden {
     CambiarResolucion { modo: Modo },
     /// Modo desarrollo: que la ventana de Kaze ocupe (o no) toda la pantalla
     PantallaCompleta { activar: bool },
+    /// Se ha cambiado entre modo claro y oscuro
+    CambiarTema { tema: Tema },
 }
 
 /// Convierte un mensaje en una línea de texto lista para enviar.

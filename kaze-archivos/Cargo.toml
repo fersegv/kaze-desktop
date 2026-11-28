@@ -1,0 +1,16 @@
+[package]
+name = "kaze-archivos"
+version = "0.1.0"
+edition = "2024"
+description = "Kaze Archivos: el explorador de archivos de Kaze OS"
+license = "MIT"
+
+[dependencies]
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_12"] }
+kaze-ui = { version = "0.1.0", path = "../kaze-ui" }
+async-channel = "2.5.0"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"

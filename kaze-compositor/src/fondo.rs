@@ -34,8 +34,9 @@ use smithay::{
 
 use crate::{Kaze, winit::KazeElemento};
 
-/// El fondo de Kaze que viene de serie.
+/// El fondo de Kaze que viene de serie (oscuro y claro).
 const FONDO_KAZE: &[u8] = include_bytes!("../recursos/fondo.png");
+const FONDO_KAZE_CLARO: &[u8] = include_bytes!("../recursos/fondo-claro.png");
 /// Lo que dura el fundido al cambiar de fondo.
 const TIEMPO_FUNDIDO: Duration = Duration::from_millis(400);
 /// Las imágenes más grandes se reducen al cargarlas: basta con que cubran una pantalla 4K.
@@ -116,8 +117,9 @@ impl Kaze {
             return;
         }
         let Some(emisor) = self.fondos.emisor.clone() else { return };
+        let tema = self.tema;
         std::thread::spawn(move || {
-            let resultado = decodificar(&eleccion);
+            let resultado = decodificar(&eleccion, tema);
             let _ = emisor.send((pedido, eleccion, guardar, resultado));
         });
     }
@@ -249,9 +251,12 @@ fn imagen_que_cubre(
 }
 
 /// Lee una imagen (PNG, JPG o WebP) y la deja en píxeles RGBA. Se llama en otro hilo.
-fn decodificar(eleccion: &Eleccion) -> Result<Decodificada, String> {
+fn decodificar(eleccion: &Eleccion, tema: kaze_ipc::Tema) -> Result<Decodificada, String> {
     let imagen = match eleccion {
-        Eleccion::Kaze => image::load_from_memory(FONDO_KAZE),
+        Eleccion::Kaze => image::load_from_memory(match tema {
+            kaze_ipc::Tema::Oscuro => FONDO_KAZE,
+            kaze_ipc::Tema::Claro => FONDO_KAZE_CLARO,
+        }),
         Eleccion::Imagen { ruta } => image::ImageReader::open(ruta)
             .map_err(|error| format!("{ruta}: {error}"))?
             .with_guessed_format()
@@ -284,12 +289,38 @@ fn decodificar(eleccion: &Eleccion) -> Result<Decodificada, String> {
     })
 }
 
-/// Dónde se guarda el fondo elegido.
-fn archivo_guardado() -> Option<PathBuf> {
+impl Kaze {
+    /// Cambio entre claro y oscuro: si el fondo es el de Kaze, se pasa a su versión.
+    pub fn cambiar_tema(&mut self, tema: kaze_ipc::Tema) {
+        if tema == self.tema {
+            return;
+        }
+        self.tema = tema;
+        if self.fondos.eleccion == Eleccion::Kaze {
+            self.poner_fondo(Eleccion::Kaze, false);
+        }
+    }
+}
+
+fn carpeta_config() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|casa| PathBuf::from(casa).join(".config")))?;
-    Some(config.join("kaze").join("fondo.json"))
+    Some(config.join("kaze"))
+}
+
+/// El tema guardado por Personalizar (en `~/.config/kaze/apariencia.json`).
+pub fn tema_guardado() -> kaze_ipc::Tema {
+    carpeta_config()
+        .and_then(|c| std::fs::read_to_string(c.join("apariencia.json")).ok())
+        .and_then(|texto| serde_json::from_str::<kaze_ipc::Apariencia>(&texto).ok())
+        .map(|a| a.tema)
+        .unwrap_or_default()
+}
+
+/// Dónde se guarda el fondo elegido.
+fn archivo_guardado() -> Option<PathBuf> {
+    Some(carpeta_config()?.join("fondo.json"))
 }
 
 fn leer_guardado() -> Option<Eleccion> {

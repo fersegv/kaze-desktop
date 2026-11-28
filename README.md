@@ -2,10 +2,12 @@
 
 El escritorio de **Kaze OS**: compositor, shell, apps e instalador, hechos por nosotros.
 
-Contiene dos programas:
+Contiene:
 - **Kaze Compositor** (`kaze-compositor/`): el corazón visual. Dibuja las ventanas, recibe teclado y ratón y hace todas las animaciones. Escrito en **Rust** sobre **Smithay**, la misma base que COSMIC y niri.
+- **Kaze Shell** (`kaze-shell/`): la barra de tareas, el menú inicio, el escritorio con su click derecho y la Configuración. Es un programa aparte (como explorer.exe en Windows): si falla, se reinicia y tus ventanas siguen ahí. Hecho en **Rust + GTK4** y con el **diseño en CSS**, como una web.
+- **Kaze Archivos** (`kaze-archivos/`): el explorador de archivos.
+- **Kaze UI** (`kaze-ui/`): las piezas que comparten todas: modo claro/oscuro, nuestros iconos, el menú de click derecho, diálogos, portapapeles y operaciones con archivos.
 - **Kaze IPC** (`kaze-ipc/`): el "idioma" en que se hablan el compositor y la shell (mensajes JSON por un socket).
-- **Kaze Shell** (`kaze-shell/`): la barra de tareas y, pronto, el menú inicio, el buscador y el clic derecho. Es un programa aparte (como explorer.exe en Windows): si falla, se reinicia y tus ventanas siguen ahí. Hecho en **Rust + GTK4** y con el **diseño en CSS** (`kaze-shell/src/estilo.css`), como una web.
 
 ---
 
@@ -112,7 +114,31 @@ Haz clic en el escritorio (en un hueco o en un icono) y estos atajos funcionan c
 | Actualizar | F5 |
 | Quitar la selección | Esc |
 
-Los iconos se mueven arrastrándolos y se quedan donde los sueltes. El click derecho abre el menú del escritorio (Ver, Ordenar por, Actualizar, Pegar, Nuevo, Abrir terminal aquí, Configuración de pantalla, Personalizar) o el de los iconos (Abrir, Cortar, Copiar, Copiar ruta, Cambiar nombre, Eliminar).
+Los iconos se mueven arrastrándolos y se quedan donde los sueltes. También puedes soltar en el escritorio archivos arrastrados desde Kaze Archivos (se mueven; con Ctrl, se copian). El click derecho abre el menú del escritorio (Ver, Ordenar por, Actualizar, Pegar, Nuevo, Abrir terminal aquí, Configuración de pantalla, Personalizar) o el de los iconos (Abrir, Cortar, Copiar, Copiar ruta, Cambiar nombre, Eliminar).
+
+### En Kaze Archivos
+
+Se abre con **Win+E** (Ctrl+Alt+E en desarrollo), desde el menú inicio ("Archivos") o al abrir una carpeta del escritorio.
+
+| Acción | Atajo |
+|---|---|
+| Atrás / Adelante / Subir | Alt+← / Alt+→ / Alt+↑ (Retroceso = atrás) |
+| Escribir una ruta | Ctrl+L o clic en un hueco de la ruta (acepta `~/algo`) |
+| Buscar en la carpeta | Ctrl+F (sin distinguir tildes ni mayúsculas) |
+| Abrir / Propiedades | Intro / Alt+Intro |
+| Cambiar nombre | F2 |
+| Papelera / Eliminar para siempre | Supr / Mayús+Supr |
+| Copiar / Cortar / Pegar / Seleccionar todo | Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+A |
+| Nueva carpeta / Nueva ventana / Cerrar | Ctrl+Mayús+N / Ctrl+N / Ctrl+W |
+| Iconos / Lista con detalles | Ctrl+1 / Ctrl+2 |
+| Mostrar archivos ocultos | Ctrl+H |
+| Saltar a un archivo | Escribe su primera letra |
+
+Arrastra archivos sobre una carpeta, un sitio del lateral o un trozo de la ruta para moverlos (con Ctrl, se copian). Lo copiado se puede pegar en el escritorio y al revés. Comprime en ZIP y extrae ZIP, TAR y TAR.GZ. La papelera es la misma que la de KDE: lo borrado se puede restaurar a su sitio.
+
+### Modo claro y oscuro
+
+En **Configuración → Colores** (menú inicio → "Configuración", o click derecho en el escritorio → Personalizar). Cambia todo Kaze a la vez y al momento: barra, menús, escritorio, Archivos, el fondo de Kaze y el selector de Alt+Tab. Se guarda en `~/.config/kaze/apariencia.json`.
 
 ---
 
@@ -152,16 +178,35 @@ kaze-compositor/src/
 kaze-shell/src/
 ├── main.rs            → arranque: barra de tareas y lo que cuenta el compositor
 ├── menu.rs            → menú inicio con buscador
-├── apps.rs            → lector de apps instaladas (.desktop) y buscador
+├── apps.rs            → lector de apps instaladas (.desktop), apps de Kaze y buscador
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
-├── menu_contextual.rs → el menú de click derecho (con submenús)
-├── personalizar.rs    → ventana Personalizar: fondo de pantalla y resolución
-├── archivos.rs        → crear, renombrar, copiar, mover y papelera
-├── miniaturas.rs      → miniaturas de fotos en otro hilo
-├── iconos.rs          → nuestros iconos (dibujados con recursos/iconos.py)
-├── sistema.rs         → carpetas del usuario y abrir archivos con su app
+├── personalizar.rs    → Configuración: fondo de pantalla, colores (claro/oscuro) y pantalla
 ├── ipc.rs             → conexión con el compositor
-└── estilo.css         → todo el diseño (como una web)
+└── estilo.css         → el diseño de la shell (como una web)
+
+kaze-archivos/src/
+├── main.rs            → arranque (y abrir carpetas o archivos que le pasen)
+├── ventana.rs         → la ventana: ruta, buscador, comandos, iconos/lista, menús, teclado, arrastrar
+├── lugares.rs         → los sitios del lateral (tus carpetas, papelera, discos)
+├── papelera.rs        → restaurar, eliminar para siempre y vaciar
+├── comprimir.rs       → ZIP, TAR y TAR.GZ
+├── propiedades.rs     → la ficha de Propiedades
+└── estilo.css         → el diseño de Archivos
+
+kaze-ui/
+├── src/tema.rs        → modo claro/oscuro: lo vigila y lo aplica al momento
+├── src/oscuro.css     → los colores del modo oscuro (claro.css: los del claro)
+├── src/base.css       → estilos comunes: botones, diálogos, menú de click derecho…
+├── src/menu_contextual.rs → el menú de click derecho (en la shell o dentro de una ventana)
+├── src/dialogo.rs     → "Cambiar nombre", "¿Eliminar para siempre?", "Propiedades"…
+├── src/ventana.rs     → nuestra barra de título con minimizar, maximizar y cerrar
+├── src/archivos.rs    → crear, renombrar, copiar, mover y papelera
+├── src/portapapeles.rs → copiar/cortar/pegar archivos entre todas las partes de Kaze
+├── src/miniaturas.rs  → miniaturas de fotos en otro hilo
+├── src/formato.rs     → tamaños, fechas y orden de nombres a la española
+├── src/iconos.rs      → nuestros iconos
+├── src/sistema.rs     → carpetas del usuario y abrir cosas con su app
+└── recursos/          → iconos.py y apps.py dibujan nuestros iconos
 ```
 
 ---
@@ -185,7 +230,9 @@ kaze-shell/src/
 - [ ] **4e. Notificaciones, pantalla de bloqueo**
 - [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo
 - [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana
-- [ ] **7. Apps Kaze**: ajustes, archivos (con comprimir/descomprimir), bienvenida
+- [x] **7a. Kaze Archivos**: explorador propio con lateral, ruta con migas, buscador, vistas de iconos y lista (ordenable por columnas), miniaturas, copiar/cortar/pegar, arrastrar y soltar, renombrar, papelera con restaurar, comprimir y extraer, propiedades (`kaze-archivos`)
+- [x] **7b. Configuración**: fondo de pantalla, **modo claro y oscuro** para todo Kaze, y pantalla (`personalizar.rs`, `kaze-ui/src/tema.rs`)
+- [ ] **7c. Más apps Kaze**: centro de ajustes completo, bienvenida, visor de fotos, editor de texto
 - [ ] **8. Instalador Kaze y primer arranque**
 
 ---

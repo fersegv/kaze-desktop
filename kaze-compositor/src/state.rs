@@ -63,6 +63,8 @@ pub struct Kaze {
     pub pantalla: crate::pantalla::Pantalla,
     /// Quién tenía el teclado antes de que un menú se lo quedara (para devolvérselo)
     pub foco_previo: Option<WlSurface>,
+    /// Modo claro u oscuro (cambia el fondo de Kaze y el selector de Alt+Tab)
+    pub tema: kaze_ipc::Tema,
     /// La ventana de desarrollo y la GPU
     pub backend: Option<
         smithay::backend::winit::WinitGraphicsBackend<smithay::backend::renderer::gles::GlesRenderer>,
@@ -145,6 +147,7 @@ impl Kaze {
             fondos: Default::default(),
             pantalla: Default::default(),
             foco_previo: None,
+            tema: crate::fondo::tema_guardado(),
             ipc: Default::default(),
             arrastre: None,
             aterrizajes: Vec::new(),

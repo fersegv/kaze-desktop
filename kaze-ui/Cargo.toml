@@ -1,0 +1,13 @@
+[package]
+name = "kaze-ui"
+version = "0.1.0"
+edition = "2024"
+description = "Las piezas compartidas de las apps de Kaze: temas, iconos, menús, diálogos, archivos"
+license = "MIT"
+
+[dependencies]
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_12"] }
+async-channel = "2.5.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+kaze-ipc = { version = "0.1.0", path = "../kaze-ipc" }

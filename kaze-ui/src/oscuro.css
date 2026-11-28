@@ -1,0 +1,15 @@
+/* Colores de Kaze en modo oscuro. El resto del CSS solo usa estos nombres. */
+@define-color kaze_fondo #1b1b1f;
+@define-color kaze_lateral #161619;
+@define-color kaze_superficie #232328;
+@define-color kaze_texto #ececf0;
+@define-color kaze_acento #8fb0f0;
+@define-color kaze_texto_acento #101014;
+@define-color kaze_menu rgba(30, 30, 34, 0.97);
+@define-color kaze_barra rgba(16, 16, 18, 0.88);
+@define-color kaze_panel rgba(22, 22, 25, 0.95);
+@define-color kaze_seleccion rgba(120, 160, 230, 0.26);
+@define-color kaze_seleccion_borde rgba(150, 185, 245, 0.55);
+@define-color kaze_sombra rgba(0, 0, 0, 0.5);
+@define-color kaze_velo rgba(0, 0, 0, 0.45);
+@define-color kaze_peligro #c42b1c;

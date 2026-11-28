@@ -148,8 +148,69 @@ impl XdgShellHandler for Kaze {
         }
     }
 
-    fn grab(&mut self, _surface: PopupSurface, _seat: wl_seat::WlSeat, _serial: Serial) {
-        // TODO popup grabs
+    /// Botón de maximizar de la app (o doble clic en su barra de título).
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(ventana) = self.ventana_de(surface.wl_surface()) {
+            self.colocar_ventana(&ventana, crate::atajos::Colocacion::Maximizada);
+        } else {
+            surface.send_configure();
+        }
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(ventana) = self.ventana_de(surface.wl_surface())
+            && self.restaurar_ventana(&ventana)
+        {
+            return;
+        }
+        surface.send_configure();
+    }
+
+    /// Botón de minimizar de la app.
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(ventana) = self.ventana_de(surface.wl_surface()) {
+            self.minimizar(&ventana);
+        }
+    }
+
+    /// Menús de las apps (click derecho, desplegables): mientras están abiertos, el ratón
+    /// y el teclado son suyos, y un clic fuera los cierra (como en Windows).
+    fn grab(&mut self, surface: PopupSurface, seat: wl_seat::WlSeat, serial: Serial) {
+        use smithay::desktop::{PopupKeyboardGrab, PopupPointerGrab, PopupUngrabStrategy};
+        let Some(seat) = Seat::<Kaze>::from_resource(&seat) else { return };
+        let menu = PopupKind::Xdg(surface);
+        let Ok(raiz) = find_popup_root_surface(&menu) else { return };
+        let Ok(mut agarre) = self.popups.grab_popup(raiz, menu, &seat, serial) else { return };
+
+        if let Some(teclado) = seat.get_keyboard() {
+            if teclado.is_grabbed()
+                && !(teclado.has_grab(serial) || teclado.has_grab(agarre.previous_serial().unwrap_or(serial)))
+            {
+                agarre.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            teclado.set_focus(self, agarre.current_grab(), serial);
+            teclado.set_grab(self, PopupKeyboardGrab::new(&agarre), serial);
+        }
+        if let Some(puntero) = seat.get_pointer() {
+            if puntero.is_grabbed()
+                && !(puntero.has_grab(serial)
+                    || puntero.has_grab(agarre.previous_serial().unwrap_or_else(|| agarre.serial())))
+            {
+                agarre.ungrab(PopupUngrabStrategy::All);
+                return;
+            }
+            puntero.set_grab(self, PopupPointerGrab::new(&agarre), serial, Focus::Keep);
+        }
+    }
+}
+
+impl Kaze {
+    fn ventana_de(&self, superficie: &WlSurface) -> Option<Window> {
+        self.space
+            .elements()
+            .find(|v| v.toplevel().map(|t| t.wl_surface() == superficie).unwrap_or(false))
+            .cloned()
     }
 }
 

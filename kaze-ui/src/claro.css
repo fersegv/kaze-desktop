@@ -1,0 +1,26 @@
+/* Colores de Kaze en modo claro. El resto del CSS solo usa estos nombres. */
+@define-color kaze_fondo #f7f7f9;
+@define-color kaze_lateral #eeeef2;
+@define-color kaze_superficie #ffffff;
+@define-color kaze_texto #1c1c21;
+@define-color kaze_acento #2f64d6;
+@define-color kaze_texto_acento #ffffff;
+@define-color kaze_menu rgba(251, 251, 253, 0.98);
+@define-color kaze_barra rgba(240, 240, 244, 0.90);
+@define-color kaze_panel rgba(248, 248, 251, 0.97);
+@define-color kaze_seleccion rgba(47, 100, 214, 0.15);
+@define-color kaze_seleccion_borde rgba(47, 100, 214, 0.45);
+@define-color kaze_sombra rgba(0, 0, 0, 0.18);
+@define-color kaze_velo rgba(0, 0, 0, 0.25);
+@define-color kaze_peligro #c42b1c;
+
+/* Nuestros iconos son blancos: en modo claro se vuelven casi negros */
+.icono-kaze,
+.logo-kaze {
+  filter: invert(0.88);
+}
+
+/* Nombres de los iconos del escritorio: blancos con más sombra, para leerse sobre fondos claros */
+.escritorio-icono label {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 1px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.5);
+}

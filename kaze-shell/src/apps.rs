@@ -75,7 +75,7 @@ pub fn carpetas_de_iconos() -> Vec<PathBuf> {
 /// Todas las apps instaladas, ordenadas por nombre.
 pub fn todas() -> Vec<App> {
     let mut vistas = HashSet::new();
-    let mut apps = Vec::new();
+    let mut apps = incorporadas();
     for (carpeta, del_sistema) in carpetas() {
         let Ok(archivos) = std::fs::read_dir(&carpeta) else { continue };
         let mut archivos: Vec<PathBuf> = archivos.flatten().map(|a| a.path()).collect();
@@ -98,9 +98,45 @@ pub fn todas() -> Vec<App> {
     apps
 }
 
+/// Las apps que vienen con Kaze (no necesitan archivo `.desktop`).
+fn incorporadas() -> Vec<App> {
+    let palabras = |lista: &[&str]| lista.iter().map(|p| normalizar(p)).collect();
+    let mut apps = vec![App {
+        nombre: "Configuración".into(),
+        descripcion: "Fondo de pantalla, modo claro u oscuro y pantalla".into(),
+        palabras: palabras(&[
+            "ajustes", "personalizar", "tema", "modo oscuro", "modo claro", "colores", "fondo", "pantalla",
+            "resolución",
+        ]),
+        icono: "kaze:configuracion".into(),
+        comando: vec!["kaze:configuracion".into()],
+        en_terminal: false,
+        del_sistema: false,
+    }];
+    if let Some(archivos) = kaze_ui::sistema::programa_kaze("kaze-archivos") {
+        apps.push(App {
+            nombre: "Archivos".into(),
+            descripcion: "Explorador de archivos".into(),
+            palabras: palabras(&["explorador", "carpetas", "documentos", "descargas", "ficheros"]),
+            icono: "kaze:archivos".into(),
+            comando: vec![archivos.to_string_lossy().to_string()],
+            en_terminal: false,
+            del_sistema: false,
+        });
+    }
+    apps
+}
+
+impl App {
+    /// Si es una parte de la propia shell (ej. "configuracion"), cuál.
+    pub fn interna(&self) -> Option<&str> {
+        self.comando.first().and_then(|c| c.strip_prefix("kaze:"))
+    }
+}
+
 /// Un acceso directo (archivo `.desktop`) suelto, por ejemplo en el escritorio.
 pub fn desde_archivo(ruta: &Path) -> Option<App> {
-    leer_desktop(ruta, crate::sistema::en_caja())
+    leer_desktop(ruta, kaze_ui::sistema::en_caja())
 }
 
 /// Lee un archivo `.desktop`. Devuelve None si no es una app que deba salir en el menú.

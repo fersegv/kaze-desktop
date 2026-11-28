@@ -164,6 +164,7 @@ impl Kaze {
             Orden::CambiarFondo { fondo } => self.poner_fondo(fondo, true),
             Orden::CambiarResolucion { modo } => self.cambiar_resolucion(modo),
             Orden::PantallaCompleta { activar } => self.poner_pantalla_completa(activar),
+            Orden::CambiarTema { tema } => self.cambiar_tema(tema),
             Orden::CerrarVentana { id } => {
                 if let Some(ventana) = self.buscar_ventana(id)
                     && let Some(toplevel) = ventana.toplevel() {

@@ -1,8 +1,10 @@
 //! El menú de click derecho de Kaze: entradas con icono y atajo, separadores y submenús.
 //!
-//! Es una capa transparente que cubre toda la pantalla, con el menú dibujado donde
-//! hiciste clic. Así, un clic fuera lo cierra (como en Windows), y los submenús
-//! pueden salir a la derecha o a la izquierda según quepan.
+//! Es una capa transparente con el menú dibujado donde hiciste clic. Así, un clic
+//! fuera lo cierra (como en Windows), y los submenús salen a la derecha o a la
+//! izquierda según quepan. La capa puede ser:
+//! - una ventana que cubre la pantalla (la shell: escritorio, barra…), o
+//! - una capa dentro de la ventana de una app (Archivos), sin depender de nadie.
 //!
 //! Teclado: flechas para moverse, → abre un submenú, ← lo cierra, Intro elige, Esc cierra.
 
@@ -12,8 +14,7 @@ use std::{
     time::Duration,
 };
 
-use gtk::{gdk, glib, prelude::*};
-use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use gtk::{gdk, glib, graphene, prelude::*};
 
 /// Lo que se espera antes de abrir un submenú al pasar el ratón por encima.
 const ESPERA_SUBMENU: Duration = Duration::from_millis(120);
@@ -97,8 +98,16 @@ pub struct MenuContextual {
     interior: Rc<Interior>,
 }
 
+/// Dónde vive el menú.
+enum Anfitrion {
+    /// Una ventana propia que cubre la pantalla (la prepara quien crea el menú)
+    Ventana(gtk::Window),
+    /// Una capa dentro de una ventana: se enseña y se esconde la propia capa
+    Capa { foco_previo: RefCell<Option<gtk::Widget>> },
+}
+
 struct Interior {
-    ventana: gtk::ApplicationWindow,
+    anfitrion: Anfitrion,
     fijo: gtk::Fixed,
     principal: RefCell<Option<gtk::Box>>,
     submenu: RefCell<Option<(gtk::Box, gtk::Button)>>,
@@ -109,25 +118,35 @@ struct Interior {
 }
 
 impl MenuContextual {
-    pub fn nuevo(app: &gtk::Application) -> Self {
-        let ventana = gtk::ApplicationWindow::new(app);
+    /// Menú en una ventana que cubre la pantalla. La ventana ya viene preparada
+    /// (en la shell, con layer-shell); el menú solo pone su contenido.
+    pub fn en_ventana(ventana: &impl IsA<gtk::Window>) -> Self {
+        let ventana = ventana.clone().upcast::<gtk::Window>();
         ventana.add_css_class("contextual-ventana");
-        ventana.init_layer_shell();
-        ventana.set_layer(Layer::Overlay);
-        ventana.set_namespace(Some("kaze-contextual"));
-        for borde in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            ventana.set_anchor(borde, true);
-        }
-        // Cubre también la barra de tareas
-        ventana.set_exclusive_zone(-1);
-        ventana.set_keyboard_mode(KeyboardMode::Exclusive);
-
         let fijo = gtk::Fixed::new();
         ventana.set_child(Some(&fijo));
+        Self::crear(Anfitrion::Ventana(ventana), fijo)
+    }
 
+    /// Menú dentro de una ventana de app: se pone encima de todo lo que haya en `superposicion`.
+    pub fn en_capa(superposicion: &gtk::Overlay) -> Self {
+        let fijo = gtk::Fixed::new();
+        fijo.add_css_class("contextual-capa");
+        fijo.set_visible(false);
+        fijo.set_focusable(true);
+        superposicion.add_overlay(&fijo);
+        Self::crear(
+            Anfitrion::Capa {
+                foco_previo: RefCell::new(None),
+            },
+            fijo,
+        )
+    }
+
+    fn crear(anfitrion: Anfitrion, fijo: gtk::Fixed) -> Self {
         let menu = MenuContextual {
             interior: Rc::new(Interior {
-                ventana,
+                anfitrion,
                 fijo,
                 principal: RefCell::new(None),
                 submenu: RefCell::new(None),
@@ -137,6 +156,13 @@ impl MenuContextual {
         };
         menu.conectar();
         menu
+    }
+
+    pub fn abierto(&self) -> bool {
+        match &self.interior.anfitrion {
+            Anfitrion::Ventana(ventana) => ventana.is_visible(),
+            Anfitrion::Capa { .. } => self.interior.fijo.is_visible(),
+        }
     }
 
     fn conectar(&self) {
@@ -157,11 +183,21 @@ impl MenuContextual {
         teclas.set_propagation_phase(gtk::PropagationPhase::Capture);
         let menu = self.clone();
         teclas.connect_key_pressed(move |_, tecla, _, _| menu.tecla(tecla));
-        self.interior.ventana.add_controller(teclas);
+        match &self.interior.anfitrion {
+            Anfitrion::Ventana(ventana) => ventana.add_controller(teclas),
+            Anfitrion::Capa { .. } => self.interior.fijo.add_controller(teclas),
+        }
+    }
+
+    fn foco(&self) -> Option<gtk::Widget> {
+        self.interior.fijo.root().and_then(|raiz| raiz.focus())
     }
 
     fn tecla(&self, tecla: gdk::Key) -> glib::Propagation {
-        let foco = gtk::prelude::GtkWindowExt::focus(&self.interior.ventana);
+        if !self.abierto() {
+            return glib::Propagation::Proceed;
+        }
+        let foco = self.foco();
         let submenu = self.interior.submenu.borrow().clone();
         let en_submenu = match (&foco, &submenu) {
             (Some(foco), Some((panel, _))) => foco.is_ancestor(panel),
@@ -196,16 +232,33 @@ impl MenuContextual {
                 }
                 glib::Propagation::Stop
             }
+            // Con el menú abierto y sin nada marcado, las flechas entran en el menú
+            gdk::Key::Down | gdk::Key::Up
+                if foco
+                    .as_ref()
+                    .map(|f| !f.is_ancestor(&self.interior.fijo))
+                    .unwrap_or(true) =>
+            {
+                if let Some(panel) = self.interior.principal.borrow().as_ref() {
+                    panel.child_focus(gtk::DirectionType::TabForward);
+                }
+                glib::Propagation::Stop
+            }
             _ => glib::Propagation::Proceed,
         }
     }
 
-    /// Abre el menú en (x, y). `limites` es el tamaño de la zona donde tiene que caber.
-    pub fn mostrar(&self, x: f64, y: f64, limites: (f64, f64), entradas: Vec<Entrada>) {
+    /// Abre el menú en (x, y). `limites` es el tamaño de la zona donde tiene que caber
+    /// (si es None, la zona que ocupa la capa).
+    pub fn mostrar(&self, x: f64, y: f64, limites: Option<(f64, f64)>, entradas: Vec<Entrada>) {
         self.cerrar_submenu();
         if let Some(viejo) = self.interior.principal.take() {
             self.interior.fijo.remove(&viejo);
         }
+        let limites = limites.unwrap_or_else(|| {
+            let zona = self.interior.fijo.parent().unwrap_or_else(|| self.interior.fijo.clone().upcast());
+            (zona.width() as f64, zona.height() as f64)
+        });
         self.interior.limites.set(limites);
 
         let panel = self.construir_panel(&entradas, true);
@@ -214,7 +267,17 @@ impl MenuContextual {
         self.interior.fijo.put(&panel, x, y);
         *self.interior.principal.borrow_mut() = Some(panel.clone());
 
-        self.interior.ventana.present();
+        match &self.interior.anfitrion {
+            Anfitrion::Ventana(ventana) => ventana.present(),
+            Anfitrion::Capa { foco_previo } => {
+                // Apuntamos dónde estaba el foco para devolverlo al cerrar
+                if !self.interior.fijo.is_visible() {
+                    foco_previo.replace(self.foco());
+                }
+                self.interior.fijo.set_visible(true);
+                self.interior.fijo.grab_focus();
+            }
+        }
         // La animación de entrada: en el siguiente fotograma pasa a "abierto"
         glib::timeout_add_local_once(Duration::from_millis(16), move || panel.add_css_class("abierto"));
     }
@@ -224,7 +287,32 @@ impl MenuContextual {
     /// recibir ratón ni teclado.
     pub fn cerrar(&self) {
         self.cancelar_espera();
-        self.interior.ventana.set_visible(false);
+        match &self.interior.anfitrion {
+            Anfitrion::Ventana(ventana) => ventana.set_visible(false),
+            Anfitrion::Capa { foco_previo } => {
+                if !self.interior.fijo.is_visible() {
+                    return;
+                }
+                self.interior.fijo.set_visible(false);
+                if let Some(foco) = foco_previo.take() {
+                    foco.grab_focus();
+                }
+            }
+        }
+    }
+
+    /// Abre el menú debajo de un widget (para botones con desplegable, como "Nuevo ▾").
+    pub fn mostrar_bajo(&self, widget: &impl IsA<gtk::Widget>, entradas: Vec<Entrada>) {
+        let Some(caja) = widget.compute_bounds(&self.interior.fijo) else { return };
+        self.mostrar(caja.x() as f64, (caja.y() + caja.height()) as f64 + 4.0, None, entradas);
+    }
+
+    /// Abre el menú en un punto de `widget` (sus coordenadas pasan a las de la capa).
+    pub fn mostrar_en(&self, widget: &impl IsA<gtk::Widget>, x: f64, y: f64, entradas: Vec<Entrada>) {
+        let punto = widget
+            .compute_point(&self.interior.fijo, &graphene::Point::new(x as f32, y as f32))
+            .unwrap_or_else(|| graphene::Point::new(x as f32, y as f32));
+        self.mostrar(punto.x() as f64, punto.y() as f64, None, entradas);
     }
 
     fn cancelar_espera(&self) {

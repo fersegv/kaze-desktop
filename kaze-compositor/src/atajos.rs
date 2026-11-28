@@ -173,7 +173,16 @@ impl Kaze {
                     }
             }
             Accion::AbrirTerminal => lanzar(&[&["foot"], &["konsole"]], "konsole", &self.socket_name),
-            Accion::AbrirArchivos => lanzar(&[&["dolphin"], &["nautilus"]], "dolphin", &self.socket_name),
+            Accion::AbrirArchivos => {
+                // Kaze Archivos (junto al compositor, donde lo deja cargo build); si no, el del sistema
+                let archivos = std::env::current_exe()
+                    .ok()
+                    .and_then(|r| r.parent().map(|c| c.join("kaze-archivos")))
+                    .filter(|r| r.is_file())
+                    .map(|r| r.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "kaze-archivos".into());
+                lanzar(&[&[archivos.as_str()], &["dolphin"], &["nautilus"]], "dolphin", &self.socket_name)
+            }
             Accion::MostrarEscritorio => self.mostrar_escritorio(),
             Accion::Maximizar => self.colocar(Colocacion::Maximizada),
             Accion::Restaurar => self.restaurar(),
@@ -299,11 +308,18 @@ impl Kaze {
 
     fn restaurar(&mut self) {
         let Some(ventana) = self.ventana_activa() else { return };
-        let Some(indice) = self.atajos.antes.iter().position(|(v, _)| v == &ventana) else {
+        if !self.restaurar_ventana(&ventana) {
             // Como en Windows: Win+↓ sobre una ventana normal la minimiza
             self.minimizar(&ventana);
-            return;
+        }
+    }
+
+    /// Devuelve una ventana maximizada o encajada a como estaba. false si no lo estaba.
+    pub fn restaurar_ventana(&mut self, ventana: &Window) -> bool {
+        let Some(indice) = self.atajos.antes.iter().position(|(v, _)| v == ventana) else {
+            return false;
         };
+        let ventana = ventana.clone();
         let (_, antes) = self.atajos.antes.remove(indice);
         if let Some(toplevel) = ventana.toplevel() {
             toplevel.with_pending_state(|estado| {
@@ -313,6 +329,7 @@ impl Kaze {
             toplevel.send_configure();
         }
         self.space.map_element(ventana, antes.loc, true);
+        true
     }
 
     /// Prepara el shader de formas redondeadas (solo la primera vez).
@@ -387,20 +404,15 @@ impl Kaze {
         }
 
         // Detrás de las miniaturas: el marco de la elegida y, al fondo, el panel
+        // Colores ya multiplicados por la opacidad, según el modo claro u oscuro
+        let (color_marco, color_panel) = match self.tema {
+            kaze_ipc::Tema::Oscuro => ([0.14, 0.14, 0.14, 0.14], [0.07, 0.07, 0.08, 0.88]),
+            kaze_ipc::Tema::Claro => ([0.0, 0.0, 0.0, 0.10], [0.85, 0.85, 0.87, 0.90]),
+        };
         if let Some(marco) = marco {
-            elementos.push(KazeElemento::Forma(rectangulo_redondeado(
-                &forma,
-                marco,
-                [1.0, 1.0, 1.0, 0.14],
-                12.0,
-            )));
+            elementos.push(KazeElemento::Forma(rectangulo_redondeado(&forma, marco, color_marco, 12.0)));
         }
-        elementos.push(KazeElemento::Forma(rectangulo_redondeado(
-            &forma,
-            panel,
-            [0.07, 0.07, 0.08, 0.88],
-            20.0,
-        )));
+        elementos.push(KazeElemento::Forma(rectangulo_redondeado(&forma, panel, color_panel, 20.0)));
         elementos
     }
 }
