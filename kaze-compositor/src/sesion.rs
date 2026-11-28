@@ -528,7 +528,8 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     let mut reiniciar = false;
     let opciones = if s.seguro {
         // Imagen entera en cada fotograma, sin fiarse de lo que quedó en la anterior
-        pantalla.drm.reset_buffers();
+        // (se olvida la "edad" de las imágenes, pero se siguen usando las mismas)
+        pantalla.drm.with_compositor(|compositor| compositor.reset_buffer_ages());
         FrameFlags::empty()
     } else {
         FrameFlags::DEFAULT
