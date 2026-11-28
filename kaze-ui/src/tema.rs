@@ -149,6 +149,23 @@ fn poner_colores(tema: Tema) {
     });
     // Las piezas de GTK que no estilamos nosotros (barras de desplazamiento, interruptores…)
     if let Some(ajustes) = gtk::Settings::default() {
-        ajustes.set_gtk_application_prefer_dark_theme(tema == Tema::Oscuro);
+        poner_esquema(&ajustes, tema);
     }
+}
+
+/// Le dice a GTK si queremos sus piezas en claro u oscuro. Desde GTK 4.20 se hace con
+/// "gtk-interface-color-scheme" (la forma antigua avisa en la terminal de que está obsoleta).
+fn poner_esquema(ajustes: &gtk::Settings, tema: Tema) {
+    use gtk::glib;
+    if let Some(propiedad) = ajustes.find_property("gtk-interface-color-scheme")
+        && let Some(clase) = glib::EnumClass::with_type(propiedad.value_type())
+    {
+        // Valores de GtkInterfaceColorScheme: 2 = oscuro, 3 = claro
+        let valor = clase.to_value(if tema == Tema::Oscuro { 2 } else { 3 });
+        if let Some(valor) = valor {
+            ajustes.set_property_from_value("gtk-interface-color-scheme", &valor);
+            return;
+        }
+    }
+    ajustes.set_gtk_application_prefer_dark_theme(tema == Tema::Oscuro);
 }

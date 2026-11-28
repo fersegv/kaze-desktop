@@ -626,7 +626,7 @@ pub struct Bateria {
 
 impl Bateria {
     pub fn icono(&self) -> String {
-        if self.cargando {
+        if self.cargando && self.porcentaje < 100 {
             "bateria_cargando".into()
         } else {
             format!("bateria_{}", ((self.porcentaje as u32 + 12) / 25).min(4))
@@ -634,8 +634,11 @@ impl Bateria {
     }
 
     pub fn descripcion(&self) -> String {
-        let estado = if self.cargando { "cargando" } else { "restante" };
-        format!("Batería: {} % {estado}", self.porcentaje)
+        match (self.cargando, self.porcentaje) {
+            (true, 100) => "Batería: cargada".into(),
+            (true, _) => format!("Batería: {} % (cargando)", self.porcentaje),
+            (false, _) => format!("Batería: {} % restante", self.porcentaje),
+        }
     }
 }
 

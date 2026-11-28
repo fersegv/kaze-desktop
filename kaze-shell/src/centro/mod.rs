@@ -131,7 +131,6 @@ impl Centro {
             .transition_type(gtk::StackTransitionType::SlideLeftRight)
             .transition_duration(200)
             .vhomogeneous(false)
-            .interpolate_size(true)
             .build();
         panel.append(&paginas);
         ventana.set_child(Some(&panel));
@@ -375,7 +374,9 @@ impl Centro {
     /// Cambia de página (y carga lo que haga falta en ella).
     fn ir(&self, pagina: &str) {
         self.i.paginas.set_visible_child_name(pagina);
-        self.ajustar_tamano();
+        // Si la página nueva es más pequeña, la ventana encoge al acabar el deslizamiento
+        // (encoger antes aplastaría a la página que se va)
+        self.ajustar_tras_desplegar();
         let yo = self.clone();
         match pagina {
             "wifi" => glib::spawn_future_local(async move {
@@ -398,10 +399,11 @@ impl Centro {
         self.i.ventana.set_default_size(-1, -1);
     }
 
-    /// Cuando termina de desplegarse una fila, la ventana crece si hace falta.
+    /// Cuando termina una animación (desplegar una fila, cambiar de página), la ventana
+    /// se ajusta a lo que haya.
     fn ajustar_tras_desplegar(&self) {
         let yo = self.clone();
-        glib::timeout_add_local_once(Duration::from_millis(200), move || yo.ajustar_tamano());
+        glib::timeout_add_local_once(Duration::from_millis(230), move || yo.ajustar_tamano());
     }
 
     fn pagina(&self) -> String {
@@ -833,7 +835,7 @@ impl Centro {
         i.bateria.set_visible(estado.bateria.is_some());
         if let Some(bateria) = estado.bateria {
             iconos::poner(&i.bateria_icono, &bateria.icono());
-            let texto = if bateria.cargando {
+            let texto = if bateria.cargando && bateria.porcentaje < 100 {
                 format!("{} % · cargando", bateria.porcentaje)
             } else {
                 format!("{} %", bateria.porcentaje)
