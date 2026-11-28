@@ -38,6 +38,7 @@ smithay::backend::renderer::element::render_elements! {
     Fondo=TextureRenderElement<GlesTexture>,
     Capa=WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Repintar=smithay::backend::renderer::element::solid::SolidColorRenderElement,
 }
 
 /// Color de reserva si el fondo no se pudiera cargar (gris casi negro).

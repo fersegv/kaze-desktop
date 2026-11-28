@@ -27,9 +27,15 @@ use smithay::{
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
         },
         egl::{EGLContext, EGLDisplay},
+
         input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{ImportMemWl, gles::GlesRenderer},
+        renderer::{
+            ImportMemWl,
+            element::{Id, Kind, solid::SolidColorRenderElement},
+            gles::GlesRenderer,
+            utils::CommitCounter,
+        },
         session::{Event as EventoSesion, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
@@ -76,6 +82,9 @@ struct Pantalla {
     en_vuelo: bool,
     /// Hay un pintado programado
     programado: Option<RegistrationToken>,
+    /// Modo seguro: una capa invisible que "cambia" en cada fotograma, para que
+    /// se vuelva a pintar la pantalla entera (sin restos de fotogramas viejos)
+    repintar: (Id, CommitCounter),
 }
 
 pub struct Sesion {
@@ -400,6 +409,7 @@ fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
         drm,
         en_vuelo: false,
         programado: None,
+        repintar: (Id::new(), CommitCounter::default()),
     });
     kaze.space.map_output(&salida, (0, 0));
 }
@@ -523,14 +533,30 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
 
     kaze.preparar_fotograma();
     let salida = s.pantallas[indice].salida.clone();
-    let elementos = kaze.elementos_salida(&mut s.renderer, &salida);
+    let mut elementos = kaze.elementos_salida(&mut s.renderer, &salida);
     let pantalla = &mut s.pantallas[indice];
+    if s.seguro && let Some(modo) = salida.current_mode() {
+        // Justo debajo del puntero: una capa transparente del tamaño de la pantalla
+        // que cuenta como "cambiada" en cada fotograma, así se repinta todo entero
+        pantalla.repintar.1.increment();
+        let capa = SolidColorRenderElement::new(
+            pantalla.repintar.0.clone(),
+            smithay::utils::Rectangle::from_size(modo.size),
+            pantalla.repintar.1,
+            [0.0, 0.0, 0.0, 0.0],
+            Kind::Unspecified,
+        );
+        let tras_puntero = elementos
+            .iter()
+            .position(|e| !matches!(e, KazeElemento::Cursor(_)))
+            .unwrap_or(elementos.len());
+        elementos.insert(tras_puntero, KazeElemento::Repintar(capa));
+    }
     let mut reiniciar = false;
     let opciones = if s.seguro {
-        // Imagen entera en cada fotograma, sin fiarse de lo que quedó en la anterior
-        // (se olvida la "edad" de las imágenes, pero se siguen usando las mismas)
-        pantalla.drm.with_compositor(|compositor| compositor.reset_buffer_ages());
-        FrameFlags::empty()
+        // Todo en una sola imagen, menos el puntero: va en su propia capa del monitor,
+        // así en una máquina virtual lo pinta tu ordenador (uno solo y sin retraso)
+        FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
     } else {
         FrameFlags::DEFAULT
     };
