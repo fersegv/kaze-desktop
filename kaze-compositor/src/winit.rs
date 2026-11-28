@@ -27,6 +27,27 @@ smithay::backend::renderer::element::render_elements! {
     Cierre=RescaleRenderElement<TextureRenderElement<GlesTexture>>,
     Forma=smithay::backend::renderer::gles::element::PixelShaderElement,
     Fondo=TextureRenderElement<GlesTexture>,
+    Capa=WaylandSurfaceRenderElement<GlesRenderer>,
+}
+
+/// Elementos de una capa (Overlay, Top, Bottom o Background) en este fotograma.
+fn elementos_capa(
+    renderer: &mut GlesRenderer,
+    salida: &Output,
+    capa: smithay::wayland::shell::wlr_layer::Layer,
+    escala: f64,
+) -> Vec<KazeElemento> {
+    let mapa = smithay::desktop::layer_map_for_output(salida);
+    let mut elementos = Vec::new();
+    // De delante hacia atrás
+    for superficie in mapa.layers_on(capa).rev() {
+        let Some(geometria) = mapa.layer_geometry(superficie) else { continue };
+        let donde = geometria.loc.to_physical_precise_round(escala);
+        let partes: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
+            superficie.render_elements(renderer, donde, escala.into(), 1.0);
+        elementos.extend(partes.into_iter().map(KazeElemento::Capa));
+    }
+    elementos
 }
 
 /// Color de fondo de reserva, si la imagen de fondo no se pudiera cargar (gris casi negro).
@@ -83,6 +104,8 @@ pub fn init_winit(
                     None,
                     None,
                 );
+                // Con otro tamaño de pantalla, las barras se recolocan
+                smithay::desktop::layer_map_for_output(&output).arrange();
             }
             WinitEvent::Input(event) => state.process_input_event(event),
             WinitEvent::Redraw => {
@@ -108,6 +131,12 @@ pub fn init_winit(
                             .rev()
                             .map(|cierre| KazeElemento::Cierre(cierre.elemento())),
                     );
+                    // Encima de las ventanas: menús y barras (capas Overlay y Top)
+                    {
+                        use smithay::wayland::shell::wlr_layer::Layer;
+                        elementos.extend(elementos_capa(renderer, &output, Layer::Overlay, escala_pantalla));
+                        elementos.extend(elementos_capa(renderer, &output, Layer::Top, escala_pantalla));
+                    }
                     let ventanas: Vec<Window> = state.space.elements().rev().cloned().collect();
 
                     for ventana in ventanas {
@@ -171,6 +200,13 @@ pub fn init_winit(
                         }
                     }
 
+                    // Debajo de las ventanas: capas Bottom y Background (escritorio, widgets…)
+                    {
+                        use smithay::wayland::shell::wlr_layer::Layer;
+                        elementos.extend(elementos_capa(renderer, &output, Layer::Bottom, escala_pantalla));
+                        elementos.extend(elementos_capa(renderer, &output, Layer::Background, escala_pantalla));
+                    }
+
                     // Al fondo de todo: el fondo de pantalla
                     if state.fondo.is_none() {
                         state.fondo = crate::fondo::Fondo::cargar(renderer);
@@ -193,6 +229,16 @@ pub fn init_winit(
                         |_, _| Some(output.clone()),
                     )
                 });
+
+                // Las barras y menús también necesitan saber cuándo pintar
+                {
+                    let mapa = smithay::desktop::layer_map_for_output(&output);
+                    for capa in mapa.layers() {
+                        capa.send_frame(&output, state.start_time.elapsed(), Some(Duration::ZERO), |_, _| {
+                            Some(output.clone())
+                        });
+                    }
+                }
 
                 state.space.refresh();
                 state.popups.cleanup();

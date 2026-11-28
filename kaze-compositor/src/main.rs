@@ -37,7 +37,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Las apps que lancemos desde aquí se conectarán a Kaze y no a tu escritorio actual
     unsafe { std::env::set_var("WAYLAND_DISPLAY", &state.socket_name) };
 
-    // Abre una app de prueba dentro de Kaze (por defecto, la terminal foot)
+    // Arranca la barra de tareas (kaze-shell) y una app de prueba
+    lanzar_shell();
     spawn_client();
 
     println!("🌬  Kaze está en marcha en {:?}", state.socket_name);
@@ -69,5 +70,25 @@ fn spawn_client() {
             // Por defecto abrimos "foot", una terminal ligera para Wayland
             std::process::Command::new("foot").spawn().ok();
         }
+    }
+}
+
+/// Arranca kaze-shell (la barra de tareas). Tiene que estar en la misma carpeta
+/// que el compositor, que es donde lo deja `cargo build`.
+/// Con KAZE_SIN_SHELL=1 se arranca Kaze sin barra.
+fn lanzar_shell() {
+    if std::env::var_os("KAZE_SIN_SHELL").is_some() {
+        return;
+    }
+    let Some(carpeta) = std::env::current_exe().ok().and_then(|ruta| ruta.parent().map(|c| c.to_path_buf())) else {
+        return;
+    };
+    let shell = carpeta.join("kaze-shell");
+    if shell.exists() {
+        if let Err(error) = std::process::Command::new(&shell).spawn() {
+            eprintln!("Kaze: no se pudo arrancar kaze-shell: {error}");
+        }
+    } else {
+        eprintln!("Kaze: no encuentro kaze-shell (compílalo con ./kaze.sh o cargo build)");
     }
 }

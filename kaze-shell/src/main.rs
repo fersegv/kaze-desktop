@@ -1,0 +1,103 @@
+//! Kaze Shell: la barra de tareas, el menú inicio y todo lo que rodea a las ventanas.
+//!
+//! Es un programa aparte del compositor (como explorer.exe en Windows): si falla,
+//! se reinicia y tus ventanas siguen ahí. Se pega abajo de la pantalla gracias al
+//! protocolo "layer-shell", que Kaze Compositor entiende.
+
+use gtk::{gdk, glib, prelude::*};
+use gtk4_layer_shell::{Edge, Layer, LayerShell};
+
+/// Logo de Kaze para el botón de inicio.
+const LOGO: &[u8] = include_bytes!("../recursos/logo.png");
+/// El aspecto de la barra (CSS, como en una web).
+const ESTILO: &str = include_str!("estilo.css");
+/// Alto de la barra de tareas, en píxeles.
+const ALTO_BARRA: i32 = 48;
+
+fn main() -> glib::ExitCode {
+    let app = gtk::Application::builder().application_id("os.kaze.Shell").build();
+    app.connect_startup(|_| cargar_estilo());
+    app.connect_activate(construir_barra);
+    app.run()
+}
+
+fn cargar_estilo() {
+    let estilo = gtk::CssProvider::new();
+    estilo.load_from_string(ESTILO);
+    if let Some(pantalla) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&pantalla, &estilo, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+}
+
+fn construir_barra(app: &gtk::Application) {
+    let ventana = gtk::ApplicationWindow::new(app);
+    ventana.add_css_class("barra");
+
+    // Le pedimos al compositor: "ponme abajo, de lado a lado, y resérvame mi sitio"
+    ventana.init_layer_shell();
+    ventana.set_layer(Layer::Top);
+    ventana.set_namespace(Some("kaze-barra"));
+    ventana.set_anchor(Edge::Left, true);
+    ventana.set_anchor(Edge::Right, true);
+    ventana.set_anchor(Edge::Bottom, true);
+    ventana.auto_exclusive_zone_enable();
+    ventana.set_default_size(-1, ALTO_BARRA);
+
+    // Tres zonas: izquierda (libre de momento), centro (inicio y apps), derecha (reloj)
+    let barra = gtk::CenterBox::new();
+    barra.add_css_class("barra-fondo");
+    barra.set_center_widget(Some(&zona_central()));
+    barra.set_end_widget(Some(&reloj()));
+
+    ventana.set_child(Some(&barra));
+    ventana.present();
+}
+
+/// El centro de la barra: botón de inicio (y, pronto, las apps abiertas).
+fn zona_central() -> gtk::Box {
+    let zona = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+
+    let logo = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)).ok();
+    let imagen = gtk::Image::builder().pixel_size(26).build();
+    if let Some(logo) = &logo {
+        imagen.set_paintable(Some(logo));
+    }
+    let inicio = gtk::Button::builder().child(&imagen).tooltip_text("Inicio").build();
+    inicio.add_css_class("boton-inicio");
+    inicio.connect_clicked(|_| {
+        // Aquí se abrirá el menú inicio con el buscador
+        println!("Kaze Shell: botón de inicio pulsado");
+    });
+
+    zona.append(&inicio);
+    zona
+}
+
+/// El reloj de la derecha: hora arriba y fecha abajo, como en Windows 11.
+fn reloj() -> gtk::Box {
+    let caja = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    caja.add_css_class("reloj");
+    caja.set_valign(gtk::Align::Center);
+
+    let hora = gtk::Label::new(None);
+    hora.add_css_class("hora");
+    hora.set_halign(gtk::Align::End);
+    let fecha = gtk::Label::new(None);
+    fecha.add_css_class("fecha");
+    fecha.set_halign(gtk::Align::End);
+    caja.append(&hora);
+    caja.append(&fecha);
+
+    let actualizar = move || {
+        if let Ok(ahora) = glib::DateTime::now_local() {
+            hora.set_text(&ahora.format("%H:%M").map(|t| t.to_string()).unwrap_or_default());
+            fecha.set_text(&ahora.format("%d/%m/%Y").map(|t| t.to_string()).unwrap_or_default());
+        }
+    };
+    actualizar();
+    glib::timeout_add_seconds_local(1, move || {
+        actualizar();
+        glib::ControlFlow::Continue
+    });
+    caja
+}

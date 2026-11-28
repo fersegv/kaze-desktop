@@ -1,0 +1,52 @@
+/* Estilo de la barra de tareas de Kaze. Es CSS, como en una web. */
+
+window.barra {
+  background: transparent;
+}
+
+.barra-fondo {
+  background-color: rgba(16, 16, 18, 0.88);
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 0 10px;
+  min-height: 48px;
+}
+
+.boton-inicio {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 6px;
+  min-width: 36px;
+  min-height: 36px;
+  transition: background-color 150ms ease-out;
+}
+
+.boton-inicio:hover {
+  background-color: rgba(255, 255, 255, 0.10);
+}
+
+.boton-inicio:active {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.reloj {
+  padding: 4px 10px;
+  border-radius: 8px;
+  transition: background-color 150ms ease-out;
+}
+
+.reloj:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.reloj .hora {
+  color: #ececf0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.reloj .fecha {
+  color: rgba(236, 236, 240, 0.65);
+  font-size: 11px;
+}

@@ -1,3 +1,4 @@
+pub mod capas;
 mod compositor;
 mod xdg_shell;
 

@@ -222,7 +222,11 @@ impl Kaze {
     /// Zona útil de la pantalla.
     fn zona_pantalla(&self) -> Option<Rectangle<i32, Logical>> {
         let salida = self.space.outputs().next()?;
-        self.space.output_geometry(salida)
+        let pantalla = self.space.output_geometry(salida)?;
+        // Sin contar lo que ocupan las barras (la barra de tareas, por ejemplo)
+        let mut libre = smithay::desktop::layer_map_for_output(salida).non_exclusive_zone();
+        libre.loc += pantalla.loc;
+        Some(libre)
     }
 
     fn colocar(&mut self, colocacion: Colocacion) {

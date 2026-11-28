@@ -2,7 +2,9 @@
 
 El escritorio de **Kaze OS**: compositor, shell, apps e instalador, hechos por nosotros.
 
-Ahora mismo contiene **Kaze Compositor**, el corazón visual: el programa que dibuja las ventanas, recibe el teclado y el ratón y, más adelante, hará todas las animaciones. Está escrito en **Rust** sobre **Smithay**, la misma base que usan COSMIC y niri.
+Contiene dos programas:
+- **Kaze Compositor** (`kaze-compositor/`): el corazón visual. Dibuja las ventanas, recibe teclado y ratón y hace todas las animaciones. Escrito en **Rust** sobre **Smithay**, la misma base que COSMIC y niri.
+- **Kaze Shell** (`kaze-shell/`): la barra de tareas y, pronto, el menú inicio, el buscador y el clic derecho. Es un programa aparte (como explorer.exe en Windows): si falla, se reinicia y tus ventanas siguen ahí. Hecho en **Rust + GTK4** y con el **diseño en CSS** (`kaze-shell/src/estilo.css`), como una web.
 
 ---
 
@@ -37,7 +39,7 @@ El prompt cambiará: eso significa que estás dentro.
 
 **3. Instala las herramientas** (solo la primera vez)
 ```bash
-sudo dnf install -y rust cargo gcc git foot libxkbcommon-devel wayland-devel mesa-libEGL-devel
+sudo dnf install -y rust cargo gcc git foot libxkbcommon-devel wayland-devel mesa-libEGL-devel gtk4-devel gtk4-layer-shell-devel
 ```
 
 **4. Descarga el proyecto**
@@ -48,8 +50,9 @@ cd kaze-desktop
 
 **5. ¡Ejecuta Kaze!**
 ```bash
-cargo run
+./kaze.sh
 ```
+(Compila el compositor y la barra, y arranca Kaze. La barra se abre sola.)
 La primera vez tarda unos minutos porque descarga y compila todo. Las siguientes, segundos.
 
 Se abrirá **una ventana con fondo casi negro y una terminal dentro**. Ese es tu compositor funcionando. La terminal no la dibuja KDE: la dibuja Kaze.
@@ -69,7 +72,7 @@ Se abrirá **una ventana con fondo casi negro y una terminal dentro**. Ese es tu
 toolbox enter kaze-dev
 cd kaze-desktop
 git pull
-cargo run
+./kaze.sh
 ```
 
 ---
@@ -99,7 +102,7 @@ Abre `kaze-compositor/src/winit.rs` y busca esto:
 ```rust
 const KAZE_FONDO: [f32; 4] = [0.055, 0.055, 0.063, 1.0];
 ```
-Es el color de fondo: `[rojo, verde, azul, opacidad]`, de 0.0 a 1.0. Cámbialo, por ejemplo a `[0.2, 0.0, 0.3, 1.0]`, guarda y vuelve a hacer `cargo run`. Acabas de cambiar tu sistema operativo.
+Es el color de fondo: `[rojo, verde, azul, opacidad]`, de 0.0 a 1.0. Cámbialo, por ejemplo a `[0.2, 0.0, 0.3, 1.0]`, guarda y vuelve a hacer `./kaze.sh`. Acabas de cambiar tu sistema operativo.
 
 Para editar código dentro de la VM: `kate archivo.rs` (el editor de KDE) o instala VS Code desde Discover.
 
@@ -138,7 +141,9 @@ kaze-compositor/src/
 - [x] **Arrastrar ventanas**: efecto "levantar", encajar al borde con vista previa (izquierda, derecha y arriba para maximizar), desencajar al volver a arrastrar y "aterrizaje" suave (`arrastre.rs`)
 - [x] **2. Atajos de Windows** y selector Alt+Tab con miniaturas reales (`atajos.rs`)
 - [ ] **3. XWayland**: apps antiguas, Steam y juegos
-- [ ] **4. Shell**: dock, lanzador, notificaciones, pantalla de bloqueo
+- [x] **4a. Barra de tareas** con botón de inicio y reloj (`kaze-shell`), y el compositor ya reserva su sitio (protocolo layer-shell, `handlers/capas.rs`)
+- [ ] **4b. Apps abiertas en la barra**, menú inicio con buscador (tecla Windows), clic derecho en el escritorio
+- [ ] **4c. Notificaciones, pantalla de bloqueo**
 - [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo
 - [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana
 - [ ] **7. Apps Kaze**: ajustes, archivos (con comprimir/descomprimir), bienvenida

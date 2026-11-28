@@ -16,7 +16,7 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
-        shell::xdg::XdgShellState,
+        shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
         shm::ShmState,
         socket::ListeningSocketSource,
     },
@@ -33,6 +33,8 @@ pub struct Kaze {
     // Smithay State
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
+    /// Barras y menús (layer-shell)
+    pub capas_state: WlrLayerShellState,
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Kaze>,
@@ -74,6 +76,7 @@ impl Kaze {
         // Initialize protocols needed for displaying windows
         let compositor_state = CompositorState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
+        let capas_state = WlrLayerShellState::new::<Self>(&dh);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
         let popups = PopupManager::default();
 
@@ -122,6 +125,7 @@ impl Kaze {
 
             compositor_state,
             xdg_shell_state,
+            capas_state,
             shm_state,
             output_manager_state,
             seat_state,
@@ -178,12 +182,33 @@ impl Kaze {
         socket_name
     }
 
+    /// Qué hay debajo del ratón: primero menús y barras, luego ventanas, luego el fondo.
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.space.element_under(pos).and_then(|(window, location)| {
-            window
-                .surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
-                .map(|(s, p)| (s, (p + location).to_f64()))
-        })
+        use smithay::{desktop::layer_map_for_output, wayland::shell::wlr_layer::Layer};
+
+        let salida = self.space.outputs().next()?;
+        let pantalla = self.space.output_geometry(salida)?;
+        let mapa = layer_map_for_output(salida);
+        let local = pos - pantalla.loc.to_f64();
+        let en_capa = |capa: Layer| {
+            let superficie = mapa.layer_under(capa, local)?;
+            let geometria = mapa.layer_geometry(superficie)?;
+            superficie
+                .surface_under(local - geometria.loc.to_f64(), WindowSurfaceType::ALL)
+                .map(|(s, p)| (s, (p + geometria.loc + pantalla.loc).to_f64()))
+        };
+        let en_ventana = || {
+            self.space.element_under(pos).and_then(|(window, location)| {
+                window
+                    .surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
+                    .map(|(s, p)| (s, (p + location).to_f64()))
+            })
+        };
+        en_capa(Layer::Overlay)
+            .or_else(|| en_capa(Layer::Top))
+            .or_else(en_ventana)
+            .or_else(|| en_capa(Layer::Bottom))
+            .or_else(|| en_capa(Layer::Background))
     }
 }
 
