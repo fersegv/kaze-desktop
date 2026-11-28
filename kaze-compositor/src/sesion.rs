@@ -22,7 +22,7 @@ use smithay::{
         },
         drm::{
             DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType,
-            compositor::FrameFlags,
+            compositor::{FrameFlags, PrimaryPlaneElement},
             exporter::gbm::GbmFramebufferExporter,
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
         },
@@ -534,11 +534,25 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     } else {
         FrameFlags::DEFAULT
     };
+    let mut esperar_gpu = false;
     let hay_cambios = match pantalla
         .drm
         .render_frame(&mut s.renderer, &elementos, KAZE_FONDO, opciones)
     {
-        Ok(resultado) => !resultado.is_empty,
+        Ok(resultado) => {
+            // Antes de mandar la imagen al monitor, hay que esperar a que la GPU (o el
+            // procesador, si se pinta por software) haya terminado de dibujarla. Si no,
+            // el monitor enseña una imagen a medias: trozos negros o de fotogramas viejos.
+            if resultado.needs_sync() {
+                if let PrimaryPlaneElement::Swapchain(principal) = &resultado.primary_element
+                    && let Err(error) = principal.sync.wait()
+                {
+                    eprintln!("Kaze: no se pudo esperar a la GPU: {error:?}");
+                }
+                esperar_gpu = true;
+            }
+            !resultado.is_empty
+        }
         Err(error) => {
             // Suele pasar al volver de otra terminal: la tarjeta quedó como la dejó otro programa
             eprintln!("Kaze: no se pudo pintar {}: {error:?}", salida.name());
@@ -546,6 +560,10 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
             false
         }
     };
+    if esperar_gpu {
+        // Por si la GPU no sabe avisar de cuándo acaba: esperamos a que termine del todo
+        let _ = s.renderer.with_context(|gl| unsafe { gl.Finish() });
+    }
     if hay_cambios {
         match pantalla.drm.queue_frame(()) {
             Ok(()) => pantalla.en_vuelo = true,
