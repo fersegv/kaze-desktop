@@ -54,6 +54,9 @@ pub fn init_winit(
 
     state.space.map_output(&output, (0, 0));
 
+    // Dos "vigilantes" de cambios: uno solo mira si algo ha cambiado; el otro pinta.
+    // (Ver `pintar`: en una ventana pintamos siempre la pantalla entera)
+    let mut detector = OutputDamageTracker::from_output(&output);
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
 
     // El backend (ventana + GPU) vive en el estado de Kaze, para que otras partes
@@ -67,7 +70,7 @@ pub fn init_winit(
         match event {
             WinitEvent::Resized { size, .. } => state.pantalla_cambia(size),
             WinitEvent::Input(event) => state.process_input_event(event),
-            WinitEvent::Redraw => pintar(state, &output, &mut damage_tracker),
+            WinitEvent::Redraw => pintar(state, &output, &mut detector, &mut damage_tracker),
             WinitEvent::CloseRequested => state.loop_signal.stop(),
             _ => (),
         };
@@ -77,7 +80,12 @@ pub fn init_winit(
 }
 
 /// Pinta un fotograma (si hay algo nuevo) y avisa a las apps.
-fn pintar(state: &mut Kaze, output: &Output, damage_tracker: &mut OutputDamageTracker) {
+fn pintar(
+    state: &mut Kaze,
+    output: &Output,
+    detector: &mut OutputDamageTracker,
+    damage_tracker: &mut OutputDamageTracker,
+) {
     // ¿Ha cambiado el tamaño sin avisar? (en Wayland, al pedir una resolución,
     // la ventana cambia al momento y no siempre llega el aviso)
     if let Some(real) = state.backend.as_ref().map(|b| b.window_size())
@@ -92,9 +100,13 @@ fn pintar(state: &mut Kaze, output: &Output, damage_tracker: &mut OutputDamageTr
 
     // Sacamos el backend del estado mientras dibujamos (y lo devolvemos al final)
     let Some(mut backend) = state.backend.take() else { return };
-    // Cuánto se parece el búfer a uno anterior (para repintar solo lo que cambia).
-    // En el primer fotograma no hay ninguno anterior: se pinta todo.
-    let edad = if std::mem::replace(&mut state.primer_fotograma, false) {
+    // Repintar solo los trozos que cambian necesita saber qué hay en el búfer de antes
+    // ("edad del búfer"). Dentro de KDE, sin aceleración gráfica (en una máquina
+    // virtual), ese dato no es fiable y quedaban rayas de ventanas viejas. Así que
+    // en una ventana pintamos la pantalla entera, pero SOLO cuando algo ha cambiado.
+    // Con KAZE_EDAD_BUFFER=1 se usa la edad (más rápido, si tu gráfica la da bien).
+    let usar_edad = std::env::var_os("KAZE_EDAD_BUFFER").is_some();
+    let edad = if std::mem::replace(&mut state.primer_fotograma, false) || !usar_edad {
         0
     } else {
         backend.buffer_age().unwrap_or(0)
@@ -109,6 +121,14 @@ fn pintar(state: &mut Kaze, output: &Output, damage_tracker: &mut OutputDamageTr
             }
         };
         let elementos = state.elementos_salida(renderer, output);
+        // ¿Ha cambiado algo desde el último fotograma? Si no, ni pintamos
+        let hay_cambios = match detector.damage_output(1, &elementos) {
+            Ok((dano, _)) => dano.is_some_and(|d| !d.is_empty()),
+            Err(_) => true,
+        };
+        if !hay_cambios {
+            break 'fotograma None;
+        }
         match damage_tracker.render_output(renderer, &mut framebuffer, edad, &elementos, KAZE_FONDO) {
             Ok(resultado) => resultado.damage.cloned(),
             Err(error) => {
