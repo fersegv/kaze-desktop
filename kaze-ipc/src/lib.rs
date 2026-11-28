@@ -85,6 +85,8 @@ pub enum Evento {
     AlternarMenu,
     /// Se ha hecho clic fuera del menú: cerrarlo
     CerrarMenu,
+    /// Windows+A: abrir o cerrar el centro de control
+    AlternarCentro,
     /// La pantalla o el fondo han cambiado (se manda al conectar y con cada cambio)
     Pantalla { info: InfoPantalla },
 }

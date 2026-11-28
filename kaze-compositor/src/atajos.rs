@@ -39,6 +39,8 @@ use crate::{Kaze, winit::KazeElemento};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Accion {
     AlternarMenu,
+    /// Windows+A: el centro de control (wifi, sonido…)
+    AlternarCentro,
     CambiarVentana { hacia_atras: bool },
     CancelarSelector,
     CerrarVentana,
@@ -125,6 +127,8 @@ impl Kaze {
             Some(Accion::AbrirTerminal)
         } else if sym == Keysym::e {
             Some(Accion::AbrirArchivos)
+        } else if sym == Keysym::a {
+            Some(Accion::AlternarCentro)
         } else if sym == Keysym::d {
             Some(Accion::MostrarEscritorio)
         } else if sym == Keysym::Up {
@@ -163,6 +167,7 @@ impl Kaze {
     fn ejecutar(&mut self, accion: Accion) {
         match accion {
             Accion::AlternarMenu => self.enviar_evento(&kaze_ipc::Evento::AlternarMenu),
+            Accion::AlternarCentro => self.enviar_evento(&kaze_ipc::Evento::AlternarCentro),
             Accion::CambiarVentana { hacia_atras } => self.mover_selector(hacia_atras),
             Accion::CancelarSelector => self.atajos.selector = None,
             Accion::CerrarVentana => {

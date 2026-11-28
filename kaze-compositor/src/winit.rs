@@ -94,32 +94,30 @@ pub fn init_winit(
 
     event_loop.handle().insert_source(winit, move |event, _, state| {
         match event {
-            WinitEvent::Resized { size, .. } => {
-                output.change_current_state(
-                    Some(Mode {
-                        size,
-                        refresh: 60_000,
-                    }),
-                    None,
-                    None,
-                    None,
-                );
-                // Con otro tamaño de pantalla, las barras se recolocan
-                smithay::desktop::layer_map_for_output(&output).arrange();
-                // Puede que la ventana esté ahora en otro monitor
-                state.actualizar_modos();
-                // Si la pantalla se ha hecho más pequeña, las ventanas vuelven a caber dentro
-                state.meter_ventanas_en_pantalla();
-            }
+            WinitEvent::Resized { size, .. } => state.pantalla_cambia(size),
             WinitEvent::Input(event) => state.process_input_event(event),
             WinitEvent::Redraw => {
+                // ¿Ha cambiado el tamaño sin avisar? (en Wayland, al pedir una resolución,
+                // la ventana cambia al momento y no siempre llega el aviso)
+                if let Some(real) = state.backend.as_ref().map(|b| b.window_size())
+                    && output.current_mode().map(|m| m.size) != Some(real)
+                {
+                    state.pantalla_cambia(real);
+                }
                 // Sacamos el backend del estado mientras dibujamos (y lo devolvemos al final)
                 let Some(mut backend) = state.backend.take() else { return };
                 let size = backend.window_size();
                 let damage = Rectangle::from_size(size);
 
-                {
-                    let (renderer, mut framebuffer) = backend.bind().unwrap();
+                let dibujado = 'fotograma: {
+                    let (renderer, mut framebuffer) = match backend.bind() {
+                        Ok(enlace) => enlace,
+                        Err(error) => {
+                            // Un fotograma que no se puede dibujar no debe tumbar Kaze
+                            eprintln!("Kaze: no se pudo preparar el fotograma: {error:?}");
+                            break 'fotograma false;
+                        }
+                    };
                     let escala_pantalla = output.current_scale().fractional_scale();
                     state.aperturas.limpiar(&state.space);
                     state.cierres.retain(|cierre| !cierre.terminado());
@@ -216,11 +214,20 @@ pub fn init_winit(
                         elementos.extend(state.elementos_fondo(renderer, modo.size, escala_pantalla));
                     }
 
-                    damage_tracker
-                        .render_output(renderer, &mut framebuffer, 0, &elementos, KAZE_FONDO)
-                        .unwrap();
+                    if let Err(error) =
+                        damage_tracker.render_output(renderer, &mut framebuffer, 0, &elementos, KAZE_FONDO)
+                    {
+                        eprintln!("Kaze: no se pudo dibujar el fotograma: {error:?}");
+                        break 'fotograma false;
+                    }
+                    true
+                };
+                if !dibujado || backend.submit(Some(&[damage])).is_err() {
+                    // Lo intentamos otra vez en el siguiente fotograma
+                    backend.window().request_redraw();
+                    state.backend = Some(backend);
+                    return;
                 }
-                backend.submit(Some(&[damage])).unwrap();
 
                 state.space.elements().for_each(|window| {
                     window.send_frame(

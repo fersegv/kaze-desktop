@@ -9,12 +9,26 @@ const ICONOS: &[(&str, &[u8])] = &[
     ("abrir", include_bytes!("../recursos/iconos/abrir.png")),
     ("actualizar", include_bytes!("../recursos/iconos/actualizar.png")),
     ("adelante", include_bytes!("../recursos/iconos/adelante.png")),
+    ("apagar", include_bytes!("../recursos/iconos/apagar.png")),
     ("arriba", include_bytes!("../recursos/iconos/arriba.png")),
     ("atras", include_bytes!("../recursos/iconos/atras.png")),
+    ("auriculares", include_bytes!("../recursos/iconos/auriculares.png")),
+    ("avion", include_bytes!("../recursos/iconos/avion.png")),
+    ("bateria_0", include_bytes!("../recursos/iconos/bateria_0.png")),
+    ("bateria_1", include_bytes!("../recursos/iconos/bateria_1.png")),
+    ("bateria_2", include_bytes!("../recursos/iconos/bateria_2.png")),
+    ("bateria_3", include_bytes!("../recursos/iconos/bateria_3.png")),
+    ("bateria_4", include_bytes!("../recursos/iconos/bateria_4.png")),
+    ("bateria_cargando", include_bytes!("../recursos/iconos/bateria_cargando.png")),
+    ("bluetooth", include_bytes!("../recursos/iconos/bluetooth.png")),
+    ("brillo", include_bytes!("../recursos/iconos/brillo.png")),
     ("buscar", include_bytes!("../recursos/iconos/buscar.png")),
+    ("candado", include_bytes!("../recursos/iconos/candado.png")),
     ("carpeta", include_bytes!("../recursos/iconos/carpeta.png")),
     ("carpeta_nueva", include_bytes!("../recursos/iconos/carpeta_nueva.png")),
     ("cerrar", include_bytes!("../recursos/iconos/cerrar.png")),
+    ("cerrar_sesion", include_bytes!("../recursos/iconos/cerrar_sesion.png")),
+    ("chevron", include_bytes!("../recursos/iconos/chevron.png")),
     ("comprimir", include_bytes!("../recursos/iconos/comprimir.png")),
     ("configuracion", include_bytes!("../recursos/iconos/configuracion.png")),
     ("copiar", include_bytes!("../recursos/iconos/copiar.png")),
@@ -25,13 +39,19 @@ const ICONOS: &[(&str, &[u8])] = &[
     ("disco", include_bytes!("../recursos/iconos/disco.png")),
     ("documento", include_bytes!("../recursos/iconos/documento.png")),
     ("eliminar", include_bytes!("../recursos/iconos/eliminar.png")),
+    ("ethernet", include_bytes!("../recursos/iconos/ethernet.png")),
     ("extraer", include_bytes!("../recursos/iconos/extraer.png")),
     ("fondo", include_bytes!("../recursos/iconos/fondo.png")),
+    ("hoja", include_bytes!("../recursos/iconos/hoja.png")),
     ("info", include_bytes!("../recursos/iconos/info.png")),
     ("inicio", include_bytes!("../recursos/iconos/inicio.png")),
     ("lista", include_bytes!("../recursos/iconos/lista.png")),
+    ("luna", include_bytes!("../recursos/iconos/luna.png")),
+    ("marca", include_bytes!("../recursos/iconos/marca.png")),
     ("maximizar", include_bytes!("../recursos/iconos/maximizar.png")),
+    ("microfono", include_bytes!("../recursos/iconos/microfono.png")),
     ("minimizar", include_bytes!("../recursos/iconos/minimizar.png")),
+    ("movil", include_bytes!("../recursos/iconos/movil.png")),
     ("musica", include_bytes!("../recursos/iconos/musica.png")),
     ("nuevo", include_bytes!("../recursos/iconos/nuevo.png")),
     ("ojo", include_bytes!("../recursos/iconos/ojo.png")),
@@ -39,12 +59,27 @@ const ICONOS: &[(&str, &[u8])] = &[
     ("pantalla", include_bytes!("../recursos/iconos/pantalla.png")),
     ("pegar", include_bytes!("../recursos/iconos/pegar.png")),
     ("personalizar", include_bytes!("../recursos/iconos/personalizar.png")),
+    ("raton", include_bytes!("../recursos/iconos/raton.png")),
+    ("red_no", include_bytes!("../recursos/iconos/red_no.png")),
+    ("reiniciar", include_bytes!("../recursos/iconos/reiniciar.png")),
     ("renombrar", include_bytes!("../recursos/iconos/renombrar.png")),
     ("restaurar", include_bytes!("../recursos/iconos/restaurar.png")),
+    ("teclado", include_bytes!("../recursos/iconos/teclado.png")),
     ("tema", include_bytes!("../recursos/iconos/tema.png")),
     ("terminal", include_bytes!("../recursos/iconos/terminal.png")),
     ("ver", include_bytes!("../recursos/iconos/ver.png")),
     ("videos", include_bytes!("../recursos/iconos/videos.png")),
+    ("volumen_0", include_bytes!("../recursos/iconos/volumen_0.png")),
+    ("volumen_1", include_bytes!("../recursos/iconos/volumen_1.png")),
+    ("volumen_2", include_bytes!("../recursos/iconos/volumen_2.png")),
+    ("volumen_3", include_bytes!("../recursos/iconos/volumen_3.png")),
+    ("volumen_mute", include_bytes!("../recursos/iconos/volumen_mute.png")),
+    ("wifi_0", include_bytes!("../recursos/iconos/wifi_0.png")),
+    ("wifi_1", include_bytes!("../recursos/iconos/wifi_1.png")),
+    ("wifi_2", include_bytes!("../recursos/iconos/wifi_2.png")),
+    ("wifi_3", include_bytes!("../recursos/iconos/wifi_3.png")),
+    ("wifi_4", include_bytes!("../recursos/iconos/wifi_4.png")),
+    ("wifi_no", include_bytes!("../recursos/iconos/wifi_no.png")),
 ];
 
 const APPS: &[(&str, &[u8])] = &[
@@ -52,16 +87,39 @@ const APPS: &[(&str, &[u8])] = &[
     ("configuracion", include_bytes!("../recursos/apps/configuracion.png")),
 ];
 
+thread_local! {
+    /// Los iconos ya cargados (los que cambian a menudo, como el del wifi, no se recargan)
+    static CARGADOS: std::cell::RefCell<std::collections::HashMap<&'static str, gdk::Texture>> =
+        Default::default();
+}
+
+/// La imagen de un icono de línea de Kaze por su nombre.
+pub fn textura(nombre: &str) -> Option<gdk::Texture> {
+    let (clave, bytes) = ICONOS.iter().find(|(n, _)| *n == nombre)?;
+    CARGADOS.with(|cargados| {
+        if let Some(textura) = cargados.borrow().get(clave) {
+            return Some(textura.clone());
+        }
+        let textura = gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()?;
+        cargados.borrow_mut().insert(clave, textura.clone());
+        Some(textura)
+    })
+}
+
 /// Un icono de línea de Kaze por su nombre (ej. "copiar"). Si no existe, una imagen vacía.
 pub fn imagen(nombre: &str, tamano: i32) -> gtk::Image {
     let imagen = gtk::Image::builder().pixel_size(tamano).build();
     imagen.add_css_class("icono-kaze");
-    if let Some((_, bytes)) = ICONOS.iter().find(|(n, _)| *n == nombre)
-        && let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes))
-    {
-        imagen.set_paintable(Some(&textura));
-    }
+    poner(&imagen, nombre);
     imagen
+}
+
+/// Cambia el icono de una imagen ya creada (ej. el wifi de la barra al cambiar la señal).
+pub fn poner(imagen: &gtk::Image, nombre: &str) {
+    if imagen.widget_name() != nombre {
+        imagen.set_widget_name(nombre);
+        imagen.set_paintable(textura(nombre).as_ref());
+    }
 }
 
 /// El icono dentro de una caja: si un botón lleva una imagen suelta, GTK la agranda.

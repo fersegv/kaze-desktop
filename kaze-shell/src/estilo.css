@@ -400,3 +400,245 @@ window.escritorio {
 window.escritorio overlay:drop(active) {
   box-shadow: none;
 }
+
+/* ───────────── Bandeja de la barra (red, sonido, batería) ───────────── */
+
+.bandeja {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 0 10px;
+  min-height: 38px;
+  transition: background-color 150ms ease-out;
+}
+
+.bandeja:hover,
+.bandeja.abierta {
+  background-color: alpha(@kaze_texto, 0.08);
+}
+
+/* ───────────── Centro de control ───────────── */
+
+window.centro-ventana {
+  background: transparent;
+}
+
+.centro-panel {
+  margin: 24px 12px 8px 24px;
+  min-width: 368px;
+  border-radius: 14px;
+  background-color: @kaze_panel;
+  color: @kaze_texto;
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  box-shadow: 0 10px 32px @kaze_sombra;
+  opacity: 0;
+  transform: translateY(18px) scale(0.98);
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+.centro-panel.abierto {
+  opacity: 1;
+  transform: none;
+}
+
+.centro-cuerpo {
+  padding: 22px 20px 16px 20px;
+}
+
+/* Los mosaicos (Wi-Fi, Bluetooth…) */
+.centro-mosaicos flowboxchild {
+  padding: 0;
+  background: none;
+  outline: none;
+}
+
+.mosaico-pastilla {
+  min-height: 48px;
+  border-radius: 8px;
+  background-color: alpha(@kaze_texto, 0.07);
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  transition: background-color 150ms ease-out;
+}
+
+.mosaico-pastilla.activo {
+  background-color: @kaze_acento;
+  border-color: transparent;
+}
+
+.mosaico-boton,
+.mosaico-flecha {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 48px;
+  transition: background-color 120ms ease-out;
+}
+
+.mosaico-boton {
+  border-radius: 8px 0 0 8px;
+}
+
+.mosaico-pastilla.sin-flecha .mosaico-boton {
+  border-radius: 8px;
+}
+
+.mosaico-flecha {
+  min-width: 34px;
+  border-radius: 0 8px 8px 0;
+  border-left: 1px solid alpha(@kaze_texto, 0.10);
+}
+
+.mosaico-pastilla.activo .mosaico-flecha {
+  border-left-color: alpha(@kaze_texto_acento, 0.18);
+}
+
+.mosaico-boton:hover,
+.mosaico-flecha:hover {
+  background-color: alpha(@kaze_texto, 0.07);
+}
+
+.mosaico-pastilla.activo .mosaico-boton:hover,
+.mosaico-pastilla.activo .mosaico-flecha:hover {
+  background-color: alpha(@kaze_texto_acento, 0.12);
+}
+
+.mosaico-boton:active,
+.mosaico-flecha:active {
+  background-color: alpha(@kaze_texto, 0.03);
+}
+
+.mosaico-nombre {
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.85);
+}
+
+.mosaico:disabled .mosaico-pastilla {
+  opacity: 0.45;
+}
+
+.mosaico:disabled .mosaico-nombre {
+  opacity: 0.5;
+}
+
+/* Deslizadores (volumen, brillo, micrófono) */
+.deslizador .deslizador-icono {
+  min-width: 34px;
+  min-height: 34px;
+}
+
+.deslizador-valor {
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.7);
+  font-feature-settings: "tnum";
+}
+
+/* El pie: batería, configuración y apagar */
+.centro-pie {
+  padding: 8px 12px 8px 20px;
+  min-height: 44px;
+  border-top: 1px solid alpha(@kaze_texto, 0.07);
+  background-color: alpha(@kaze_texto, 0.025);
+  border-radius: 0 0 14px 14px;
+}
+
+.centro-bateria label {
+  font-size: 12px;
+}
+
+/* Páginas secundarias */
+.centro-subpagina {
+  padding: 12px 12px 12px 12px;
+}
+
+.centro-cabecera {
+  padding: 2px 4px 10px 0;
+}
+
+.centro-titulo {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.centro-cabecera switch {
+  margin-left: 6px;
+  margin-right: 6px;
+}
+
+.centro-seccion {
+  font-size: 12px;
+  font-weight: 600;
+  color: alpha(@kaze_texto, 0.65);
+  margin: 10px 10px 4px 10px;
+}
+
+.centro-aviso {
+  margin: 8px 10px 12px 10px;
+  font-size: 13px;
+  color: alpha(@kaze_texto, 0.65);
+}
+
+.centro-lista {
+  background: transparent;
+}
+
+.centro-lista > row {
+  padding: 0;
+  margin: 1px 0;
+  border-radius: 8px;
+  background: transparent;
+  outline: none;
+  transition: background-color 120ms ease-out;
+}
+
+.centro-lista > row:hover,
+.centro-lista > row.desplegada {
+  background-color: alpha(@kaze_texto, 0.06);
+}
+
+.centro-lista > row:focus-visible {
+  box-shadow: inset 0 0 0 2px @kaze_seleccion_borde;
+}
+
+.centro-lista > row.conectada .centro-fila-nombre {
+  font-weight: 600;
+}
+
+.centro-fila-cabeza {
+  padding: 10px 12px;
+  min-height: 24px;
+}
+
+.centro-fila-nombre {
+  font-size: 13px;
+}
+
+.centro-fila-detalle {
+  font-size: 11.5px;
+  color: alpha(@kaze_texto, 0.6);
+}
+
+.centro-fila-detalle.error {
+  color: @kaze_peligro;
+}
+
+.centro-fila-extra {
+  opacity: 0.6;
+}
+
+.centro-fila-acciones {
+  padding: 0 12px 12px 44px;
+}
+
+.centro-fila-acciones button {
+  min-width: 90px;
+}
+
+.centro-microfono {
+  margin: 0 4px 4px 4px;
+}
+
+.centro-boton-pie {
+  margin: 10px 4px 0 4px;
+}

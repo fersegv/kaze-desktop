@@ -5,6 +5,7 @@
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
 mod apps;
+mod centro;
 mod escritorio;
 mod ipc;
 mod menu;
@@ -41,6 +42,7 @@ fn construir_barra(app: &gtk::Application) {
     let (canal, eventos) = ipc::conectar();
     let personalizar = personalizar::Personalizar::nuevo(app, canal.clone());
     let menu = menu::Menu::nuevo(app, canal.clone(), personalizar.clone());
+    let centro = centro::Centro::nuevo(app, canal.clone(), personalizar.clone());
     // El escritorio (iconos y click derecho), debajo de las ventanas
     let _escritorio = escritorio::Escritorio::nuevo(app, menu_contextual(app), personalizar.clone());
 
@@ -61,12 +63,17 @@ fn construir_barra(app: &gtk::Application) {
     ventana.auto_exclusive_zone_enable();
     ventana.set_default_size(-1, ALTO_BARRA);
 
-    // Tres zonas: izquierda (libre de momento), centro (inicio y apps), derecha (reloj)
+    // Tres zonas: izquierda (libre de momento), centro (inicio y apps),
+    // derecha (red, sonido y batería, que abren el centro de control; y el reloj)
     let barra = gtk::CenterBox::new();
     barra.add_css_class("barra-fondo");
-    let (centro, apps) = zona_central(&menu);
-    barra.set_center_widget(Some(&centro));
-    barra.set_end_widget(Some(&reloj()));
+    let (zona, apps) = zona_central(&menu);
+    barra.set_center_widget(Some(&zona));
+    let derecha = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    derecha.set_valign(gtk::Align::Center);
+    derecha.append(&centro.bandeja());
+    derecha.append(&reloj());
+    barra.set_end_widget(Some(&derecha));
 
     ventana.set_child(Some(&barra));
     ventana.present();
@@ -77,7 +84,11 @@ fn construir_barra(app: &gtk::Application) {
             match evento {
                 Evento::Ventanas { lista } => pintar_apps(&apps, &lista, &canal),
                 Evento::AlternarMenu => menu.alternar(),
-                Evento::CerrarMenu => menu.cerrar(),
+                Evento::CerrarMenu => {
+                    menu.cerrar();
+                    centro.cerrar();
+                }
+                Evento::AlternarCentro => centro.alternar(),
                 Evento::Pantalla { info } => personalizar.actualizar(info),
             }
         }

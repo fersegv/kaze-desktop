@@ -13,3 +13,8 @@
 @define-color kaze_sombra rgba(0, 0, 0, 0.5);
 @define-color kaze_velo rgba(0, 0, 0, 0.45);
 @define-color kaze_peligro #c42b1c;
+
+/* Iconos sobre el color de énfasis (botones activos): oscuros para que se vean */
+.sobre-acento .icono-kaze {
+  filter: invert(0.94);
+}

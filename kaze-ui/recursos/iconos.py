@@ -175,6 +175,125 @@ def tema(d):
     dc.pieslice(p(3.5,3.5)+p(20.5,20.5),90,270,fill=C)
     d._image.alpha_composite(capa)
 
+# ───── Centro de control ─────
+TENUE=(236,236,240,70)
+def linea_c(d,pts,col):
+    d.line([p(*q) for q in pts],fill=col,width=W,joint="curve")
+    for q in (pts[0],pts[-1]):
+        x,y=p(*q); r=W/2; d.ellipse((x-r,y-r,x+r,y+r),fill=col)
+def arco_c(d,cx,cy,r,a0,a1,col):
+    d.arc(p(cx-r,cy-r)+p(cx+r,cy+r),a0,a1,fill=col,width=W)
+    for a in (a0,a1):
+        x,y=p(cx+r*math.cos(math.radians(a)),cy+r*math.sin(math.radians(a))); rr=W/2
+        d.ellipse((x-rr,y-rr,x+rr,y+rr),fill=col)
+def contorno(d,dibujar):
+    """Dibuja una forma rellena y deja solo su borde (del grosor de las líneas)."""
+    from PIL import ImageFilter, ImageChops
+    m=Image.new("L",(S,S),0); dm=ImageDraw.Draw(m); dibujar(dm,m)
+    dentro=m.filter(ImageFilter.MinFilter(2*W+1 if W%2==0 else 2*W-1))
+    borde=ImageChops.subtract(m,dentro)
+    color=Image.new("RGBA",(S,S),C); d._image.paste(color,(0,0),borde)
+def wifi_nivel(d,nivel,tachado=False):
+    cols=[C if i<nivel else TENUE for i in range(4)]
+    d.ellipse(p(10.6,17.6)+p(13.4,20.4),fill=cols[0])
+    for i,r in enumerate((5,9.5,14)):
+        arco_c(d,12,19.5,r,232,308,cols[i+1])
+    if tachado: linea(d,[(4,4),(20,20)])
+for n in range(5):
+    def f(d,n=n): wifi_nivel(d,n)
+    f.__name__=f"wifi_{n}"; icono(f)
+@icono
+def wifi_no(d): wifi_nivel(d,0,True)
+@icono
+def ethernet(d):
+    caja(d,4,6,20,16.5,2); linea(d,[(8,16.5),(8,19.5),(16,19.5),(16,16.5)])
+    for x in (8.5,12,15.5): linea(d,[(x,9.5),(x,11.5)])
+@icono
+def red_no(d):
+    circulo(d,12,12,8.5); arco(d,12,12,8.5,0,0)
+    d.ellipse(p(8.3,3.5)+p(15.7,20.5),outline=C,width=W); linea(d,[(3.5,12),(20.5,12)])
+@icono
+def bluetooth(d):
+    linea(d,[(7,7.5),(17,16),(12,20.5),(12,3.5),(17,8),(7,16.5)])
+@icono
+def avion(d):
+    linea(d,[(12,2.8),(13.4,4.5),(13.4,9.2),(21,13.6),(21,15.4),(13.4,13.2),(13.4,18),(16,19.8),(16,21.2),(12,20.2),
+             (8,21.2),(8,19.8),(10.6,18),(10.6,13.2),(3,15.4),(3,13.6),(10.6,9.2),(10.6,4.5),(12,2.8)])
+@icono
+def luna(d):
+    def forma(dm,m):
+        dm.ellipse(p(3.5,3.5)+p(20.5,20.5),fill=255); dm.ellipse(p(9,0.5)+p(24.5,16),fill=0)
+    contorno(d,forma)
+@icono
+def hoja(d):
+    def forma(dm,m):
+        capa=Image.new("L",(S,S),0); dc=ImageDraw.Draw(capa)
+        dc.ellipse((S/2-4.6*U,S/2-9.8*U,S/2+4.6*U,S/2+9.8*U),fill=255)
+        capa=capa.rotate(-45,resample=Image.BICUBIC,center=(S/2,S/2),translate=(1*U,-1*U))
+        m.paste(capa,(0,0),capa)
+    contorno(d,forma); linea(d,[(4,20),(15.5,8.5)])
+def altavoz(d):
+    linea(d,[(3,9.5),(6.8,9.5),(11.5,5),(11.5,19),(6.8,14.5),(3,14.5),(3,9.5)])
+for n in range(4):
+    def f(d,n=n):
+        altavoz(d)
+        for i,r in enumerate((3.8,7.2,10.6)):
+            if i<n: arco(d,11.5,12,r,-48,48)
+    f.__name__=f"volumen_{n}"; icono(f)
+@icono
+def volumen_mute(d):
+    altavoz(d); linea(d,[(15.5,9.5),(20.5,14.5)]); linea(d,[(20.5,9.5),(15.5,14.5)])
+@icono
+def microfono(d):
+    caja(d,9,3,15,14,3); arco(d,12,11,6.5,0,180); linea(d,[(12,17.5),(12,21)]); linea(d,[(9,21),(15,21)])
+@icono
+def brillo(d):
+    circulo(d,12,12,4)
+    for k in range(8):
+        a=math.radians(k*45); linea(d,[(12+7*math.cos(a),12+7*math.sin(a)),(12+9.2*math.cos(a),12+9.2*math.sin(a))])
+def bateria_base(d):
+    caja(d,2.5,7,19.5,17,2.2); d.rounded_rectangle(p(20.4,10)+p(22,14),0.6*U,fill=C)
+for n in range(5):
+    def f(d,n=n):
+        bateria_base(d)
+        if n: d.rounded_rectangle(p(5,9.5)+p(5+12*n/4,14.5),0.8*U,fill=C)
+    f.__name__=f"bateria_{n}"; icono(f)
+@icono
+def bateria_cargando(d):
+    bateria_base(d); d.polygon([p(12,8.6),p(7.6,12.6),p(10.8,12.6),p(9.8,15.6),p(14.4,11.4),p(11.2,11.4)],fill=C)
+@icono
+def apagar(d):
+    arco(d,12,13,7.5,-55,235); linea(d,[(12,3),(12,11)])
+@icono
+def cerrar_sesion(d):
+    linea(d,[(12,4),(5.5,4),(4.5,5),(4.5,19),(5.5,20),(12,20)]); linea(d,[(10,12),(20,12)]); linea(d,[(16.5,8.5),(20,12),(16.5,15.5)])
+@icono
+def candado(d):
+    caja(d,5,10.5,19,20.5,2); arco(d,12,9,4.2,180,360); linea(d,[(7.8,9),(7.8,10.5)]); linea(d,[(16.2,9),(16.2,10.5)])
+@icono
+def marca(d):
+    linea(d,[(5,12.5),(10,17.5),(19,7)])
+@icono
+def auriculares(d):
+    arco(d,12,13,8,180,360); caja(d,3.5,13,8,20.5,1.8); caja(d,16,13,20.5,20.5,1.8)
+@icono
+def raton(d):
+    caja(d,6.5,3,17.5,21,5.5); linea(d,[(12,3.5),(12,9)])
+@icono
+def teclado(d):
+    caja(d,2.5,6.5,21.5,17.5,2)
+    for x in (6.5,10,13.5,17.5): d.ellipse(p(x-0.9,9.6)+p(x+0.9,11.4),fill=C)
+    linea(d,[(8,14),(16,14)])
+@icono
+def movil(d):
+    caja(d,6.5,2.5,17.5,21.5,2.5); linea(d,[(10.5,18.5),(13.5,18.5)])
+@icono
+def chevron(d):
+    linea(d,[(9.5,5.5),(16,12),(9.5,18.5)])
+@icono
+def reiniciar(d):
+    actualizar(d)
+
 out=os.path.join(os.path.dirname(os.path.abspath(__file__)),"iconos")
 for n,f in iconos.items():
     im,d=lienzo(); f(d)

@@ -87,6 +87,7 @@ Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 
 | Acción | Sesión real | En ventana (desarrollo) |
 |---|---|---|
 | Menú inicio | Windows (sola) | Ctrl+Alt+Espacio |
+| Centro de control (wifi, sonido…) | Win+A | Ctrl+Alt+A |
 | Cambiar de ventana (con miniaturas) | Alt+Tab · Alt+Mayús+Tab | Ctrl+Alt+Tab (suelta Alt para elegir) |
 | Cancelar el selector | Esc | Esc |
 | Cerrar ventana | Alt+F4 · Win+Q | Ctrl+Alt+Q |
@@ -136,6 +137,18 @@ Se abre con **Win+E** (Ctrl+Alt+E en desarrollo), desde el menú inicio ("Archiv
 
 Arrastra archivos sobre una carpeta, un sitio del lateral o un trozo de la ruta para moverlos (con Ctrl, se copian). Lo copiado se puede pegar en el escritorio y al revés. Comprime en ZIP y extrae ZIP, TAR y TAR.GZ. La papelera es la misma que la de KDE: lo borrado se puede restaurar a su sitio.
 
+### Centro de control
+
+Pulsa los iconos de red y sonido de la derecha de la barra (o **Win+A**, Ctrl+Alt+A en desarrollo). La rueda del ratón sobre esos iconos sube y baja el volumen.
+
+- **Wi-Fi**: encender y apagar; la flecha abre la lista de redes para conectarte (pide la contraseña si hace falta), desconectarte u olvidar una red
+- **Bluetooth**: encender y apagar; la flecha busca dispositivos para emparejar, conectar, desconectar u olvidar (con la batería de los cascos si la dicen)
+- **Modo avión**, **modo oscuro** y **ahorro de energía** (este último, si el equipo lo permite)
+- **Volumen** (la flecha elige por dónde suena y el micrófono) y **brillo** en portátiles
+- Abajo: la batería, Configuración y **apagar, reiniciar, suspender o cerrar sesión**
+
+Por dentro usa las herramientas de siempre de Linux: `nmcli` (red), `bluetoothctl`, `wpctl` (sonido), `rfkill` (modo avión) y `busctl`. Si Kaze corre en la caja de desarrollo, se ejecutan fuera, en Kaze OS, que es quien tiene el wifi y el sonido de verdad. En la máquina virtual normalmente verás "Ethernet" en vez de Wi-Fi y el Bluetooth como no disponible: es normal, la VM no tiene esas tarjetas.
+
 ### Modo claro y oscuro
 
 En **Configuración → Colores** (menú inicio → "Configuración", o click derecho en el escritorio → Personalizar). Cambia todo Kaze a la vez y al momento: barra, menús, escritorio, Archivos, el fondo de Kaze y el selector de Alt+Tab. Se guarda en `~/.config/kaze/apariencia.json`.
@@ -181,6 +194,8 @@ kaze-shell/src/
 ├── apps.rs            → lector de apps instaladas (.desktop), apps de Kaze y buscador
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
 ├── personalizar.rs    → Configuración: fondo de pantalla, colores (claro/oscuro) y pantalla
+├── centro/mod.rs      → el centro de control: mosaicos, volumen, brillo, listas de wifi/bluetooth/sonido, apagar
+├── centro/servicios.rs → cómo se habla con el wifi, bluetooth, sonido, brillo, batería…
 ├── ipc.rs             → conexión con el compositor
 └── estilo.css         → el diseño de la shell (como una web)
 
@@ -228,7 +243,7 @@ kaze-ui/
 - [x] **4c. Menú inicio con buscador**: tecla Windows sola (Ctrl+Alt+Espacio en desarrollo) o botón K; lector de apps `.desktop` y buscador propios (sin tildes ni mayúsculas, "chr" encuentra Chrome); Intro abre, Esc o clic fuera cierra (`kaze-shell/src/menu.rs`, `apps.rs`)
 - [x] **4d. Escritorio y clic derecho**: iconos de tu carpeta Escritorio (con miniaturas de fotos y accesos directos `.desktop`), selección con rectángulo, arrastrar iconos, renombrar, copiar/cortar/pegar, papelera; menú de click derecho propio con submenús e iconos propios; ventana **Personalizar** con fondos (los de Kaze, del sistema, tus imágenes y colores, con fundido) y **resolución** con confirmación de 15 s (`escritorio.rs`, `menu_contextual.rs`, `personalizar.rs`)
 - [ ] **4e. Notificaciones, pantalla de bloqueo**
-- [ ] **5. Centro de control**: wifi, Bluetooth, sonido, brillo
+- [x] **5. Centro de control**: wifi, Bluetooth, modo avión, modo oscuro, ahorro de energía, sonido (salida y micrófono), brillo, batería y apagar (`kaze-shell/src/centro/`)
 - [ ] **6. Modo sesión real**: Kaze como escritorio de verdad, no en una ventana
 - [x] **7a. Kaze Archivos**: explorador propio con lateral, ruta con migas, buscador, vistas de iconos y lista (ordenable por columnas), miniaturas, copiar/cortar/pegar, arrastrar y soltar, renombrar, papelera con restaurar, comprimir y extraer, propiedades (`kaze-archivos`)
 - [x] **7b. Configuración**: fondo de pantalla, **modo claro y oscuro** para todo Kaze, y pantalla (`personalizar.rs`, `kaze-ui/src/tema.rs`)

@@ -5,7 +5,11 @@
 //! de verdad, pero la shell no notará la diferencia: habla con las mismas órdenes.
 
 use kaze_ipc::{InfoPantalla, Modo};
-use smithay::reexports::winit::{dpi::PhysicalSize, monitor::Fullscreen};
+use smithay::{
+    output::Mode,
+    reexports::winit::{dpi::PhysicalSize, monitor::Fullscreen},
+    utils::{Physical, Size},
+};
 
 use crate::Kaze;
 
@@ -82,6 +86,29 @@ impl Kaze {
         }
     }
 
+    /// La pantalla tiene otro tamaño: se ajusta todo (barras, iconos, ventanas…).
+    pub fn pantalla_cambia(&mut self, tamano: Size<i32, Physical>) {
+        let Some(salida) = self.space.outputs().next().cloned() else { return };
+        if tamano.w <= 0 || tamano.h <= 0 {
+            return;
+        }
+        salida.change_current_state(
+            Some(Mode {
+                size: tamano,
+                refresh: 60_000,
+            }),
+            None,
+            None,
+            None,
+        );
+        // Con otro tamaño de pantalla, las barras y el escritorio se recolocan
+        smithay::desktop::layer_map_for_output(&salida).arrange();
+        // Puede que la ventana esté ahora en otro monitor
+        self.actualizar_modos();
+        // Si la pantalla se ha hecho más pequeña, las ventanas vuelven a caber dentro
+        self.meter_ventanas_en_pantalla();
+    }
+
     pub fn cambiar_resolucion(&mut self, modo: Modo) {
         if modo.ancho < 640 || modo.alto < 480 {
             return;
@@ -89,10 +116,14 @@ impl Kaze {
         if self.pantalla.completa {
             self.poner_pantalla_completa(false);
         }
-        if let Some(backend) = self.backend.as_ref() {
-            let _ = backend
+        let aplicado = self.backend.as_ref().and_then(|backend| {
+            backend
                 .window()
-                .request_surface_size(PhysicalSize::new(modo.ancho as u32, modo.alto as u32).into());
+                .request_surface_size(PhysicalSize::new(modo.ancho as u32, modo.alto as u32).into())
+        });
+        // En Wayland el tamaño se aplica al momento y no llega aviso: lo aplicamos nosotros
+        if let Some(tamano) = aplicado {
+            self.pantalla_cambia((tamano.width as i32, tamano.height as i32).into());
         }
     }
 
