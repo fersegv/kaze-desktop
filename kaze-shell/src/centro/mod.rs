@@ -46,8 +46,6 @@ struct Estado {
     perfil: Option<String>,
     brillo: Option<(String, u32, u32)>,
     bateria: Option<s::Bateria>,
-    /// Ya se ha leído al menos una vez lo que solo se mira con el centro abierto
-    completo: bool,
 }
 
 #[derive(Clone)]
@@ -712,7 +710,6 @@ impl Centro {
                 estado.bluetooth = bluetooth;
                 estado.avion = avion;
                 estado.perfil = perfil;
-                estado.completo = true;
             }
         }
         self.i.refrescando.set(false);
@@ -795,15 +792,15 @@ impl Centro {
         // Bluetooth
         let bt = &estado.bluetooth;
         let nombre_bt = bt.conectados.first().cloned().unwrap_or_else(|| "Bluetooth".into());
-        let disponible_bt = bt.disponible || !estado.completo;
-        i.bluetooth.poner(bt.encendido, "bluetooth", &nombre_bt, disponible_bt, disponible_bt);
+        // Hasta saber si hay adaptador, sale apagado (mejor que encenderse y apagarse después)
+        i.bluetooth.poner(bt.encendido, "bluetooth", &nombre_bt, bt.disponible, bt.disponible);
         i.bt_interruptor.set_active(bt.encendido);
         i.bt_interruptor.set_sensitive(bt.disponible);
         i.bt_buscar.set_sensitive(bt.encendido && !i.bt_buscando.get());
 
         // Modo avión, modo oscuro y ahorro de energía
         let (hay_antenas, avion) = estado.avion;
-        i.avion.poner(avion, "avion", "Modo avión", hay_antenas || !estado.completo, false);
+        i.avion.poner(avion, "avion", "Modo avión", hay_antenas, false);
         let oscuro = kaze_ui::tema::actual() == Tema::Oscuro;
         i.oscuro.poner(oscuro, "luna", "Modo oscuro", true, false);
         i.ahorro.caja.set_visible(estado.perfil.is_some());
@@ -1254,6 +1251,7 @@ impl Mosaico {
             self.pastilla.remove_css_class("sobre-acento");
         }
         self.caja.set_sensitive(disponible);
+        self.caja.set_tooltip_text((!disponible).then_some("No disponible en este equipo"));
         if let Some(boton) = &self.flecha {
             boton.set_visible(flecha);
         }
