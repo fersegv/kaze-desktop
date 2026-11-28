@@ -59,6 +59,11 @@ type SalidaDrm = DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<Drm
 
 /// Formatos de color que probamos, por orden (10 bits si se puede; si no, 8).
 const FORMATOS: &[Fourcc] = &[Fourcc::Abgr2101010, Fourcc::Argb2101010, Fourcc::Abgr8888, Fourcc::Argb8888];
+/// En modo seguro, solo los de 8 bits (los que mejor van en todas partes).
+const FORMATOS_SEGUROS: &[Fourcc] = &[Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888];
+
+/// Tarjetas gráficas virtuales (máquinas virtuales): ahí se pinta en modo seguro.
+const TARJETAS_VIRTUALES: &[&str] = &["vmwgfx", "virtio_gpu", "qxl", "bochs-drm", "bochs", "cirrus", "vboxvideo"];
 
 /// Un monitor encendido.
 struct Pantalla {
@@ -84,6 +89,10 @@ pub struct Sesion {
     dispositivos: Vec<smithay::reexports::input::Device>,
     /// Estamos en nuestra terminal (si has cambiado a otra con Ctrl+Alt+F…, no)
     activa: bool,
+    /// Modo seguro (máquina virtual o pintando por software): cada fotograma se
+    /// pinta entero y todo pasa por un solo plano. Gasta algo más, pero no deja
+    /// restos de imágenes viejas.
+    seguro: bool,
 }
 
 impl Sesion {
@@ -125,7 +134,20 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
     let (drm, avisos_drm) = DrmDevice::new(fd.clone(), true)?;
     let gbm = GbmDevice::new(fd)?;
 
+    let tarjeta = nombre_tarjeta(&drm);
     let renderer = crear_renderer(&gbm)?;
+    let por_software = smithay::backend::egl::EGLDevice::device_for_display(renderer.egl_context().display())
+        .map(|d| d.is_software())
+        .unwrap_or(true)
+        || std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_some();
+    let seguro = por_software
+        || TARJETAS_VIRTUALES.contains(&tarjeta.as_str())
+        || std::env::var_os("KAZE_PINTAR_TODO").is_some();
+    println!(
+        "🖥  Controlador: {tarjeta}{}{}",
+        if por_software { " · pintando por software" } else { "" },
+        if seguro { " · modo seguro (fotogramas enteros)" } else { "" }
+    );
     let render_node = smithay::backend::egl::EGLDevice::device_for_display(renderer.egl_context().display())
         .ok()
         .and_then(|d| d.try_get_render_node().ok().flatten());
@@ -136,7 +158,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT),
         GbmFramebufferExporter::new(gbm.clone(), render_node.or(Some(nodo)).into()),
         Some(gbm),
-        FORMATOS.iter().copied(),
+        if seguro { FORMATOS_SEGUROS } else { FORMATOS }.iter().copied(),
         formatos_render,
     );
 
@@ -156,6 +178,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         libinput,
         dispositivos: Vec::new(),
         activa: true,
+        seguro,
     });
 
     // Las apps pueden pintar en la GPU y Kaze sabe leer sus imágenes
@@ -163,7 +186,10 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         let formatos_shm = s.renderer.shm_formats();
         kaze.shm_state.update_formats(formatos_shm);
     }
-    kaze.iniciar_dmabuf();
+    // (pintando por software no aporta nada y en algunas máquinas virtuales da problemas)
+    if !seguro {
+        kaze.iniciar_dmabuf();
+    }
 
     let manejador = event_loop.handle();
 
@@ -249,6 +275,14 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         puntero.frame(kaze);
     }
     Ok(())
+}
+
+/// El nombre del controlador de la tarjeta gráfica (por ejemplo "amdgpu" o "vmwgfx").
+fn nombre_tarjeta(drm: &DrmDevice) -> String {
+    use smithay::reexports::drm::Device as _;
+    drm.get_driver()
+        .map(|d| d.name().to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Crea el "pintor" de la GPU. Si la tarjeta no tiene aceleración, lo intenta por software.
@@ -492,9 +526,16 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     let elementos = kaze.elementos_salida(&mut s.renderer, &salida);
     let pantalla = &mut s.pantallas[indice];
     let mut reiniciar = false;
+    let opciones = if s.seguro {
+        // Imagen entera en cada fotograma, sin fiarse de lo que quedó en la anterior
+        pantalla.drm.reset_buffers();
+        FrameFlags::empty()
+    } else {
+        FrameFlags::DEFAULT
+    };
     let hay_cambios = match pantalla
         .drm
-        .render_frame(&mut s.renderer, &elementos, KAZE_FONDO, FrameFlags::DEFAULT)
+        .render_frame(&mut s.renderer, &elementos, KAZE_FONDO, opciones)
     {
         Ok(resultado) => !resultado.is_empty,
         Err(error) => {
