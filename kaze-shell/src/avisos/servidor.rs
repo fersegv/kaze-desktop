@@ -162,6 +162,7 @@ fn datos_de(
         app: nombre_app,
         clave_app: clave,
         icono: icono_app,
+        icono_kaze: None,
         titulo,
         cuerpo: limpiar_marcado(&cuerpo),
         imagen,

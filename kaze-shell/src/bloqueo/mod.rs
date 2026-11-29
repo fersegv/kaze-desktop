@@ -9,6 +9,7 @@
 //!   en la pantalla de inicio de sesión.
 //! - Abajo: las notificaciones pendientes y los botones de suspender, reiniciar y apagar.
 
+mod llavero;
 mod logind;
 mod pam;
 pub mod pagina;
@@ -332,12 +333,21 @@ impl Bloqueo {
         });
 
         // logind: bloquear antes de suspender y con loginctl lock-session
-        let canal = self.i.canal.clone();
-        let logind = logind::Logind::conectar(move || canal.enviar(&Orden::Bloquear));
+        let (canal, canal_despertar) = (self.i.canal.clone(), self.i.canal.clone());
+        let logind = logind::Logind::conectar(
+            move || canal.enviar(&Orden::Bloquear),
+            // Al volver de suspender, la pantalla se enciende aunque no toques nada
+            move || canal_despertar.enviar(&Orden::Despertar),
+        );
         self.i.logind.replace(Some(logind));
 
         // El compositor necesita saber tras cuánto bloquear solo
         self.i.canal.enviar(&Orden::AjustesBloqueo { minutos: leer_ajustes().minutos });
+    }
+
+    /// ¿Está la pantalla bloqueada?
+    pub fn bloqueada(&self) -> bool {
+        self.i.activo.get()
     }
 
     /// Para que la pantalla de bloqueo pueda decir cuántas notificaciones hay.
@@ -449,6 +459,7 @@ impl Bloqueo {
         let usuario = glib::user_name().to_string_lossy().to_string();
         let yo = self.clone();
         glib::spawn_future_local(async move {
+            let para_llavero = clave.clone();
             let resultado = gio::spawn_blocking(move || pam::comprobar(&usuario, &clave))
                 .await
                 .unwrap_or_else(|_| Err(pam::Fallo::SinPam("se ha cerrado al comprobar".into())));
@@ -457,7 +468,11 @@ impl Bloqueo {
             yo.i.girando.set_visible(false);
             yo.i.clave.set_sensitive(true);
             match resultado {
-                Ok(()) => yo.desbloquear(),
+                Ok(()) => {
+                    yo.desbloquear();
+                    // Ya que tenemos tu contraseña: si el llavero está cerrado, se abre
+                    llavero::abrir_si_hace_falta(para_llavero);
+                }
                 Err(pam::Fallo::Incorrecta) => {
                     yo.i.clave.set_text("");
                     yo.i.aviso.set_label("La contraseña no es correcta. Inténtalo de nuevo.");

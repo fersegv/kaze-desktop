@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Archivos
+Comment=Explorador de archivos de Kaze
+Exec=kaze-archivos %U
+Icon=os.kaze.Archivos
+Terminal=false
+# No sale en el menú (Kaze ya tiene su propio acceso); sirve para abrir carpetas
+NoDisplay=true
+MimeType=inode/directory;
+StartupNotify=false

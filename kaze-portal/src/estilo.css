@@ -1,0 +1,142 @@
+/* El selector de archivos de las apps, con los colores de Kaze. Dentro va el
+   explorador de GTK: aquí le quitamos su aspecto de GNOME y le ponemos el nuestro. */
+
+window.kaze-selector filechooser {
+  background-color: @kaze_fondo;
+  color: @kaze_texto;
+}
+
+window.kaze-selector filechooser placessidebar,
+window.kaze-selector filechooser placessidebar list,
+window.kaze-selector filechooser .sidebar-pane {
+  background-color: @kaze_lateral;
+  border: none;
+}
+
+window.kaze-selector filechooser placessidebar row {
+  margin: 1px 6px;
+  border-radius: 6px;
+  min-height: 34px;
+}
+
+window.kaze-selector filechooser placessidebar row:selected {
+  background-color: alpha(@kaze_acento, 0.20);
+  color: @kaze_texto;
+}
+
+window.kaze-selector filechooser placessidebar row:hover:not(:selected) {
+  background-color: alpha(@kaze_texto, 0.06);
+}
+
+window.kaze-selector filechooser paned > separator {
+  background: alpha(@kaze_texto, 0.06);
+  min-width: 1px;
+}
+
+window.kaze-selector filechooser .path-bar-box,
+window.kaze-selector filechooser pathbar,
+window.kaze-selector filechooser > box > box:first-child {
+  background-color: @kaze_fondo;
+}
+
+window.kaze-selector filechooser pathbar button,
+window.kaze-selector filechooser button.image-button,
+window.kaze-selector filechooser menubutton > button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 6px;
+  color: @kaze_texto;
+}
+
+window.kaze-selector filechooser pathbar button:hover,
+window.kaze-selector filechooser button.image-button:hover,
+window.kaze-selector filechooser menubutton > button:hover {
+  background-color: alpha(@kaze_texto, 0.08);
+}
+
+window.kaze-selector filechooser pathbar button:checked {
+  background-color: alpha(@kaze_texto, 0.10);
+  font-weight: 600;
+}
+
+window.kaze-selector filechooser entry {
+  min-height: 32px;
+  border-radius: 6px;
+  background: alpha(@kaze_texto, 0.05);
+  color: @kaze_texto;
+  border: 1px solid alpha(@kaze_texto, 0.12);
+  box-shadow: none;
+  outline: none;
+}
+
+window.kaze-selector filechooser entry:focus-within {
+  border-color: @kaze_acento;
+}
+
+window.kaze-selector filechooser columnview,
+window.kaze-selector filechooser columnview > listview,
+window.kaze-selector filechooser gridview {
+  background-color: @kaze_fondo;
+  color: @kaze_texto;
+}
+
+window.kaze-selector filechooser columnview > header > button {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: alpha(@kaze_texto, 0.65);
+  font-size: 12px;
+}
+
+window.kaze-selector filechooser columnview > listview > row {
+  border-radius: 6px;
+  margin: 0 6px;
+}
+
+window.kaze-selector filechooser columnview > listview > row:hover {
+  background-color: alpha(@kaze_texto, 0.05);
+}
+
+window.kaze-selector filechooser columnview > listview > row:selected {
+  background-color: @kaze_seleccion;
+  color: @kaze_texto;
+}
+
+window.kaze-selector filechooser gridview > child:selected {
+  background-color: @kaze_seleccion;
+  border-radius: 8px;
+}
+
+window.kaze-selector filechooser actionbar,
+window.kaze-selector filechooser actionbar > revealer > box {
+  background-color: @kaze_lateral;
+  border: none;
+}
+
+window.kaze-selector filechooser dropdown > button,
+window.kaze-selector filechooser combobox button {
+  background: alpha(@kaze_texto, 0.06);
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  box-shadow: none;
+  border-radius: 6px;
+  color: @kaze_texto;
+}
+
+window.kaze-selector popover > contents {
+  background-color: @kaze_menu;
+  color: @kaze_texto;
+  border-radius: 10px;
+  border: 1px solid alpha(@kaze_texto, 0.09);
+}
+
+.selector-pie {
+  padding: 10px 14px;
+  background-color: @kaze_lateral;
+  border-top: 1px solid alpha(@kaze_texto, 0.06);
+}
+
+.selector-quien {
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.6);
+}

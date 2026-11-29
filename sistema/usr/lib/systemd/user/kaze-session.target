@@ -1,0 +1,10 @@
+[Unit]
+Description=Sesión de Kaze
+Documentation=https://github.com/fersegv/kaze-desktop
+# Mientras dure la sesión de Kaze, "la sesión gráfica" está activa: así arrancan los
+# servicios que la esperan (y se paran al salir)
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+RefuseManualStart=no
+StopWhenUnneeded=no

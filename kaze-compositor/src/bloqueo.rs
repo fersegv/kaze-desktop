@@ -8,10 +8,10 @@
 //! Si la shell se cayera, la pantalla sigue bloqueada (solo se ve el fondo) y al
 //! volver a arrancar se le pide otra vez que enseñe el bloqueo.
 //!
-//! También bloquea solo tras un rato sin tocar nada (si se elige en Configuración),
-//! salvo si una app pide que no (un vídeo, una llamada) o hay algo a pantalla completa.
+//! También bloquea solo tras un rato sin tocar nada (si se elige en Configuración):
+//! eso, con apagar la pantalla y suspender, está en `energia.rs`.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use smithay::{
     backend::renderer::{element::surface::WaylandSurfaceRenderElement, gles::GlesRenderer},
@@ -26,9 +26,6 @@ use crate::{Kaze, render::KazeElemento, ventana::Ventana};
 
 /// El nombre de la capa de la pantalla de bloqueo (lo pone kaze-shell).
 pub const CAPA_BLOQUEO: &str = "kaze-bloqueo";
-
-/// Cada cuánto se mira si toca bloquear por no usar el equipo.
-pub const REVISION: Duration = Duration::from_secs(15);
 
 pub struct Bloqueo {
     pub activo: bool,
@@ -63,6 +60,7 @@ impl Kaze {
             }
             self.arrastre = None;
             self.dar_teclado_al_bloqueo();
+            self.energia.bloqueado_en = Some(Instant::now());
         }
         self.enviar_evento(&kaze_ipc::Evento::Bloquear);
         self.pedir_fotograma();
@@ -75,6 +73,7 @@ impl Kaze {
         }
         self.bloqueo.activo = false;
         self.bloqueo.ultima_actividad = Instant::now();
+        self.energia.bloqueado_en = None;
         // El teclado vuelve a la ventana de arriba
         let arriba = self.space.elements().rev().find(|v| !v.es_suelta()).cloned();
         match arriba {
@@ -151,28 +150,16 @@ impl Kaze {
         capa.surface_under(local - geometria.loc.to_f64(), smithay::desktop::WindowSurfaceType::ALL)
             .map(|(s, p)| (s, (p + geometria.loc + pantalla.loc).to_f64()))
     }
+}
 
-    /// Se ha usado el teclado o el ratón.
-    pub fn hay_actividad(&mut self) {
-        self.bloqueo.ultima_actividad = Instant::now();
+impl Bloqueo {
+    /// Quita los inhibidores de apps que ya se han cerrado.
+    pub fn limpiar_inhibidores(&mut self) {
+        self.inhibidores.retain(smithay::utils::IsAlive::alive);
     }
 
-    /// Si se ha elegido bloquear tras un rato y ya ha pasado, se bloquea.
-    pub fn revisar_inactividad(&mut self) {
-        let Some(minutos) = self.bloqueo.minutos else { return };
-        if self.bloqueo.activo || self.bloqueo.ultima_actividad.elapsed() < Duration::from_secs(minutos as u64 * 60) {
-            return;
-        }
-        // Un vídeo o una llamada piden que no; y con algo a pantalla completa (un
-        // juego, una peli) tampoco
-        self.bloqueo.inhibidores.retain(smithay::utils::IsAlive::alive);
-        let hay_inhibidor = !self.bloqueo.inhibidores.is_empty();
-        let completa = self.space.elements().any(|v| v.a_pantalla_completa());
-        if hay_inhibidor || completa {
-            self.bloqueo.ultima_actividad = Instant::now();
-            return;
-        }
-        self.bloquear();
+    pub fn hay_inhibidores(&self) -> bool {
+        !self.inhibidores.is_empty()
     }
 }
 

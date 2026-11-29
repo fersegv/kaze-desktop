@@ -63,6 +63,9 @@ struct Interior {
 
     // En la barra de tareas
     bandeja: gtk::Button,
+    iconos_bandeja: gtk::Box,
+    /// La página principal (para añadirle secciones, como los USB)
+    cuerpo: gtk::Box,
     bandeja_red: gtk::Image,
     bandeja_volumen: gtk::Image,
     bandeja_bateria: gtk::Image,
@@ -271,6 +274,8 @@ impl Centro {
                 personalizar,
                 activo_alguna_vez: Cell::new(false),
                 bandeja,
+                iconos_bandeja,
+                cuerpo,
                 bandeja_red,
                 bandeja_volumen,
                 bandeja_bateria,
@@ -325,6 +330,15 @@ impl Centro {
     /// Los iconos de la barra de tareas (abren y cierran el centro).
     pub fn bandeja(&self) -> gtk::Button {
         self.i.bandeja.clone()
+    }
+
+    /// Los USB conectados: su sección arriba del todo y su icono en la bandeja.
+    pub fn anadir_unidades(&self, unidades: &crate::unidades::Unidades) {
+        let seccion = unidades.seccion();
+        self.i.cuerpo.prepend(&seccion);
+        self.i.iconos_bandeja.prepend(&unidades.icono_bandeja());
+        let yo = self.clone();
+        seccion.connect_visible_notify(move |_| yo.ajustar_tamano());
     }
 
     pub fn alternar(&self) {

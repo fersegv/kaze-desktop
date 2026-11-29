@@ -68,6 +68,8 @@ pub struct Datos {
     /// Para agrupar y para silenciar una app
     pub clave_app: String,
     pub icono: Option<gio::Icon>,
+    /// Uno de nuestros iconos de línea (avisos del sistema: batería, USB…)
+    pub icono_kaze: Option<String>,
     pub titulo: String,
     /// Con formato sencillo (negrita, cursiva, enlaces), ya limpio
     pub cuerpo: String,
@@ -309,6 +311,7 @@ impl Avisos {
             app: "Kaze".into(),
             clave_app: "os.kaze".into(),
             icono: None,
+            icono_kaze: None,
             titulo: titulo.into(),
             cuerpo: glib::markup_escape_text(cuerpo).to_string(),
             imagen_grande: imagen.is_some(),
@@ -317,6 +320,39 @@ impl Avisos {
             por_defecto: true,
             urgencia: 1,
             caduca: -1,
+            transitorio: false,
+            residente: false,
+            origen: Origen::Kaze { al_pulsar: Rc::new(al_pulsar) },
+        };
+        self.publicar(datos, 0)
+    }
+
+    /// Un aviso del propio sistema (batería, un USB…), con uno de nuestros iconos.
+    /// `urgente`: no se va solo y sale aunque esté No molestar.
+    #[allow(clippy::too_many_arguments)]
+    pub fn publicar_sistema(
+        &self,
+        app: &str,
+        icono: &str,
+        titulo: &str,
+        cuerpo: &str,
+        urgente: bool,
+        acciones: &[(&str, &str)],
+        al_pulsar: impl Fn(&str) + 'static,
+    ) -> u32 {
+        let datos = Datos {
+            app: app.into(),
+            clave_app: format!("os.kaze.{}", crate::apps::normalizar(app).replace(' ', "-")),
+            icono: None,
+            icono_kaze: Some(icono.into()),
+            titulo: titulo.into(),
+            cuerpo: glib::markup_escape_text(cuerpo).to_string(),
+            imagen: None,
+            imagen_grande: false,
+            acciones: acciones.iter().map(|(c, t)| Accion { clave: c.to_string(), texto: t.to_string() }).collect(),
+            por_defecto: true,
+            urgencia: if urgente { 2 } else { 1 },
+            caduca: if urgente { 0 } else { -1 },
             transitorio: false,
             residente: false,
             origen: Origen::Kaze { al_pulsar: Rc::new(al_pulsar) },
@@ -776,6 +812,9 @@ fn imagen_ajustada(imagen: &gdk::Texture, ancho: i32, alto: i32, ajuste: gtk::Co
 
 /// El icono de la app (o una campana si no tiene).
 fn icono_app(datos: &Datos, tamano: i32) -> gtk::Widget {
+    if let Some(nombre) = &datos.icono_kaze {
+        return iconos::imagen(nombre, tamano).upcast();
+    }
     match &datos.icono {
         Some(icono) => {
             let imagen = gtk::Image::from_gicon(icono);

@@ -5,14 +5,18 @@
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
 mod apps;
+mod autoarranque;
 mod avisos;
 mod bloqueo;
 mod captura;
 mod centro;
+mod energia;
 mod escritorio;
 mod ipc;
 mod menu;
+mod permisos;
 mod personalizar;
+mod unidades;
 mod widgets;
 
 use std::{cell::RefCell, rc::Rc};
@@ -48,6 +52,8 @@ fn construir_barra(app: &gtk::Application) {
     let avisos = avisos::Avisos::nuevos(app);
     let bloqueo = bloqueo::Bloqueo::nuevo(app, canal.clone());
     let capturas = captura::Capturas::nuevas(app, canal.clone(), avisos.clone());
+    // La ventana de "se necesita permiso" (polkit)
+    let _permisos = permisos::Permisos::iniciar(app);
     {
         let avisos = avisos.clone();
         bloqueo.contar_avisos_con(move || if avisos::ajustes::actuales().en_bloqueo { avisos.cuantas() } else { 0 });
@@ -55,6 +61,21 @@ fn construir_barra(app: &gtk::Application) {
     let personalizar = personalizar::Personalizar::nuevo(app, canal.clone());
     let menu = menu::Menu::nuevo(app, canal.clone(), personalizar.clone());
     let centro = centro::Centro::nuevo(app, canal.clone(), personalizar.clone());
+    // USB y discos externos (en el centro de control y en la bandeja)
+    let unidades = unidades::Unidades::nuevas(avisos.clone());
+    centro.anadir_unidades(&unidades);
+    // Apagar la pantalla, suspender y la batería
+    {
+        let (para_saber, canal_bloquear) = (bloqueo.clone(), canal.clone());
+        let _energia = energia::Energia::nueva(
+            canal.clone(),
+            avisos.clone(),
+            move || para_saber.bloqueada(),
+            move || canal_bloquear.enviar(&Orden::Bloquear),
+        );
+    }
+    // Las apps que se abren solas al entrar (una vez por sesión)
+    autoarranque::arrancar_si_toca();
     // El escritorio (iconos y click derecho), debajo de las ventanas
     let _escritorio = escritorio::Escritorio::nuevo(app, menu_contextual(app), personalizar.clone());
 
@@ -66,6 +87,9 @@ fn construir_barra(app: &gtk::Application) {
     });
     // Y al arrancar, por si el compositor no la tiene al día
     canal.enviar(&Orden::CambiarApariencia { apariencia: kaze_ui::tema::apariencia_actual() });
+    // Las apps de GTK y de GNOME (y las de Flatpak, a través del portal) también
+    avisar_apps_gtk(kaze_ui::tema::actual());
+    kaze_ui::tema::al_cambiar(avisar_apps_gtk);
 
     let ventana = gtk::ApplicationWindow::new(app);
     ventana.add_css_class("barra");
@@ -114,8 +138,9 @@ fn construir_barra(app: &gtk::Application) {
         });
     }
 
-    // Lo que nos cuenta el compositor
+    // Lo que nos cuenta el compositor (este bucle vive lo que la shell: guarda los USB)
     glib::spawn_future_local(async move {
+        let _unidades = unidades;
         while let Ok(evento) = eventos.recv().await {
             match evento {
                 Evento::Ventanas { lista } => tareas.pintar(lista),
@@ -142,6 +167,30 @@ fn construir_barra(app: &gtk::Application) {
             }
         }
     });
+}
+
+/// Modo claro u oscuro para las apps de GTK y GNOME: lo guardamos donde ellas lo
+/// miran (gsettings). Solo en la sesión de Kaze: en desarrollo no tocamos tu escritorio.
+fn avisar_apps_gtk(tema: kaze_ipc::Tema) {
+    let en_kaze = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').next() == Some("Kaze"));
+    if !en_kaze {
+        return;
+    }
+    let oscuro = tema == kaze_ipc::Tema::Oscuro;
+    let esquema = if oscuro { "prefer-dark" } else { "prefer-light" };
+    let mut ordenes = vec![vec!["set", "org.gnome.desktop.interface", "color-scheme", esquema]];
+    // Las de GTK 3 solo entienden de temas: Adwaita o Adwaita-dark (si usas otro, no lo tocamos)
+    let tema_gtk = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+        .output()
+        .map(|s| String::from_utf8_lossy(&s.stdout).trim().trim_matches('\'').to_string())
+        .unwrap_or_default();
+    if tema_gtk.is_empty() || tema_gtk.starts_with("Adwaita") {
+        ordenes.push(vec!["set", "org.gnome.desktop.interface", "gtk-theme", if oscuro { "Adwaita-dark" } else { "Adwaita" }]);
+    }
+    for orden in ordenes {
+        let _ = std::process::Command::new("gsettings").args(orden).spawn().map(|mut h| std::thread::spawn(move || h.wait()));
+    }
 }
 
 /// La capa del menú de click derecho: cubre toda la pantalla (también la barra)
@@ -254,7 +303,8 @@ fn pintar_apps(apps: &gtk::Box, lista: &[InfoVentana], canal: &ipc::Canal, taman
     for ventana in lista {
         let icono = match ventana.app_id.as_str() {
             // Nuestras propias ventanas llevan nuestros iconos
-            "os.kaze.Archivos" | "kaze-archivos" => kaze_ui::iconos::imagen_app("archivos", tamano),
+            // (el selector de archivos de las apps también lleva el de Archivos)
+            "os.kaze.Archivos" | "kaze-archivos" | "os.kaze.Portal" => kaze_ui::iconos::imagen_app("archivos", tamano),
             "os.kaze.Shell" | "kaze-shell" => kaze_ui::iconos::imagen_app("configuracion", tamano),
             _ => menu::icono(&nombre_icono(&ventana.app_id), tamano),
         };

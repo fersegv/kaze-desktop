@@ -1,0 +1,11 @@
+[package]
+name = "kaze-portal"
+version = "0.1.0"
+edition = "2024"
+description = "Los portales de Kaze: el selector de archivos y los ajustes para las apps de Flatpak"
+license = "MIT"
+
+[dependencies]
+gtk = { version = "0.11.5", package = "gtk4", features = ["v4_12"] }
+kaze-ui = { version = "0.1.0", path = "../kaze-ui" }
+kaze-ipc = { version = "0.1.0", path = "../kaze-ipc" }

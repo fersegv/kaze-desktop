@@ -30,7 +30,8 @@ struct Interior {
 
 impl Logind {
     /// Empieza a escuchar. `bloquear` se llama cuando hay que bloquear la pantalla.
-    pub fn conectar(bloquear: impl Fn() + 'static) -> Self {
+    /// `despertar`, al volver de suspender.
+    pub fn conectar(bloquear: impl Fn() + 'static, despertar: impl Fn() + 'static) -> Self {
         let logind = Logind {
             i: Rc::new(Interior {
                 conexion: RefCell::new(None),
@@ -49,6 +50,7 @@ impl Logind {
             let mut avisos = Vec::new();
             // Antes de suspender (true) y al volver (false)
             let (debil, bloquear_aqui) = (Rc::downgrade(&yo.i), bloquear.clone());
+            let despertar = Rc::new(despertar);
             avisos.push(conexion.subscribe_to_signal(
                 Some(LOGIND),
                 Some(GESTOR),
@@ -66,6 +68,7 @@ impl Logind {
                             yo.i.espera.replace(None);
                         });
                     } else {
+                        despertar();
                         yo.pedir_espera();
                     }
                 },

@@ -15,6 +15,7 @@ mod captura;
 mod cierre;
 mod cursor;
 mod decoracion;
+mod energia;
 mod foco;
 mod fondo;
 mod gpu;
@@ -77,12 +78,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         spawn_client();
     }
 
-    // Bloquear tras un rato sin usar el equipo (si se ha elegido)
+    // Bloquear, apagar la pantalla y suspender tras un rato sin usar el equipo (si se ha elegido)
     let _ = event_loop.handle().insert_source(
-        smithay::reexports::calloop::timer::Timer::from_duration(bloqueo::REVISION),
+        smithay::reexports::calloop::timer::Timer::from_duration(energia::REVISION),
         |_, _, state| {
             state.revisar_inactividad();
-            smithay::reexports::calloop::timer::TimeoutAction::ToDuration(bloqueo::REVISION)
+            smithay::reexports::calloop::timer::TimeoutAction::ToDuration(energia::REVISION)
         },
     );
 
@@ -99,14 +100,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = state.display_handle.flush_clients();
     })?;
 
+    if sesion_real {
+        terminar_sesion();
+    }
     Ok(())
 }
 
 /// En la sesión real, le contamos al resto del sistema (portales, apps de Flatpak,
-/// servicios del usuario…) que el escritorio es Kaze y dónde está.
+/// servicios del usuario…) que el escritorio es Kaze y dónde está, y arrancamos lo
+/// que necesita una sesión: el llavero de contraseñas y los servicios del usuario.
 fn anunciar_sesion() {
     unsafe {
-        std::env::set_var("XDG_CURRENT_DESKTOP", "Kaze");
+        // "Kaze:GNOME": las apps buscan primero lo de Kaze (portales, apps por defecto)
+        // y, para lo que no conocen, se portan como en GNOME. Sobre todo Chrome, Discord
+        // y demás apps de navegador: solo guardan las contraseñas en el llavero si
+        // reconocen el escritorio (si no, las guardan sin cifrar).
+        std::env::set_var("XDG_CURRENT_DESKTOP", "Kaze:GNOME");
         std::env::set_var("XDG_SESSION_DESKTOP", "kaze");
         std::env::set_var("XDG_SESSION_TYPE", "wayland");
         // Que las apps usen Wayland siempre que puedan (X11 queda para las que no saben)
@@ -114,8 +123,12 @@ fn anunciar_sesion() {
         std::env::set_var("QT_QPA_PLATFORM", "wayland;xcb");
         std::env::set_var("ELECTRON_OZONE_PLATFORM_HINT", "auto");
         std::env::set_var("SDL_VIDEODRIVER", "wayland,x11");
+        // Las apps de KDE (Okular, Gwenview…) con su aspecto de siempre, y no el de GNOME
+        if std::env::var_os("QT_QPA_PLATFORMTHEME").is_none() && hay_tema_kde() {
+            std::env::set_var("QT_QPA_PLATFORMTHEME", "kde");
+        }
     }
-    let variables = [
+    let mut variables: Vec<String> = [
         "WAYLAND_DISPLAY",
         "DISPLAY",
         "XDG_CURRENT_DESKTOP",
@@ -123,12 +136,79 @@ fn anunciar_sesion() {
         "XDG_SESSION_TYPE",
         "MOZ_ENABLE_WAYLAND",
         "QT_QPA_PLATFORM",
+        "QT_QPA_PLATFORMTHEME",
         "ELECTRON_OZONE_PLATFORM_HINT",
-    ];
+        "SDL_VIDEODRIVER",
+        kaze_ipc::VARIABLE_SOCKET,
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    variables.extend(arrancar_llavero());
+    let variables: Vec<String> = variables.into_iter().filter(|v| std::env::var_os(v).is_some()).collect();
+
+    // Los servicios del usuario (portales, llavero…) y los programas que arranca D-Bus
+    // tienen que saber dónde está Kaze
     let _ = std::process::Command::new("dbus-update-activation-environment")
         .arg("--systemd")
-        .args(variables)
+        .args(&variables)
         .status();
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "import-environment"])
+        .args(&variables)
+        .status();
+    // Si los portales seguían en marcha de otra sesión (Plasma), se reinician para que
+    // usen los de Kaze
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "try-restart", "xdg-desktop-portal.service"])
+        .status();
+    // "La sesión gráfica ha empezado": arranca lo que espera a una (graphical-session.target)
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "start", "--no-block", "kaze-session.target"])
+        .status();
+}
+
+/// Al salir de la sesión: se paran sus servicios y se olvida dónde estaba Kaze.
+fn terminar_sesion() {
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "stop", "kaze-session.target"])
+        .status();
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "unset-environment", "WAYLAND_DISPLAY", "DISPLAY", kaze_ipc::VARIABLE_SOCKET])
+        .status();
+}
+
+/// ¿Está el tema de Qt de KDE (el que da su aspecto a Okular, Gwenview…)?
+fn hay_tema_kde() -> bool {
+    ["/usr/lib64/qt6/plugins/platformthemes", "/usr/lib/qt6/plugins/platformthemes"]
+        .iter()
+        .any(|carpeta| std::path::Path::new(carpeta).join("KDEPlasmaPlatformTheme6.so").exists())
+}
+
+/// Arranca el llavero de contraseñas (gnome-keyring) si no lo ha arrancado ya el
+/// inicio de sesión. Normalmente ya viene abierto con tu contraseña (el inicio de
+/// sesión se la pasa); si no, se abre al desbloquear la pantalla. Devuelve las
+/// variables que pone (para que las apps lo encuentren).
+fn arrancar_llavero() -> Vec<String> {
+    let Ok(salida) = std::process::Command::new("gnome-keyring-daemon")
+        .args(["--start", "--components=secrets"])
+        .output()
+    else {
+        return Vec::new();
+    };
+    let texto = String::from_utf8_lossy(&salida.stdout);
+    let mut puestas = Vec::new();
+    for linea in texto.lines() {
+        if let Some((clave, valor)) = linea.split_once('=')
+            && !clave.is_empty()
+            && clave.chars().all(|c| c.is_ascii_uppercase() || c == '_')
+        {
+            unsafe { std::env::set_var(clave, valor) };
+            puestas.push(clave.to_string());
+        }
+    }
+    println!("🔑 Llavero de contraseñas en marcha");
+    puestas
 }
 
 fn init_logging() {

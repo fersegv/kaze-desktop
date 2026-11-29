@@ -387,6 +387,15 @@ pub enum Orden {
     CopiarImagen { ruta: String },
     /// Hacer una captura de pantalla (como si se pulsara su atajo)
     Capturar { modo: ModoCaptura },
+    /// Apagar la pantalla y suspender tras estos minutos sin tocar nada (`None`: nunca).
+    /// La shell manda los de batería o los de enchufado, según cómo esté el equipo.
+    AjustesEnergia { pantalla: Option<u32>, suspender: Option<u32> },
+    /// Hay apps que piden que no se apague la pantalla ni se suspenda (un vídeo en el
+    /// navegador, una llamada…), además de las que lo piden por Wayland
+    InhibirInactividad { activo: bool },
+    /// El equipo vuelve de suspender: encender la pantalla (aunque aún no se haya
+    /// tocado nada) y contarlo como actividad
+    Despertar,
 }
 
 /// Convierte un mensaje en una línea de texto lista para enviar.
@@ -436,6 +445,10 @@ mod pruebas {
         assert!(linea.contains("\"modo\":\"recorte\""));
         assert_eq!(de_linea::<Evento>(&linea), Some(evento));
         assert_eq!(de_linea::<Orden>("{\"orden\":\"desbloquear\"}"), Some(Orden::Desbloquear));
+        assert_eq!(
+            de_linea::<Orden>("{\"orden\":\"ajustes_energia\",\"pantalla\":5,\"suspender\":null}"),
+            Some(Orden::AjustesEnergia { pantalla: Some(5), suspender: None })
+        );
     }
 
     #[test]

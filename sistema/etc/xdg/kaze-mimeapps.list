@@ -1,0 +1,3 @@
+# En Kaze, las carpetas se abren con Kaze Archivos
+[Default Applications]
+inode/directory=os.kaze.Archivos.desktop

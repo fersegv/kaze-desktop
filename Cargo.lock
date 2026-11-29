@@ -1165,6 +1165,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaze-portal"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+ "kaze-ipc",
+ "kaze-ui",
+]
+
+[[package]]
 name = "kaze-shell"
 version = "0.1.0"
 dependencies = [

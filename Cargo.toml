@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kaze-compositor", "kaze-ipc", "kaze-shell", "kaze-ui", "kaze-archivos"]
+members = ["kaze-compositor", "kaze-ipc", "kaze-shell", "kaze-ui", "kaze-archivos", "kaze-portal"]
 
 [profile.release]
 lto = "thin"

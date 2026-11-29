@@ -186,6 +186,12 @@ impl Kaze {
             Orden::AjustesBloqueo { minutos } => self.bloqueo.minutos = minutos.filter(|m| *m > 0),
             Orden::CopiarImagen { ruta } => self.copiar_imagen(&ruta),
             Orden::Capturar { modo } => self.capturar(modo),
+            Orden::AjustesEnergia { pantalla, suspender } => {
+                self.energia.pantalla = pantalla.filter(|m| *m > 0);
+                self.energia.suspender = suspender.filter(|m| *m > 0);
+            }
+            Orden::InhibirInactividad { activo } => self.energia.inhibida = activo,
+            Orden::Despertar => self.hay_actividad(),
         }
     }
 

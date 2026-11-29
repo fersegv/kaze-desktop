@@ -85,6 +85,8 @@ pub struct Kaze {
     pub sesion: Option<crate::sesion::Sesion>,
     /// La pantalla de bloqueo y el bloqueo por no usar el equipo
     pub bloqueo: crate::bloqueo::Bloqueo,
+    /// Apagar la pantalla y suspender tras un rato sin usar el equipo
+    pub energia: crate::energia::Energia,
     /// Barras de título que pinta Kaze (y sus sombras)
     pub decoraciones: crate::decoracion::Decoraciones,
     pub xdg_decoration_state: smithay::wayland::shell::xdg::decoration::XdgDecorationState,
@@ -204,6 +206,7 @@ impl Kaze {
             cursor: smithay::input::pointer::CursorImageStatus::default_named(),
             cursores: Default::default(),
             bloqueo: Default::default(),
+            energia: Default::default(),
             sesion: None,
             dmabuf: None,
             viewporter_state,

@@ -26,6 +26,8 @@ pub struct App {
     en_terminal: bool,
     /// ¿Está instalada fuera de la "caja" de desarrollo (en Kaze OS)?
     del_sistema: bool,
+    /// Su archivo `.desktop` (las de Kaze no tienen)
+    pub archivo: Option<PathBuf>,
 }
 
 /// Carpetas donde buscar apps. Las primeras mandan si una app está repetida.
@@ -121,6 +123,7 @@ fn incorporadas() -> Vec<App> {
         comando: vec!["kaze:configuracion".into()],
         en_terminal: false,
         del_sistema: false,
+        archivo: None,
     }];
     if let Some(archivos) = kaze_ui::sistema::programa_kaze("kaze-archivos") {
         apps.push(App {
@@ -131,6 +134,7 @@ fn incorporadas() -> Vec<App> {
             comando: vec![archivos.to_string_lossy().to_string()],
             en_terminal: false,
             del_sistema: false,
+            archivo: None,
         });
     }
     apps
@@ -203,12 +207,13 @@ fn leer_desktop(ruta: &Path, del_sistema: bool) -> Option<App> {
         comando,
         en_terminal: es_si("Terminal"),
         del_sistema,
+        archivo: Some(ruta.to_path_buf()),
     })
 }
 
 /// Separa el comando en partes, respetando las comillas, y quita los
 /// "huecos" como %U o %f (sirven para abrir archivos; desde el menú no hacen falta).
-fn separar_comando(exec: &str) -> Vec<String> {
+pub fn separar_comando(exec: &str) -> Vec<String> {
     let mut partes = Vec::new();
     let mut actual = String::new();
     let mut entre_comillas = false;
@@ -335,6 +340,7 @@ mod pruebas {
             comando: vec!["x".into()],
             en_terminal: false,
             del_sistema: false,
+            archivo: None,
         }
     }
 

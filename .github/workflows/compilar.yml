@@ -1,0 +1,55 @@
+name: Compilar Kaze Desktop
+# Cada vez que subes cambios: comprueba que Kaze compila y pasa las pruebas en la
+# misma base que Kaze OS (así sabes al momento si algo se ha roto, en vez de enterarte
+# porque Kaze OS no se ha podido compilar). Si todo va bien y has puesto el secreto
+# KAZE_OS_TOKEN, recompila Kaze OS para que traiga este Kaze.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compilar:
+    name: Compilar y probar
+    runs-on: ubuntu-latest
+    container: ghcr.io/ublue-os/kinoite-main:latest
+    steps:
+      - name: Herramientas
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            rust cargo gcc git pkgconf-pkg-config \
+            gtk4-devel gtk4-layer-shell-devel libxkbcommon-devel wayland-devel \
+            mesa-libEGL-devel mesa-libgbm-devel libdrm-devel systemd-devel libinput-devel libseat-devel
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: kaze-${{ hashFiles('Cargo.lock') }}
+          restore-keys: kaze-
+      - name: Compilar
+        run: cargo build --release --locked
+      - name: Pruebas
+        run: cargo test --release --locked
+
+  kaze-os:
+    name: Recompilar Kaze OS
+    needs: compilar
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lanzar la compilación de Kaze OS
+        env:
+          GH_TOKEN: ${{ secrets.KAZE_OS_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "No hay KAZE_OS_TOKEN: Kaze OS cogerá este Kaze en su compilación diaria (o lánzala a mano)."
+            exit 0
+          fi
+          gh workflow run build.yml --repo "${{ github.repository_owner }}/kaze-os"

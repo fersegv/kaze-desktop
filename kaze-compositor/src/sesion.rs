@@ -102,6 +102,8 @@ pub struct Sesion {
     /// pinta entero y todo pasa por un solo plano. Gasta algo más, pero no deja
     /// restos de imágenes viejas.
     seguro: bool,
+    /// Pantallas apagadas por no usar el equipo (no se pinta nada hasta que vuelvas)
+    apagadas: bool,
 }
 
 impl Sesion {
@@ -188,6 +190,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         dispositivos: Vec::new(),
         activa: true,
         seguro,
+        apagadas: false,
     });
 
     // Las apps pueden pintar en la GPU y Kaze sabe leer sus imágenes
@@ -246,6 +249,11 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
             }
             EventoSesion::ActivateSession => {
                 s.activa = true;
+                // Al volver a nuestra terminal se enciende todo (y cuenta como actividad)
+                s.apagadas = false;
+                kaze.energia.apagada = false;
+                kaze.bloqueo.ultima_actividad = std::time::Instant::now();
+                let Some(s) = kaze.sesion.as_mut() else { return };
                 if s.libinput.resume().is_err() {
                     eprintln!("Kaze: no se pudo recuperar el teclado y el ratón");
                 }
@@ -494,7 +502,7 @@ pub fn cambiar_modo(kaze: &mut Kaze, modo: Modo) {
 pub fn despertar(kaze: &mut Kaze) {
     let manejador = kaze.handle.clone();
     let Some(s) = kaze.sesion.as_mut() else { return };
-    if !s.activa {
+    if !s.activa || s.apagadas {
         return;
     }
     for pantalla in &mut s.pantallas {
@@ -509,6 +517,36 @@ pub fn despertar(kaze: &mut Kaze) {
             })
             .ok();
     }
+}
+
+/// Apaga los monitores (sin señal, como al suspender la pantalla en Windows).
+pub fn apagar_pantallas(kaze: &mut Kaze) {
+    let manejador = kaze.handle.clone();
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    s.apagadas = true;
+    if !s.activa {
+        return;
+    }
+    for pantalla in &mut s.pantallas {
+        if let Some(token) = pantalla.programado.take() {
+            manejador.remove(token);
+        }
+        if let Err(error) = pantalla.drm.with_compositor(|c| c.clear()) {
+            eprintln!("Kaze: no se pudo apagar {}: {error:?}", pantalla.salida.name());
+        }
+        pantalla.en_vuelo = false;
+    }
+    println!("Kaze: pantalla apagada (sin usar el equipo)");
+}
+
+/// Vuelve a encender los monitores: el siguiente fotograma se pinta entero.
+pub fn encender_pantallas(kaze: &mut Kaze) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    s.apagadas = false;
+    for pantalla in &mut s.pantallas {
+        pantalla.drm.reset_buffers();
+    }
+    println!("Kaze: pantalla encendida");
 }
 
 /// Lo que dura un fotograma en un monitor (16,7 ms a 60 Hz).
@@ -526,7 +564,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
         return;
     };
     s.pantallas[indice].programado = None;
-    if !s.activa || s.pantallas[indice].en_vuelo || !kaze.hay_que_dibujar() {
+    if !s.activa || s.apagadas || s.pantallas[indice].en_vuelo || !kaze.hay_que_dibujar() {
         kaze.sesion = Some(s);
         return;
     }

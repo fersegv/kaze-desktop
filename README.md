@@ -6,6 +6,7 @@ Contiene:
 - **Kaze Compositor** (`kaze-compositor/`): el corazón visual. Dibuja las ventanas, recibe teclado y ratón y hace todas las animaciones. Escrito en **Rust** sobre **Smithay**, la misma base que COSMIC y niri.
 - **Kaze Shell** (`kaze-shell/`): la barra de tareas, el menú inicio, el escritorio con su click derecho y la Configuración. Es un programa aparte (como explorer.exe en Windows): si falla, se reinicia y tus ventanas siguen ahí. Hecho en **Rust + GTK4** y con el **diseño en CSS**, como una web.
 - **Kaze Archivos** (`kaze-archivos/`): el explorador de archivos.
+- **Kaze Portal** (`kaze-portal/`): lo que Kaze ofrece a las apps de Flatpak: la ventana de elegir archivos (Abrir, Guardar como…), el modo claro/oscuro y "no apagues la pantalla".
 - **Kaze UI** (`kaze-ui/`): las piezas que comparten todas: modo claro/oscuro, nuestros iconos, el menú de click derecho, diálogos, portapapeles y operaciones con archivos.
 - **Kaze IPC** (`kaze-ipc/`): el "idioma" en que se hablan el compositor y la shell (mensajes JSON por un socket).
 
@@ -73,13 +74,18 @@ Se abrirá **una ventana con fondo casi negro y una terminal dentro**. Ese es tu
 
 ### Kaze como escritorio de verdad (sesión real)
 
-Kaze también puede arrancar directamente sobre la tarjeta gráfica, sin KDE debajo:
+**Kaze ya viene dentro de Kaze OS**: cada vez que GitHub compila Kaze OS, coge lo último de este repo, lo compila y lo mete en el sistema (`/usr/bin/kaze-*`). En un equipo recién instalado, la pantalla de inicio de sesión ya tiene elegida la sesión **Kaze**. Para tener la última versión: `sudo bootc upgrade` y reinicia (o espera a que se actualice solo).
 
-1. Kaze OS tiene que estar al día (trae la sesión "Kaze" en la pantalla de inicio): `sudo bootc upgrade` y reinicia.
-2. Compila con `./kaze.sh --compilar` (dentro de la caja).
-3. Cierra sesión y, en la pantalla de inicio de sesión, elige **Kaze** (abajo a la izquierda, donde pone "Plasma") y entra.
+**Modo desarrollo** (probar tus cambios sin esperar a que se compile Kaze OS):
+1. Compila con `./kaze.sh --compilar` (dentro de la caja). A partir de ahí, la sesión **Kaze** usa **tu versión** en vez de la del sistema. Si tu versión se cae nada más arrancar, entra la del sistema para que no te quedes fuera.
+2. Cierra sesión (Ctrl+Alt+Retroceso) y entra en **Kaze**.
+3. Para volver a la versión de Kaze OS: `./kaze.sh --sistema`.
 
-Usa lo último que hayas compilado en `~/kaze-desktop`. Si algo va mal, vuelves al inicio de sesión: lo que pasó queda en `~/.local/state/kaze/sesion.log`. Para salir: Inicio/Apagado → Cerrar sesión, o **Ctrl+Alt+Retroceso**. **Ctrl+Alt+F1…F12** cambia a otra terminal. Las apps antiguas de X11 (Steam, juegos, Wine…) funcionan por **XWayland**, que arranca solo con Kaze.
+Lo que pasa se guarda en `~/.local/state/kaze/sesion.log` (y la vez anterior, en `sesion.anterior.log`). Para salir: Inicio/Apagado → Cerrar sesión, o **Ctrl+Alt+Retroceso**. **Ctrl+Alt+F1…F12** cambia a otra terminal. Las apps antiguas de X11 (Steam, juegos, Wine…) funcionan por **XWayland**, que arranca solo con Kaze.
+
+**Cada vez que subes cambios**, GitHub comprueba que Kaze compila y pasa las pruebas (pestaña **Actions → Compilar Kaze Desktop**; si sale en rojo, algo se ha roto). Kaze OS coge lo último en su compilación diaria, o al momento si lanzas a mano **Compilar Kaze OS** en el repo `kaze-os`. Para que se lance solo al subir cambios (opcional): en GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate new token, solo para el repo `kaze-os`, con permiso **Actions: Read and write**; copia el token y guárdalo en este repo (`kaze-desktop`) en Settings → Secrets and variables → Actions → New repository secret, con el nombre `KAZE_OS_TOKEN`.
+
+Al entrar, Kaze arranca lo que necesita una sesión: el **llavero de contraseñas**, los **portales** y los servicios del usuario (`kaze-session.target`), y las **apps de inicio**.
 
 **Para volver otro día**, solo necesitas:
 ```bash
@@ -215,6 +221,37 @@ Kaze es el servicio de notificaciones del escritorio (`org.freedesktop.Notificat
 - **Impr Pant**: la pantalla entera · **Alt+Impr Pant**: la ventana activa · **Win+Mayús+S**: la pantalla se congela y eliges **rectángulo** (arrastras), **ventana** (clic en una) o **pantalla completa**; Esc cancela.
 - Se guardan en **Imágenes › Capturas de pantalla**, se **copian al portapapeles** (pégalas en Discord, WhatsApp, un documento…) y sale una notificación con la imagen: clic para abrirla, o **Abrir carpeta**.
 
+### Pedir permiso de administrador
+
+Cuando una app necesita hacer algo del sistema (instalar desde la tienda, montar un disco interno, cambiar la hora, `pkexec`…), la pantalla se oscurece y sale la ventana de **Se necesita permiso**: qué se pide, qué programa lo pide (y los detalles técnicos, desplegando), quién puede darlo (si hay varios administradores, se elige) y la contraseña. Si está mal, tiembla y se vuelve a intentar; **Esc** o **Cancelar** lo deniega. Es el "agente de polkit" de Kaze (`kaze-shell/src/permisos/`): solo polkit puede abrir esta ventana, y la contraseña la comprueba polkit, no Kaze.
+
+### Llavero de contraseñas
+
+Chrome, Discord, Steam, VS Code… guardan tus sesiones y contraseñas **cifradas** en el llavero (gnome-keyring). Se abre solo al iniciar sesión con tu contraseña, así que no te la pide nadie. Si no se abrió (por ejemplo, con inicio de sesión automático), se abre al desbloquear la pantalla. Para que las apps de navegador lo usen, Kaze se presenta como `Kaze:GNOME` (si no, las guardan sin cifrar).
+
+### Elegir archivos en las apps (portales)
+
+En las apps de Flatpak (Chrome, Discord, LibreOffice, Spotify…), **Abrir**, **Guardar como** y **Subir archivo** abren la ventana de Kaze: con nuestra barra de título y colores, el lateral con tus carpetas y discos, filtros por tipo, varios a la vez, y "¿Reemplazar?" si ya existe. La app solo puede tocar lo que elijas. Además, las apps siguen el **modo claro u oscuro** y el **color de énfasis** de Kaze, y las que ponen vídeos o llamadas pueden pedir que **no se apague la pantalla**. Lo demás (abrir con…, imprimir) lo hace el portal de GTK. Configuración: `sistema/usr/share/xdg-desktop-portal/kaze-portals.conf`.
+
+### USB y discos externos
+
+Al conectar un pendrive o un disco externo **se abre solo** y sale un aviso con **Abrir** (en Kaze Archivos) y **Expulsar**. Mientras esté conectado, sale su icono en la barra y aparece arriba del centro de control con su tamaño, para abrirlo o **expulsarlo** (si hay algo abierto en él, te lo dice). Al expulsar, se apaga y te avisa de que ya lo puedes quitar. Los discos de dentro del equipo no se tocan. Lo hace UDisks, como en cualquier Linux (`kaze-shell/src/unidades.rs`).
+
+### Apps al iniciar sesión
+
+**Configuración → Apps al iniciar sesión**: las que se abren solas al entrar, con un interruptor para cada una, **Añadir app** (buscador entre las instaladas) y quitar. Discord, Steam o Spotify se añaden aquí solas cuando marcas "abrir al iniciar". Usa las carpetas de siempre (`~/.config/autostart` y `/etc/xdg/autostart`); las que son solo para otro escritorio (KDE, GNOME) no se abren en Kaze. Se abren una vez por sesión, aunque la barra se reinicie.
+
+### Energía
+
+**Configuración → Energía** (como en Windows, distinto con batería y enchufado):
+- **Apagar la pantalla** tras 1, 2, 5, 10, 15 o 30 minutos sin usar el equipo (o nunca). Una tecla o mover el ratón la enciende. Con la pantalla bloqueada, se apaga al minuto.
+- **Suspender** tras 5 minutos… 2 horas (o nunca). Por defecto: enchufado no se suspende solo; con batería, a los 15 minutos.
+- **Modo de energía**: Ahorro, Equilibrado o Rendimiento.
+- **Batería**: aviso al 20 % (y se pone el **ahorro de batería**, que se quita al enchufar) y aviso urgente al 10 %.
+- **Ahora mismo**: qué app impide apagar la pantalla (un vídeo en Chrome, una llamada…). Mientras una app lo pida, haya algo a pantalla completa o un programa lo pida a logind, no se apaga ni se suspende.
+
+Quien apaga la pantalla y suspende es el compositor (`energia.rs`); la shell decide los minutos según la batería (UPower) y lleva la cuenta de las apps que piden que no (`org.freedesktop.ScreenSaver`, `kaze-shell/src/energia/`). Se guarda en `~/.config/kaze/energia.json`.
+
 ---
 
 ## Tu primera modificación
@@ -247,7 +284,8 @@ kaze-compositor/src/
 ├── cursor.rs      → el puntero del ratón (tema del sistema o nuestra flecha)
 ├── gpu.rs         → las apps comparten su imagen en la GPU (dmabuf) y escalado fraccionado
 ├── ipc.rs         → el canal con la shell (ventanas, pantalla, fondo)
-├── bloqueo.rs     → la pantalla de bloqueo: qué se ve y quién recibe el teclado y el ratón; bloquear tras un rato
+├── bloqueo.rs     → la pantalla de bloqueo: qué se ve y quién recibe el teclado y el ratón
+├── energia.rs     → bloquear, apagar la pantalla y suspender tras un rato sin usar el equipo
 ├── captura.rs     → la foto de la pantalla (capturas) y copiar imágenes al portapapeles
 ├── arrastre.rs    → arrastrar ventanas: levantar, encajar al borde y aterrizar
 ├── decoracion.rs  → la barra de título que Kaze pone a las apps (botones Windows o Mac, sombra) y sus clics
@@ -267,7 +305,11 @@ kaze-shell/src/
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
 ├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas, ventanas, widgets, notificaciones y bloqueo
 ├── avisos/            → notificaciones: el servicio de D-Bus (servidor.rs), los avisos, el centro y sus ajustes
-├── bloqueo/           → pantalla de bloqueo: lo que se ve, la contraseña (pam.rs), suspender (logind.rs) y sus ajustes
+├── bloqueo/           → pantalla de bloqueo: lo que se ve, la contraseña (pam.rs), suspender (logind.rs), abrir el llavero (llavero.rs) y sus ajustes
+├── permisos/          → la ventana de "Se necesita permiso" (agente de polkit) y cómo se habla con polkit (polkit.rs)
+├── unidades.rs        → USB y discos externos: montar al conectar, avisar y expulsar (UDisks)
+├── autoarranque/      → apps al iniciar sesión y su página de Configuración
+├── energia/           → minutos de pantalla y suspender, batería baja, apps que piden no apagar (salvapantallas.rs) y la página de Energía
 ├── captura.rs         → capturas: recortar (rectángulo, ventana, pantalla), guardar y avisar
 ├── widgets/mod.rs     → los widgets del escritorio: dónde va cada uno, modo colocar (arrastrar con imán y guías) y la galería
 ├── widgets/ajustes.rs → qué widgets hay, dónde y sus opciones (~/.config/kaze/widgets.json)
@@ -287,6 +329,16 @@ kaze-archivos/src/
 ├── comprimir.rs       → ZIP, TAR y TAR.GZ
 ├── propiedades.rs     → la ficha de Propiedades
 └── estilo.css         → el diseño de Archivos
+
+kaze-portal/src/
+├── main.rs            → arranca cuando una app lo necesita (D-Bus) y se queda el nombre del portal de Kaze
+├── selector.rs        → la ventana de elegir archivos (Abrir, Guardar como, elegir carpeta)
+├── ajustes.rs         → modo claro/oscuro y color de énfasis para las apps
+├── inhibir.rs         → "no apagues la pantalla" para las apps de Flatpak
+└── estilo.css         → el aspecto de la ventana de elegir archivos
+
+sistema/               → lo que se instala en el sistema junto a los programas (instalar.sh):
+                         portales, servicio de D-Bus, kaze-session.target, Archivos para abrir carpetas
 
 kaze-ui/
 ├── src/tema.rs        → la apariencia (claro/oscuro, énfasis, barra, ventanas): la vigila y la aplica al momento
@@ -322,7 +374,6 @@ kaze-ui/
 - [x] **4b. Apps abiertas en la barra** con su icono: clic para traer al frente, clic en la activa para minimizar, rueda del ratón para cerrar (`kaze-compositor/src/ipc.rs`, `kaze-shell/src/ipc.rs`)
 - [x] **4c. Menú inicio con buscador**: tecla Windows sola (Ctrl+Alt+Espacio en desarrollo) o botón K; lector de apps `.desktop` y buscador propios (sin tildes ni mayúsculas, "chr" encuentra Chrome); Intro abre, Esc o clic fuera cierra (`kaze-shell/src/menu.rs`, `apps.rs`)
 - [x] **4d. Escritorio y clic derecho**: iconos de tu carpeta Escritorio (con miniaturas de fotos y accesos directos `.desktop`), selección con rectángulo, arrastrar iconos, renombrar, copiar/cortar/pegar, papelera; menú de click derecho propio con submenús e iconos propios; ventana **Personalizar** con fondos (los de Kaze, del sistema, tus imágenes y colores, con fundido) y **resolución** con confirmación de 15 s (`escritorio.rs`, `menu_contextual.rs`, `personalizar.rs`)
-- [ ] **4e. Notificaciones, pantalla de bloqueo**
 - [x] **5. Centro de control**: wifi, Bluetooth, modo avión, modo oscuro, ahorro de energía, sonido (salida y micrófono), brillo, batería y apagar (`kaze-shell/src/centro/`)
 - [x] **6a. Rendimiento**: se pinta solo cuando algo cambia (en reposo, la CPU no hace nada), versión optimizada por defecto, imágenes de las apps directamente en la GPU (dmabuf) (`render.rs`, `gpu.rs`)
 - [x] **6b. Sesión real** (primera versión): Kaze sobre la tarjeta gráfica, al ritmo del monitor, varios monitores lado a lado con conexión en caliente, puntero propio, cambio de terminal, por software si no hay aceleración; sesión "Kaze" en el inicio de sesión (`sesion.rs`)
@@ -333,6 +384,7 @@ kaze-ui/
 - [x] **7d. Personalización**: color de énfasis, barra de tareas (alineación, tamaño, segundos) y **barras de título propias de Kaze** para las apps que no traen una bonita, con botones estilo Windows o Mac (`decoracion.rs`)
 - [x] **7e. Widgets del escritorio**: reloj, tiempo, música (MPRIS), sistema, calendario y notas; se colocan arrastrando, con imán y guías (`kaze-shell/src/widgets/`)
 - [x] **7f. Notificaciones, pantalla de bloqueo y capturas** (`avisos/`, `bloqueo/`, `captura.rs`)
+- [x] **7g. Sistema base**: Kaze dentro de Kaze OS (sesión por defecto), permisos de administrador (polkit), llavero de contraseñas, portales (elegir archivos, tema, no apagar), USB, apps al iniciar sesión y energía (apagar pantalla, suspender, batería)
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, bienvenida, visor de fotos, editor de texto
 - [ ] **8. Instalador Kaze y primer arranque**
 

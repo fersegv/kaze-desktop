@@ -1556,3 +1556,181 @@ window.recorte-ventana {
 .recorte-cancelar:hover {
   background-color: alpha(@kaze_texto, 0.10);
 }
+
+/* ───────────── Pedir permiso (polkit) ───────────── */
+
+window.permiso-ventana {
+  background: transparent;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+window.permiso-ventana.visible {
+  opacity: 1;
+}
+
+.permiso-velo {
+  background-color: rgba(0, 0, 0, 0.5);
+}
+
+.permiso-tarjeta {
+  padding: 22px 22px 18px 22px;
+  border-radius: 14px;
+  background-color: @kaze_superficie;
+  color: @kaze_texto;
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  transform: scale(0.95);
+  transition: opacity 150ms ease-out, transform 200ms cubic-bezier(0.2, 0.9, 0.3, 1.0);
+}
+
+.permiso-tarjeta.abierto {
+  opacity: 1;
+  transform: none;
+}
+
+.permiso-escudo {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  background-color: alpha(@kaze_acento, 0.18);
+}
+
+.permiso-titulo {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.permiso-mensaje {
+  color: alpha(@kaze_texto, 0.85);
+}
+
+.permiso-quien {
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.6);
+}
+
+.permiso-usuario {
+  margin: 20px 0 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: alpha(@kaze_texto, 0.05);
+}
+
+.permiso-avatar {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 999px;
+  background-color: @kaze_acento;
+}
+
+.permiso-inicial {
+  font-size: 18px;
+  font-weight: 600;
+  color: @kaze_texto_acento;
+}
+
+.permiso-nombre {
+  font-weight: 600;
+}
+
+.permiso-clave {
+  min-height: 38px;
+}
+
+.permiso-clave.error {
+  animation: temblar 420ms ease-out;
+  border-color: #e0544a;
+}
+
+.permiso-estado {
+  min-height: 26px;
+  margin-top: 6px;
+}
+
+.permiso-mayusculas {
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.75);
+}
+
+.permiso-desplegable {
+  margin-top: 4px;
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.7);
+}
+
+.permiso-detalles {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: alpha(@kaze_texto, 0.05);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+}
+
+/* ───────────── USB en el centro de control ───────────── */
+
+.centro-unidades .centro-seccion {
+  margin: 0 4px 6px 4px;
+}
+
+.centro-unidad-abrir {
+  background: alpha(@kaze_texto, 0.06);
+  border: none;
+  box-shadow: none;
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: @kaze_texto;
+}
+
+.centro-unidad-abrir:hover {
+  background: alpha(@kaze_texto, 0.10);
+}
+
+.centro-unidad-detalle {
+  font-size: 11px;
+  color: alpha(@kaze_texto, 0.6);
+}
+
+.centro-unidad-expulsar {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  background: alpha(@kaze_texto, 0.06);
+  border: none;
+  box-shadow: none;
+}
+
+.centro-unidad-expulsar:hover {
+  background: alpha(@kaze_texto, 0.12);
+}
+
+/* ───────────── Apps al iniciar sesión ───────────── */
+
+.autoarranque-app {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: @kaze_texto;
+}
+
+.autoarranque-app:hover {
+  background: alpha(@kaze_texto, 0.08);
+}
+
+.autoarranque-lista {
+  background: transparent;
+}
+
+/* El desplegable de usuarios de la ventana de permisos */
+.permiso-usuarios > button {
+  background: alpha(@kaze_texto, 0.06);
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  box-shadow: none;
+  border-radius: 8px;
+  color: @kaze_texto;
+}

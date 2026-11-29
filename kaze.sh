@@ -3,20 +3,29 @@
 #
 #   ./kaze.sh            → versión optimizada (rápida; la primera vez tarda unos minutos)
 #   ./kaze.sh --debug    → versión de depuración (compila antes, va más lenta)
-#   ./kaze.sh --compilar → solo compila (para probar luego la sesión real desde el login)
+#   ./kaze.sh --compilar → solo compila, y la sesión "Kaze" del inicio de sesión usará
+#                          ESTA versión en vez de la que trae Kaze OS (modo desarrollo)
+#   ./kaze.sh --sistema  → la sesión "Kaze" vuelve a usar la versión de Kaze OS
 #
 # Dentro de una ventana de tu escritorio: así. Como escritorio de verdad: cierra
-# sesión y elige "Kaze" en la pantalla de inicio de sesión (necesita Kaze OS al día).
+# sesión y elige "Kaze" en la pantalla de inicio de sesión.
 set -e
 cd "$(dirname "$0")"
 
 perfil="release"
 solo_compilar=0
 resto=()
+# Aquí apunta la sesión "Kaze" a la versión que estás desarrollando
+marca="$HOME/.local/state/kaze/desarrollo"
 for arg in "$@"; do
   case "$arg" in
     --debug) perfil="debug" ;;
     --compilar) solo_compilar=1 ;;
+    --sistema)
+      rm -f "$marca"
+      echo "Kaze: la sesión \"Kaze\" usará la versión de Kaze OS (la que viene con el sistema)."
+      exit 0
+      ;;
     *) resto+=("$arg") ;;
   esac
 done
@@ -56,5 +65,11 @@ else
   cargo build
 fi
 
-[ "$solo_compilar" = 1 ] && exit 0
+if [ "$solo_compilar" = 1 ]; then
+  mkdir -p "$(dirname "$marca")"
+  echo "$PWD/target/$perfil/kaze-compositor" > "$marca"
+  echo "Kaze: listo. La sesión \"Kaze\" usará esta versión (si fallara al arrancar, la del sistema)."
+  echo "      Para volver a la de Kaze OS: ./kaze.sh --sistema"
+  exit 0
+fi
 exec "./target/$perfil/kaze-compositor" "${resto[@]}"
