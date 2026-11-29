@@ -58,6 +58,15 @@ fn carpetas() -> Vec<(PathBuf, bool)> {
     lista
 }
 
+/// Una app por su identificador (el nombre de su .desktop, ej. "com.discordapp.Discord").
+pub fn por_id(id: &str) -> Option<App> {
+    let archivo = format!("{}.desktop", id.trim_end_matches(".desktop"));
+    carpetas().into_iter().find_map(|(carpeta, del_sistema)| {
+        let ruta = carpeta.join(&archivo);
+        ruta.is_file().then(|| leer_desktop(&ruta, del_sistema)).flatten()
+    })
+}
+
 /// Carpetas de iconos que hay que añadir para ver los iconos de las apps del sistema.
 pub fn carpetas_de_iconos() -> Vec<PathBuf> {
     let casa = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();

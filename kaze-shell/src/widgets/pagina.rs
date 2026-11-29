@@ -72,27 +72,28 @@ pub fn crear(al_colocar: impl Fn() + 'static) -> gtk::Box {
     pagina
 }
 
-fn titulo(texto: &str) -> gtk::Label {
+pub(crate) fn titulo(texto: &str) -> gtk::Label {
     let etiqueta = izquierda(gtk::Label::new(Some(texto)));
     etiqueta.add_css_class("ajustes-h1");
     etiqueta
 }
 
-fn subtitulo(texto: &str) -> gtk::Label {
+pub(crate) fn subtitulo(texto: &str) -> gtk::Label {
     let etiqueta = izquierda(gtk::Label::new(Some(texto)));
     etiqueta.add_css_class("ajustes-h2");
     etiqueta
 }
 
-fn nota(texto: &str) -> gtk::Label {
+pub(crate) fn nota(texto: &str) -> gtk::Label {
     let etiqueta = izquierda(gtk::Label::new(Some(texto)));
     etiqueta.add_css_class("ajustes-nota");
     etiqueta.set_wrap(true);
+    etiqueta.set_max_width_chars(95);
     etiqueta.set_xalign(0.0);
     etiqueta
 }
 
-fn izquierda(etiqueta: gtk::Label) -> gtk::Label {
+pub(crate) fn izquierda(etiqueta: gtk::Label) -> gtk::Label {
     etiqueta.set_halign(gtk::Align::Start);
     etiqueta.set_xalign(0.0);
     etiqueta

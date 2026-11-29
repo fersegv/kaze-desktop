@@ -111,6 +111,11 @@ Mientras Kaze corre **dentro de una ventana**, KDE se queda con Alt+Tab, Alt+F4 
 | Minimizar (ventana normal) | Win+↓ | Ctrl+Alt+↓ |
 | Media pantalla izquierda / derecha | Win+← / Win+→ | Ctrl+Alt+← / Ctrl+Alt+→ |
 | Mover una ventana cogiéndola por donde sea | Win + arrastrar | Ctrl+Alt + arrastrar |
+| Bloquear la pantalla | Win+L | Ctrl+Alt+L |
+| Centro de notificaciones | Win+N | Ctrl+Alt+N |
+| Captura de la pantalla entera | Impr Pant | Impr Pant |
+| Captura de la ventana activa | Alt+Impr Pant | Alt+Impr Pant |
+| Recortar (zona, ventana o pantalla) | Win+Mayús+S | Ctrl+Alt+Mayús+S |
 
 Ctrl+C, Ctrl+V, Ctrl+Tab, Ctrl+Z… no son del sistema: los gestiona cada app, y Kaze se los pasa tal cual.
 
@@ -189,6 +194,27 @@ Para **colocarlos**: click derecho en el escritorio (o en un widget) → **Edita
 
 En **Configuración → Widgets** se activan y desactivan, se elige la ubicación del tiempo (automática o una ciudad), °C o °F, y el saludo y los segundos del reloj. Se guarda en `~/.config/kaze/widgets.json`.
 
+### Notificaciones
+
+Kaze es el servicio de notificaciones del escritorio (`org.freedesktop.Notifications`), así que Discord, Steam, Chrome, Firefox, Thunderbird o `notify-send` avisan solos:
+- **Avisos** abajo a la derecha, encima de la barra: icono y nombre de la app, título, texto (con negrita, cursiva y enlaces), imagen y botones. Se van solos a los 6 segundos (con el ratón encima se quedan); los urgentes se quedan hasta que los quites. Pulsarlos abre lo que diga la app.
+- **Centro de notificaciones**: clic en el reloj o **Win+N**. Agrupadas por app, se borran una a una, por app o todas; botón de **No molestar**; y debajo, la fecha y el calendario del mes.
+- Al lado del reloj, cuántas hay (o una campana tachada con No molestar).
+- **Configuración → Notificaciones**: No molestar, decirlo en la pantalla de bloqueo, silenciar apps concretas y mandar una de prueba. Se guarda en `~/.config/kaze/avisos.json`.
+
+### Pantalla de bloqueo
+
+**Win+L**, el candado del menú inicio, "Bloquear" en Inicio/Apagado del centro de control, antes de suspender (siempre), con `loginctl lock-session` o tras un rato sin usar el equipo (**Configuración → Pantalla de bloqueo**: nunca, 1, 5, 10, 15 o 30 minutos; no salta con un vídeo o un juego a pantalla completa).
+- Primero la hora y la fecha en grande sobre tu fondo; pulsa una tecla (si es una letra, ya cuenta para la contraseña) o haz clic: tu foto (`~/.face`) o tu inicial, tu nombre y la contraseña. Avisa si está **Bloq Mayús**, la caja tiembla si la contraseña está mal y Esc vuelve a la hora.
+- Abajo: cuántas notificaciones tienes y los botones de suspender, reiniciar y apagar.
+- Quien bloquea es el compositor: mientras tanto no se ve ni se puede tocar nada más, ni funcionan los atajos (salvo Ctrl+Alt+Retroceso, que cierra la sesión). Si la shell se cayera, se vuelve a arrancar sola y la pantalla sigue bloqueada.
+- La contraseña se comprueba con PAM, como en el inicio de sesión (servicio `kaze`, que trae Kaze OS; si no está, `login`).
+
+### Capturas de pantalla
+
+- **Impr Pant**: la pantalla entera · **Alt+Impr Pant**: la ventana activa · **Win+Mayús+S**: la pantalla se congela y eliges **rectángulo** (arrastras), **ventana** (clic en una) o **pantalla completa**; Esc cancela.
+- Se guardan en **Imágenes › Capturas de pantalla**, se **copian al portapapeles** (pégalas en Discord, WhatsApp, un documento…) y sale una notificación con la imagen: clic para abrirla, o **Abrir carpeta**.
+
 ---
 
 ## Tu primera modificación
@@ -221,6 +247,8 @@ kaze-compositor/src/
 ├── cursor.rs      → el puntero del ratón (tema del sistema o nuestra flecha)
 ├── gpu.rs         → las apps comparten su imagen en la GPU (dmabuf) y escalado fraccionado
 ├── ipc.rs         → el canal con la shell (ventanas, pantalla, fondo)
+├── bloqueo.rs     → la pantalla de bloqueo: qué se ve y quién recibe el teclado y el ratón; bloquear tras un rato
+├── captura.rs     → la foto de la pantalla (capturas) y copiar imágenes al portapapeles
 ├── arrastre.rs    → arrastrar ventanas: levantar, encajar al borde y aterrizar
 ├── decoracion.rs  → la barra de título que Kaze pone a las apps (botones Windows o Mac, sombra) y sus clics
 ├── xwayland.rs    → apps antiguas de X11 (Steam, juegos, Wine): ventanas, pantalla completa y portapapeles
@@ -237,7 +265,10 @@ kaze-shell/src/
 ├── menu.rs            → menú inicio con buscador
 ├── apps.rs            → lector de apps instaladas (.desktop), apps de Kaze y buscador
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
-├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas y ventanas
+├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas, ventanas, widgets, notificaciones y bloqueo
+├── avisos/            → notificaciones: el servicio de D-Bus (servidor.rs), los avisos, el centro y sus ajustes
+├── bloqueo/           → pantalla de bloqueo: lo que se ve, la contraseña (pam.rs), suspender (logind.rs) y sus ajustes
+├── captura.rs         → capturas: recortar (rectángulo, ventana, pantalla), guardar y avisar
 ├── widgets/mod.rs     → los widgets del escritorio: dónde va cada uno, modo colocar (arrastrar con imán y guías) y la galería
 ├── widgets/ajustes.rs → qué widgets hay, dónde y sus opciones (~/.config/kaze/widgets.json)
 ├── widgets/pagina.rs  → Configuración → Widgets
@@ -301,6 +332,7 @@ kaze-ui/
 - [x] **7b. Configuración**: fondo de pantalla, **modo claro y oscuro** para todo Kaze, y pantalla (`personalizar.rs`, `kaze-ui/src/tema.rs`)
 - [x] **7d. Personalización**: color de énfasis, barra de tareas (alineación, tamaño, segundos) y **barras de título propias de Kaze** para las apps que no traen una bonita, con botones estilo Windows o Mac (`decoracion.rs`)
 - [x] **7e. Widgets del escritorio**: reloj, tiempo, música (MPRIS), sistema, calendario y notas; se colocan arrastrando, con imán y guías (`kaze-shell/src/widgets/`)
+- [x] **7f. Notificaciones, pantalla de bloqueo y capturas** (`avisos/`, `bloqueo/`, `captura.rs`)
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, bienvenida, visor de fotos, editor de texto
 - [ ] **8. Instalador Kaze y primer arranque**
 

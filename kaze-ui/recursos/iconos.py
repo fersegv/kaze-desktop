@@ -353,6 +353,24 @@ def nota(d):
     linea(d,[(20,14),(20,5),(19,4),(5,4),(4,5),(4,19),(5,20),(14,20),(20,14)])
     linea(d,[(14,20),(14,14),(20,14)]); linea(d,[(8,9),(16,9)]); linea(d,[(8,13),(11.5,13)])
 
+@icono
+def campana(d):
+    arco(d,12,10,6,180,360)
+    linea(d,[(6,10),(6,14),(4,17.5),(20,17.5),(18,14),(18,10)])
+    arco(d,12,18.5,2.6,0,180)
+@icono
+def campana_no(d):
+    campana(d)
+    linea(d,[(3.5,3.5),(20.5,20.5)])
+@icono
+def recorte(d):
+    circulo(d,6.5,17.5,3); circulo(d,17.5,17.5,3)
+    linea(d,[(8.6,15.3),(17,4)]); linea(d,[(15.4,15.3),(7,4)])
+@icono
+def rectangulo(d):
+    for (a,b) in [((4,4),(9,4)),((15,4),(20,4)),((4,20),(9,20)),((15,20),(20,20)),((4,4),(4,9)),((4,15),(4,20)),((20,4),(20,9)),((20,15),(20,20))]:
+        linea(d,[a,b])
+
 out=os.path.join(os.path.dirname(os.path.abspath(__file__)),"iconos")
 solo=os.environ.get('SOLO','').split(',') if os.environ.get('SOLO') else None
 for n,f in iconos.items():

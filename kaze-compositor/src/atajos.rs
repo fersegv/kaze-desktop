@@ -18,6 +18,11 @@
 //! | Maximizar / restaurar      | Win+↑ / Win+↓        | Ctrl+Alt+↑ / ↓          |
 //! | Minimizar (ventana normal) | Win+↓                | Ctrl+Alt+↓              |
 //! | Media pantalla izq. / der. | Win+← / Win+→        | Ctrl+Alt+← / →          |
+//! | Bloquear la pantalla       | Win+L                | Ctrl+Alt+L              |
+//! | Centro de notificaciones   | Win+N                | Ctrl+Alt+N              |
+//! | Captura: pantalla entera   | Impr Pant            | Impr Pant               |
+//! | Captura: ventana activa    | Alt+Impr Pant        | Alt+Impr Pant           |
+//! | Captura: recortar          | Win+Mayús+S          | Ctrl+Alt+Mayús+S        |
 
 use smithay::{
     backend::{
@@ -54,6 +59,12 @@ pub enum Accion {
     CambiarTerminal(i32),
     /// Ctrl+Alt+Retroceso: salir de Kaze (por si algo se queda colgado)
     Salir,
+    /// Windows+L: bloquear la pantalla
+    Bloquear,
+    /// Windows+N: el centro de notificaciones
+    AlternarAvisos,
+    /// Impr Pant y compañía: captura de pantalla
+    Capturar(kaze_ipc::ModoCaptura),
 }
 
 /// El selector de Alt+Tab mientras está abierto.
@@ -128,6 +139,15 @@ impl Kaze {
             Some(Accion::CambiarTerminal(numero))
         } else if sym == Keysym::BackSpace && mods.ctrl && mods.alt {
             Some(Accion::Salir)
+        } else if self.bloqueo.activo {
+            // Con la pantalla bloqueada no hay más atajos: todo va a la contraseña
+            None
+        } else if sym == Keysym::Print || sym == Keysym::Sys_Req {
+            Some(Accion::Capturar(if mods.alt {
+                kaze_ipc::ModoCaptura::Ventana
+            } else {
+                kaze_ipc::ModoCaptura::Pantalla
+            }))
         } else if sym == Keysym::space && modo_ventana && mods.ctrl && mods.alt {
             // En desarrollo, KDE se queda la tecla Windows: Ctrl+Alt+Espacio abre el menú
             Some(Accion::AlternarMenu)
@@ -147,6 +167,12 @@ impl Kaze {
             Some(Accion::AbrirArchivos)
         } else if sym == Keysym::a {
             Some(Accion::AlternarCentro)
+        } else if sym == Keysym::l {
+            Some(Accion::Bloquear)
+        } else if sym == Keysym::n {
+            Some(Accion::AlternarAvisos)
+        } else if sym == Keysym::s && mods.shift {
+            Some(Accion::Capturar(kaze_ipc::ModoCaptura::Recorte))
         } else if sym == Keysym::d {
             Some(Accion::MostrarEscritorio)
         } else if sym == Keysym::Up {
@@ -212,11 +238,14 @@ impl Kaze {
             Accion::Restaurar => self.restaurar(),
             Accion::MitadIzquierda => self.colocar(Colocacion::Izquierda),
             Accion::MitadDerecha => self.colocar(Colocacion::Derecha),
+            Accion::Bloquear => self.bloquear(),
+            Accion::AlternarAvisos => self.enviar_evento(&kaze_ipc::Evento::AlternarAvisos),
+            Accion::Capturar(modo) => self.capturar(modo),
         }
     }
 
     /// La ventana que tiene el foco del teclado ahora mismo.
-    fn ventana_activa(&self) -> Option<Window> {
+    pub fn ventana_activa(&self) -> Option<Window> {
         let foco = self.seat.get_keyboard()?.current_focus()?;
         self.space.elements().find(|v| v.foco().as_ref() == Some(&foco)).cloned()
     }
@@ -224,6 +253,10 @@ impl Kaze {
     /// Sube una ventana arriba del todo y le da el teclado.
     pub fn enfocar(&mut self, ventana: &Window) {
         self.space.raise_element(ventana, true);
+        // Con la pantalla bloqueada, el teclado no se mueve de la contraseña
+        if self.bloqueo.activo {
+            return;
+        }
         // En X11, además, al frente también para su servidor X
         if let (Some(xwm), Some(x11)) = (self.xwm.as_mut(), ventana.x11_surface())
             && let Err(error) = xwm.raise_window(x11)

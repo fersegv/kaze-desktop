@@ -90,6 +90,10 @@ pub fn iniciar(event_loop: &mut EventLoop<Kaze>, nombre_wayland: &str) -> Option
                     kaze.ipc.clientes.push(para_escribir);
                     kaze.ipc.ultimo_enviado.clear();
                     kaze.ipc.ultima_pantalla.clear();
+                    // Si la pantalla sigue bloqueada (la shell se había caído), que la enseñe
+                    if kaze.bloqueo.activo {
+                        kaze.enviar_evento(&Evento::Bloquear);
+                    }
                 });
             }
             Ok(PostAction::Continue)
@@ -177,6 +181,11 @@ impl Kaze {
                     ventana.cerrar();
                 }
             }
+            Orden::Bloquear => self.bloquear(),
+            Orden::Desbloquear => self.desbloquear(),
+            Orden::AjustesBloqueo { minutos } => self.bloqueo.minutos = minutos.filter(|m| *m > 0),
+            Orden::CopiarImagen { ruta } => self.copiar_imagen(&ruta),
+            Orden::Capturar { modo } => self.capturar(modo),
         }
     }
 

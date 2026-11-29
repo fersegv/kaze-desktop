@@ -16,7 +16,7 @@ mod calendario;
 mod comun;
 mod musica;
 mod notas;
-pub mod pagina;
+pub(crate) mod pagina;
 mod reloj;
 mod sistema;
 pub mod tiempo;
@@ -31,6 +31,9 @@ use kaze_ui::menu_contextual::Entrada;
 
 use crate::personalizar::{Pagina, Personalizar};
 use ajustes::Id;
+
+pub use calendario::crear as calendario;
+pub use comun::fecha_larga;
 
 /// Distancia a los bordes de la pantalla de los widgets que se colocan solos.
 const MARGEN: f64 = 24.0;

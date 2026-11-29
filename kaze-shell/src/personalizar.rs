@@ -74,6 +74,8 @@ pub enum Pagina {
     Barra,
     Ventanas,
     Widgets,
+    Notificaciones,
+    Bloqueo,
 }
 
 #[derive(Clone)]
@@ -172,6 +174,8 @@ impl Personalizar {
             Pagina::Barra => "barra",
             Pagina::Ventanas => "ventanas",
             Pagina::Widgets => "widgets",
+            Pagina::Notificaciones => "notificaciones",
+            Pagina::Bloqueo => "bloqueo",
         });
         for (cual, boton) in &partes.lateral {
             if *cual == pagina {
@@ -373,6 +377,8 @@ impl Personalizar {
             }
         });
         pila.add_named(&desplazable(&pagina_widgets), Some("widgets"));
+        pila.add_named(&desplazable(&crate::avisos::pagina::crear(crate::avisos::principales())), Some("notificaciones"));
+        pila.add_named(&desplazable(&crate::bloqueo::pagina::crear(self.i.canal.clone())), Some("bloqueo"));
 
         // Barra lateral
         let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -386,6 +392,8 @@ impl Personalizar {
             (Pagina::Barra, "Barra de tareas", "barra_tareas"),
             (Pagina::Ventanas, "Ventanas", "ventana"),
             (Pagina::Widgets, "Widgets", "widgets"),
+            (Pagina::Notificaciones, "Notificaciones", "campana"),
+            (Pagina::Bloqueo, "Pantalla de bloqueo", "candado"),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             fila.append(&kaze_ui::iconos::imagen(icono, 16));

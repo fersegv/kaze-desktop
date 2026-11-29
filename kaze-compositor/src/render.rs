@@ -139,6 +139,15 @@ impl Kaze {
             elementos.extend(self.elementos_cursor(renderer, salida));
         }
 
+        // Pantalla bloqueada: solo el bloqueo y el fondo (nada de ventanas ni barras)
+        if self.bloqueo.activo {
+            elementos.extend(self.elementos_bloqueo(renderer, salida, escala));
+            if let Some(modo) = salida.current_mode() {
+                elementos.extend(self.elementos_fondo(renderer, modo.size, escala));
+            }
+            return elementos;
+        }
+
         // El selector de Alt+Tab (si está abierto)
         if principal {
             elementos.extend(self.dibujar_selector(renderer, escala));

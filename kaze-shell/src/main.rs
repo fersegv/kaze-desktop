@@ -5,6 +5,9 @@
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
 mod apps;
+mod avisos;
+mod bloqueo;
+mod captura;
 mod centro;
 mod escritorio;
 mod ipc;
@@ -41,6 +44,14 @@ fn construir_barra(app: &gtk::Application) {
     }
 
     let (canal, eventos) = ipc::conectar();
+    // Notificaciones, pantalla de bloqueo y capturas
+    let avisos = avisos::Avisos::nuevos(app);
+    let bloqueo = bloqueo::Bloqueo::nuevo(app, canal.clone());
+    let capturas = captura::Capturas::nuevas(app, canal.clone(), avisos.clone());
+    {
+        let avisos = avisos.clone();
+        bloqueo.contar_avisos_con(move || if avisos::ajustes::actuales().en_bloqueo { avisos.cuantas() } else { 0 });
+    }
     let personalizar = personalizar::Personalizar::nuevo(app, canal.clone());
     let menu = menu::Menu::nuevo(app, canal.clone(), personalizar.clone());
     let centro = centro::Centro::nuevo(app, canal.clone(), personalizar.clone());
@@ -77,7 +88,8 @@ fn construir_barra(app: &gtk::Application) {
     let derecha = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     derecha.set_valign(gtk::Align::Center);
     derecha.append(&centro.bandeja());
-    derecha.append(&reloj());
+    // El reloj abre el centro de notificaciones (y dice cuántas hay)
+    derecha.append(&avisos.boton_reloj(&reloj()));
     barra.set_end_widget(Some(&derecha));
 
     ventana.set_child(Some(&barra));
@@ -90,6 +102,18 @@ fn construir_barra(app: &gtk::Application) {
     kaze_ui::tema::al_cambiar_apariencia(move |apariencia| poner(&apariencia.barra));
     ventana.present();
 
+    // Al bloquear, todo lo abierto se cierra (y no salen avisos)
+    {
+        let (menu, centro, avisos) = (menu.clone(), centro.clone(), avisos.clone());
+        bloqueo.al_cambiar(move |bloqueada| {
+            if bloqueada {
+                menu.cerrar();
+                centro.cerrar();
+            }
+            avisos.poner_bloqueada(bloqueada);
+        });
+    }
+
     // Lo que nos cuenta el compositor
     glib::spawn_future_local(async move {
         while let Ok(evento) = eventos.recv().await {
@@ -99,8 +123,21 @@ fn construir_barra(app: &gtk::Application) {
                 Evento::CerrarMenu => {
                     menu.cerrar();
                     centro.cerrar();
+                    avisos.cerrar_centro();
                 }
-                Evento::AlternarCentro => centro.alternar(),
+                Evento::AlternarCentro => {
+                    avisos.cerrar_centro();
+                    centro.alternar();
+                }
+                Evento::AlternarAvisos => {
+                    centro.cerrar();
+                    menu.cerrar();
+                    avisos.alternar_centro();
+                }
+                Evento::Bloquear => bloqueo.mostrar(),
+                Evento::Captura { ruta, modo, escala, ventanas, activa } => {
+                    capturas.recibir(ruta, modo, escala, ventanas, activa)
+                }
                 Evento::Pantalla { info } => personalizar.actualizar(info),
             }
         }

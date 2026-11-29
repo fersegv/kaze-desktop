@@ -403,6 +403,14 @@ impl XwmHandler for Kaze {
     }
 
     fn send_selection(&mut self, _xwm: XwmId, seleccion: SelectionTarget, tipo: String, fd: OwnedFd) {
+        // Una captura copiada por Kaze: los bytes los tenemos aquí
+        if seleccion == SelectionTarget::Clipboard
+            && let Some(crate::captura::Seleccion::Imagen(bytes)) =
+                current_data_device_selection_userdata::<Kaze>(&self.seat).map(|d| d.clone())
+        {
+            crate::captura::enviar_bytes(bytes, fd);
+            return;
+        }
         if seleccion == SelectionTarget::Clipboard
             && let Err(error) = request_data_device_client_selection(&self.seat, tipo, fd)
         {
@@ -412,12 +420,17 @@ impl XwmHandler for Kaze {
 
     fn new_selection(&mut self, _xwm: XwmId, seleccion: SelectionTarget, tipos: Vec<String>) {
         if seleccion == SelectionTarget::Clipboard {
-            set_data_device_selection(&self.display_handle, &self.seat, tipos, ());
+            set_data_device_selection(&self.display_handle, &self.seat, tipos, crate::captura::Seleccion::X11);
         }
     }
 
     fn cleared_selection(&mut self, _xwm: XwmId, seleccion: SelectionTarget) {
-        if seleccion == SelectionTarget::Clipboard && current_data_device_selection_userdata(&self.seat).is_some() {
+        if seleccion == SelectionTarget::Clipboard
+            && matches!(
+                current_data_device_selection_userdata::<Kaze>(&self.seat).map(|d| d.clone()),
+                Some(crate::captura::Seleccion::X11)
+            )
+        {
             clear_data_device_selection(&self.display_handle, &self.seat);
         }
     }

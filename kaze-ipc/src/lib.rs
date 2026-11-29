@@ -298,6 +298,28 @@ impl Default for Entrada {
     }
 }
 
+/// Un rectángulo en el escritorio (en píxeles lógicos, desde la esquina de arriba a
+/// la izquierda de la pantalla principal).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Zona {
+    pub x: i32,
+    pub y: i32,
+    pub ancho: i32,
+    pub alto: i32,
+}
+
+/// Qué captura de pantalla se ha pedido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModoCaptura {
+    /// Impr Pant: la pantalla entera
+    Pantalla,
+    /// Alt+Impr Pant: la ventana activa
+    Ventana,
+    /// Windows+Mayús+S: elegir una zona, una ventana o la pantalla
+    Recorte,
+}
+
 /// Lo que el compositor le cuenta a la shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "evento", rename_all = "snake_case")]
@@ -312,6 +334,22 @@ pub enum Evento {
     AlternarCentro,
     /// La pantalla o el fondo han cambiado (se manda al conectar y con cada cambio)
     Pantalla { info: InfoPantalla },
+    /// La pantalla se ha bloqueado (Windows+L, sin usar un rato…): enseñar la pantalla
+    /// de bloqueo. Se repite al conectar si sigue bloqueada.
+    Bloquear,
+    /// Windows+N: abrir o cerrar el centro de notificaciones
+    AlternarAvisos,
+    /// Se ha hecho una captura de pantalla. `ruta` es la imagen de la pantalla entera
+    /// (PNG, en píxeles de verdad); `escala` pasa de píxeles lógicos a reales.
+    /// `ventanas`: las ventanas visibles, de la de arriba a la de abajo (para elegir
+    /// una al recortar); `activa`: la ventana activa (para Alt+Impr Pant).
+    Captura {
+        ruta: String,
+        modo: ModoCaptura,
+        escala: f64,
+        ventanas: Vec<Zona>,
+        activa: Option<Zona>,
+    },
 }
 
 /// Lo que la shell le pide al compositor.
@@ -339,6 +377,16 @@ pub enum Orden {
     CambiarEscala { escala: f64 },
     /// Se han cambiado los ajustes del ratón y el touchpad (están en entrada.json)
     CambiarEntrada { entrada: Entrada },
+    /// Bloquear la pantalla ahora (desde el menú inicio, antes de suspender…)
+    Bloquear,
+    /// La contraseña es correcta: quitar el bloqueo
+    Desbloquear,
+    /// Bloquear solo tras estos minutos sin tocar nada (`None`: nunca)
+    AjustesBloqueo { minutos: Option<u32> },
+    /// Copiar una imagen (PNG) al portapapeles
+    CopiarImagen { ruta: String },
+    /// Hacer una captura de pantalla (como si se pulsara su atajo)
+    Capturar { modo: ModoCaptura },
 }
 
 /// Convierte un mensaje en una línea de texto lista para enviar.
@@ -373,6 +421,21 @@ mod pruebas {
         assert_eq!(vieja.acento, Acento::Azul);
         assert!(vieja.ventanas.sombras);
         assert_eq!(vieja.barra.tamano.alto(), 48);
+    }
+
+    #[test]
+    fn capturas() {
+        let evento = Evento::Captura {
+            ruta: "/run/user/1000/kaze-captura.png".into(),
+            modo: ModoCaptura::Recorte,
+            escala: 1.25,
+            ventanas: vec![Zona { x: 10, y: 20, ancho: 300, alto: 200 }],
+            activa: None,
+        };
+        let linea = a_linea(&evento);
+        assert!(linea.contains("\"modo\":\"recorte\""));
+        assert_eq!(de_linea::<Evento>(&linea), Some(evento));
+        assert_eq!(de_linea::<Orden>("{\"orden\":\"desbloquear\"}"), Some(Orden::Desbloquear));
     }
 
     #[test]

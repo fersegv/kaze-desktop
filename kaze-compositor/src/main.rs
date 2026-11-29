@@ -10,6 +10,8 @@
 mod animacion;
 mod arrastre;
 mod atajos;
+mod bloqueo;
+mod captura;
 mod cierre;
 mod cursor;
 mod decoracion;
@@ -68,11 +70,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         unsafe { std::env::set_var(kaze_ipc::VARIABLE_SOCKET, ruta) };
     }
 
-    // Arranca la barra de tareas (kaze-shell) y, en desarrollo, una app de prueba
-    lanzar_shell();
+    // Arranca la barra de tareas (kaze-shell) y, en desarrollo, una app de prueba.
+    // Si la shell se cae, se vuelve a arrancar (como explorer.exe en Windows)
+    vigilar_shell(&mut event_loop);
     if !sesion_real {
         spawn_client();
     }
+
+    // Bloquear tras un rato sin usar el equipo (si se ha elegido)
+    let _ = event_loop.handle().insert_source(
+        smithay::reexports::calloop::timer::Timer::from_duration(bloqueo::REVISION),
+        |_, _, state| {
+            state.revisar_inactividad();
+            smithay::reexports::calloop::timer::TimeoutAction::ToDuration(bloqueo::REVISION)
+        },
+    );
 
     println!("🌬  Kaze está en marcha en {:?}", state.socket_name);
     state.pedir_fotograma();
@@ -146,19 +158,44 @@ fn spawn_client() {
 /// Arranca kaze-shell (la barra de tareas). Tiene que estar en la misma carpeta
 /// que el compositor, que es donde lo deja `cargo build`.
 /// Con KAZE_SIN_SHELL=1 se arranca Kaze sin barra.
-fn lanzar_shell() {
+fn lanzar_shell() -> Option<std::process::Child> {
     if std::env::var_os("KAZE_SIN_SHELL").is_some() {
-        return;
+        return None;
     }
-    let Some(carpeta) = std::env::current_exe().ok().and_then(|ruta| ruta.parent().map(|c| c.to_path_buf())) else {
-        return;
-    };
+    let carpeta = std::env::current_exe().ok().and_then(|ruta| ruta.parent().map(|c| c.to_path_buf()))?;
     let shell = carpeta.join("kaze-shell");
-    if shell.exists() {
-        if let Err(error) = std::process::Command::new(&shell).spawn() {
-            eprintln!("Kaze: no se pudo arrancar kaze-shell: {error}");
-        }
-    } else {
+    if !shell.exists() {
         eprintln!("Kaze: no encuentro kaze-shell (compílalo con ./kaze.sh o cargo build)");
+        return None;
     }
+    std::process::Command::new(&shell)
+        .spawn()
+        .map_err(|error| eprintln!("Kaze: no se pudo arrancar kaze-shell: {error}"))
+        .ok()
+}
+
+/// Arranca la shell y la vigila: si se cierra o se cae, se vuelve a arrancar (como
+/// mucho 5 veces en un minuto, por si falla nada más empezar).
+fn vigilar_shell(event_loop: &mut EventLoop<Kaze>) {
+    use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+    use std::time::{Duration, Instant};
+    let mut shell = lanzar_shell();
+    let mut arranques: Vec<Instant> = vec![Instant::now()];
+    let _ = event_loop
+        .handle()
+        .insert_source(Timer::from_duration(Duration::from_secs(2)), move |_, _, _| {
+            let caida = shell.as_mut().is_some_and(|hijo| !matches!(hijo.try_wait(), Ok(None)));
+            if caida {
+                arranques.retain(|cuando| cuando.elapsed() < Duration::from_secs(60));
+                if arranques.len() < 5 {
+                    eprintln!("Kaze: kaze-shell se ha cerrado; la vuelvo a arrancar");
+                    shell = lanzar_shell();
+                    arranques.push(Instant::now());
+                } else {
+                    eprintln!("Kaze: kaze-shell se cae una y otra vez; no la arranco más");
+                    shell = None;
+                }
+            }
+            TimeoutAction::ToDuration(Duration::from_secs(2))
+        });
 }

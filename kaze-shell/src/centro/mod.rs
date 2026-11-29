@@ -244,6 +244,7 @@ impl Centro {
         // ── Página de apagar ──
         let opciones = lista();
         for (clave, icono, nombre) in [
+            ("bloquear", "candado", "Bloquear"),
             ("suspend", "luna", "Suspender"),
             ("reboot", "reiniciar", "Reiniciar"),
             ("poweroff", "apagar", "Apagar"),
@@ -645,6 +646,11 @@ impl Centro {
             let clave = fila.widget_name().to_string();
             if clave == "salir" {
                 yo.i.canal.enviar(&Orden::CerrarSesion);
+                return;
+            }
+            if clave == "bloquear" {
+                yo.cerrar();
+                yo.i.canal.enviar(&Orden::Bloquear);
                 return;
             }
             let yo = yo.clone();

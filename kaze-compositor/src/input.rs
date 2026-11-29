@@ -13,8 +13,13 @@ impl Kaze {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         // Cualquier tecla o movimiento puede cambiar algo en pantalla
         self.pedir_fotograma();
+        self.hay_actividad();
         match event {
             InputEvent::Keyboard { event, .. } => {
+                // Bloqueada: las teclas solo van a la pantalla de bloqueo
+                if self.bloqueo.activo {
+                    self.dar_teclado_al_bloqueo();
+                }
                 let serial = SERIAL_COUNTER.next_serial();
                 let time = Event::time(&event);
 
@@ -58,7 +63,9 @@ impl Kaze {
                     },
                 );
                 puntero.frame(self);
-                self.mover_sobre_barras(pos);
+                if !self.bloqueo.activo {
+                    self.mover_sobre_barras(pos);
+                }
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 let Some(output) = self.space.outputs().next() else { return };
@@ -83,7 +90,9 @@ impl Kaze {
                     },
                 );
                 pointer.frame(self);
-                self.mover_sobre_barras(pos);
+                if !self.bloqueo.activo {
+                    self.mover_sobre_barras(pos);
+                }
             }
             InputEvent::PointerButton { event, .. } => {
                 let pointer = self.seat.get_pointer().unwrap();
@@ -94,6 +103,21 @@ impl Kaze {
                 let button = event.button_code();
 
                 let button_state = event.state();
+
+                // Bloqueada: el clic va a la pantalla de bloqueo y nada más
+                if self.bloqueo.activo {
+                    pointer.button(
+                        self,
+                        &ButtonEvent {
+                            button,
+                            state: button_state,
+                            serial,
+                            time: event.time(),
+                        },
+                    );
+                    pointer.frame(self);
+                    return;
+                }
 
                 // Tecla Windows + arrastrar con el botón izquierdo: mover cualquier ventana
                 // cogiéndola por donde sea (sirve para las apps X11 sin barra de título).

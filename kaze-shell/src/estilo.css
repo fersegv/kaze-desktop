@@ -45,14 +45,35 @@ window.barra {
   background-color: alpha(@kaze_texto, 0.05);
 }
 
-.reloj {
-  padding: 4px 10px;
-  border-radius: 6px;
+/* El reloj es un botón: abre el centro de notificaciones */
+.reloj-boton {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 0 10px;
+  min-height: 38px;
   transition: background-color 150ms ease-out;
 }
 
-.reloj:hover {
+.reloj-boton:hover {
   background-color: alpha(@kaze_texto, 0.08);
+}
+
+.reloj {
+  padding: 2px 0;
+}
+
+/* Cuántas notificaciones hay, al lado del reloj */
+.avisos-insignia {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: @kaze_acento;
+  color: @kaze_texto_acento;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .reloj .hora {
@@ -1081,4 +1102,457 @@ window.centro-ventana {
 /* Mientras se arrastra, la tarjeta es opaca (no se mezcla con lo que tiene debajo) */
 .widget-marco.levantado .widget {
   background-color: @kaze_panel;
+}
+
+/* ───────────── Notificaciones ───────────── */
+
+window.avisos-ventana {
+  background: transparent;
+}
+
+.avisos-emergentes {
+  margin: 0 12px 4px 24px;
+}
+
+.aviso {
+  background-color: @kaze_menu;
+  color: @kaze_texto;
+  border: 1px solid alpha(@kaze_texto, 0.09);
+  border-radius: 12px;
+  padding: 12px 14px 14px 14px;
+}
+
+.aviso-emergente {
+  min-width: 364px;
+  margin: 8px 0 4px 0;
+  box-shadow: 0 10px 28px @kaze_sombra;
+  opacity: 0;
+  transform: translateX(60px);
+  transition: opacity 220ms ease-out, transform 240ms cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.aviso-emergente.visible {
+  opacity: 1;
+  transform: none;
+}
+
+.aviso-emergente.urgente {
+  border-color: alpha(@kaze_peligro, 0.7);
+}
+
+.aviso-cabecera {
+  margin-bottom: 8px;
+}
+
+.aviso-app {
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.7);
+}
+
+.aviso-titulo {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.aviso-texto {
+  font-size: 13px;
+  color: alpha(@kaze_texto, 0.75);
+}
+
+.aviso-texto link {
+  color: @kaze_acento;
+}
+
+.aviso-hora {
+  font-size: 11px;
+  color: alpha(@kaze_texto, 0.55);
+  margin-top: 2px;
+}
+
+.aviso-imagen {
+  border-radius: 8px;
+}
+
+.aviso-imagen-grande {
+  border-radius: 8px;
+  background-color: alpha(@kaze_texto, 0.06);
+  margin-top: 10px;
+  border: 1px solid alpha(@kaze_texto, 0.08);
+}
+
+.aviso-cerrar {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
+}
+
+.aviso:hover .aviso-cerrar,
+.avisos-grupo-cabecera:hover .aviso-cerrar {
+  opacity: 1;
+}
+
+.aviso-cerrar:hover {
+  background-color: alpha(@kaze_texto, 0.10);
+}
+
+.aviso-acciones {
+  margin-top: 12px;
+}
+
+.aviso-accion {
+  border-radius: 6px;
+  padding: 6px 10px;
+  background-color: alpha(@kaze_texto, 0.08);
+  border: 1px solid alpha(@kaze_texto, 0.06);
+  box-shadow: none;
+  color: @kaze_texto;
+}
+
+.aviso-accion:hover {
+  background-color: alpha(@kaze_texto, 0.14);
+}
+
+/* El centro de notificaciones */
+.avisos-paneles {
+  margin: 24px 12px 8px 24px;
+  min-width: 380px;
+  opacity: 0;
+  transform: translateY(18px) scale(0.98);
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+.avisos-paneles.abierto {
+  opacity: 1;
+  transform: none;
+}
+
+.avisos-bloque {
+  border-radius: 14px;
+  background-color: @kaze_panel;
+  color: @kaze_texto;
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  box-shadow: 0 10px 32px @kaze_sombra;
+  padding: 14px;
+}
+
+.avisos-cabecera {
+  margin: 0 0 10px 4px;
+}
+
+.avisos-titulo {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.avisos-no-molestar {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.avisos-no-molestar:hover {
+  background-color: alpha(@kaze_texto, 0.10);
+}
+
+.avisos-no-molestar.activo {
+  background-color: alpha(@kaze_acento, 0.22);
+}
+
+.avisos-borrar-todo {
+  border-radius: 8px;
+  padding: 5px 10px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: @kaze_texto;
+  font-size: 13px;
+}
+
+.avisos-borrar-todo:hover {
+  background-color: alpha(@kaze_texto, 0.10);
+}
+
+.avisos-grupo {
+  margin-bottom: 6px;
+}
+
+.avisos-grupo-cabecera {
+  margin: 4px 0 0 4px;
+}
+
+.avisos-grupo-nombre {
+  font-size: 12px;
+  font-weight: 600;
+  color: alpha(@kaze_texto, 0.75);
+}
+
+.aviso-en-centro {
+  background-color: alpha(@kaze_texto, 0.04);
+  border-color: alpha(@kaze_texto, 0.06);
+  padding: 10px 12px 12px 12px;
+}
+
+.aviso-en-centro:hover {
+  background-color: alpha(@kaze_texto, 0.07);
+}
+
+.avisos-vacio {
+  padding: 26px 0 30px 0;
+  color: alpha(@kaze_texto, 0.6);
+}
+
+.avisos-vacio image {
+  opacity: 0.5;
+}
+
+.avisos-fecha {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 2px 0 4px 6px;
+}
+
+/* El calendario del widget, sin su tarjeta (ya está dentro del panel) */
+.avisos-calendario .widget {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+/* ───────────── Pantalla de bloqueo ───────────── */
+
+window.bloqueo-ventana {
+  background: transparent;
+  opacity: 0;
+  transition: opacity 260ms ease-out;
+}
+
+window.bloqueo-ventana.visible {
+  opacity: 1;
+}
+
+.bloqueo-raiz {
+  color: white;
+}
+
+.bloqueo-velo {
+  background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.45));
+  transition: background-color 300ms ease-out;
+}
+
+.bloqueo-raiz.entrando .bloqueo-velo {
+  background-color: rgba(0, 0, 0, 0.42);
+}
+
+.bloqueo-reposo {
+  margin-top: 120px;
+}
+
+.bloqueo-hora {
+  font-size: 128px;
+  font-weight: 300;
+  letter-spacing: -3px;
+  font-feature-settings: "tnum";
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+}
+
+.bloqueo-fecha {
+  font-size: 26px;
+  font-weight: 500;
+  margin-top: -10px;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.4);
+}
+
+.bloqueo-pista {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+  margin-bottom: 28px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+}
+
+.bloqueo-entrar {
+  min-width: 340px;
+}
+
+.bloqueo-hora-pequena {
+  font-size: 15px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.8);
+  margin-bottom: 26px;
+}
+
+.bloqueo-avatar {
+  min-width: 112px;
+  min-height: 112px;
+  border-radius: 999px;
+  background-color: @kaze_acento;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+
+.bloqueo-inicial {
+  font-size: 48px;
+  font-weight: 600;
+  color: @kaze_texto_acento;
+}
+
+.bloqueo-nombre {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 18px 0 22px 0;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
+}
+
+.bloqueo-fila-clave {
+  min-width: 320px;
+}
+
+.bloqueo-clave {
+  min-height: 40px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: white;
+  padding: 0 12px;
+  box-shadow: none;
+}
+
+.bloqueo-clave:focus-within {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.bloqueo-clave text placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.bloqueo-entrar-boton {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: none;
+  color: white;
+}
+
+.bloqueo-entrar-boton:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+@keyframes temblar {
+  0% { transform: translateX(0); }
+  20% { transform: translateX(-10px); }
+  40% { transform: translateX(9px); }
+  60% { transform: translateX(-6px); }
+  80% { transform: translateX(4px); }
+  100% { transform: translateX(0); }
+}
+
+.bloqueo-fila-clave.error {
+  animation: temblar 420ms ease-out;
+}
+
+.bloqueo-estado {
+  margin-top: 14px;
+  min-height: 40px;
+}
+
+.bloqueo-aviso {
+  font-size: 13px;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+
+.bloqueo-mayusculas {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.85);
+  background-color: rgba(0, 0, 0, 0.3);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.bloqueo-girando {
+  color: white;
+}
+
+.bloqueo-pendientes {
+  margin: 0 0 24px 28px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.3);
+  font-size: 13px;
+}
+
+.bloqueo-energia {
+  margin: 0 24px 20px 0;
+}
+
+.bloqueo-boton-energia {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.25);
+  border: none;
+  color: white;
+  box-shadow: none;
+}
+
+.bloqueo-boton-energia:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* ───────────── Recortes (capturas) ───────────── */
+
+window.recorte-ventana {
+  background: black;
+}
+
+.recorte-barra {
+  margin-top: 18px;
+  padding: 5px;
+  border-radius: 12px;
+  background-color: @kaze_menu;
+  border: 1px solid alpha(@kaze_texto, 0.10);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.recorte-forma {
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: @kaze_texto;
+}
+
+.recorte-forma:hover {
+  background-color: alpha(@kaze_texto, 0.09);
+}
+
+.recorte-forma.elegida {
+  background-color: alpha(@kaze_acento, 0.22);
+}
+
+.recorte-cancelar {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.recorte-cancelar:hover {
+  background-color: alpha(@kaze_texto, 0.10);
 }

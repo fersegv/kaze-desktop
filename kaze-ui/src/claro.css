@@ -29,3 +29,8 @@
 .sobre-acento .icono-kaze {
   filter: none;
 }
+
+/* La pantalla de bloqueo va siempre en blanco sobre tu fondo oscurecido */
+.bloqueo-ventana .icono-kaze {
+  filter: none;
+}

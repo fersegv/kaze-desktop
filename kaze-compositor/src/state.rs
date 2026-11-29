@@ -83,6 +83,8 @@ pub struct Kaze {
     pub entrada: kaze_ipc::Entrada,
     /// La sesión real: tarjeta gráfica, pantallas, teclado y ratón (ver sesion.rs)
     pub sesion: Option<crate::sesion::Sesion>,
+    /// La pantalla de bloqueo y el bloqueo por no usar el equipo
+    pub bloqueo: crate::bloqueo::Bloqueo,
     /// Barras de título que pinta Kaze (y sus sombras)
     pub decoraciones: crate::decoracion::Decoraciones,
     pub xdg_decoration_state: smithay::wayland::shell::xdg::decoration::XdgDecorationState,
@@ -128,6 +130,9 @@ impl Kaze {
         let xwayland_shell_state = smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
         // Para que las apps dejen a Kaze ponerles la barra de título
         let xdg_decoration_state = smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(&dh);
+
+        // Las apps que reproducen vídeo o están en una llamada pueden pedir que no se bloquee
+        smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
 
         // Data device is responsible for clipboard and drag-and-drop
         let data_device_state = DataDeviceState::new::<Self>(&dh);
@@ -198,6 +203,7 @@ impl Kaze {
             lienzo: None,
             cursor: smithay::input::pointer::CursorImageStatus::default_named(),
             cursores: Default::default(),
+            bloqueo: Default::default(),
             sesion: None,
             dmabuf: None,
             viewporter_state,
@@ -303,6 +309,11 @@ impl Kaze {
     /// Qué hay debajo del ratón: primero menús y barras, luego ventanas, luego el fondo.
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         use smithay::{desktop::layer_map_for_output, wayland::shell::wlr_layer::Layer};
+
+        // Con la pantalla bloqueada solo existe la pantalla de bloqueo
+        if self.bloqueo.activo {
+            return self.superficie_bloqueo_en(pos);
+        }
 
         let salida = self.space.outputs().next()?;
         let pantalla = self.space.output_geometry(salida)?;

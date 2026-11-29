@@ -270,6 +270,16 @@ fn pie(canal: &Canal) -> gtk::Box {
     if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(ICONO_APAGAR)) {
         simbolo.set_paintable(Some(&textura));
     }
+    // Bloquear (como Windows+L)
+    let bloquear = gtk::Button::builder()
+        .child(&kaze_ui::iconos::imagen("candado", 18))
+        .tooltip_text("Bloquear (Windows+L)")
+        .build();
+    bloquear.add_css_class("menu-apagar");
+    let canal_bloquear = canal.clone();
+    bloquear.connect_clicked(move |_| canal_bloquear.enviar(&Orden::Bloquear));
+    pie.append(&bloquear);
+
     let apagar = gtk::Button::builder().child(&simbolo).tooltip_text("Cerrar sesión de Kaze").build();
     apagar.add_css_class("menu-apagar");
     let canal = canal.clone();

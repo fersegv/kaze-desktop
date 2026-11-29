@@ -101,6 +101,13 @@ impl Kaze {
             estados.data_map.insert_if_missing(|| TecladoDado(std::cell::Cell::new(false)));
             estados.data_map.get::<TecladoDado>().map(|d| d.0.get()).unwrap_or(false)
         });
+        // Con la pantalla bloqueada, solo la pantalla de bloqueo recibe el teclado
+        if self.bloqueo.activo {
+            if self.es_capa_bloqueo(superficie) && tiene_imagen {
+                self.dar_teclado_al_bloqueo();
+            }
+            return;
+        }
         if quiere_teclado && tiene_imagen && !dado {
             with_states(superficie, |estados| {
                 if let Some(d) = estados.data_map.get::<TecladoDado>() {
@@ -131,6 +138,10 @@ impl Kaze {
     /// Si `superficie` tiene el teclado, se lo devolvemos a quien lo tenía antes
     /// (la ventana o el escritorio) o, si ya no existe, a la ventana de arriba.
     fn devolver_teclado_si_lo_tiene(&mut self, superficie: &WlSurface) {
+        if self.bloqueo.activo {
+            self.dar_teclado_al_bloqueo();
+            return;
+        }
         let previo = self.foco_previo.take();
         let Some(teclado) = self.seat.get_keyboard() else { return };
         if !teclado.current_focus().is_some_and(|f| f.es(superficie)) {

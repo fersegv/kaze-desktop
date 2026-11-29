@@ -52,7 +52,7 @@ impl PointerConstraintsHandler for Kaze {}
 //
 
 impl SelectionHandler for Kaze {
-    type SelectionUserData = ();
+    type SelectionUserData = crate::captura::Seleccion;
 
     /// Algo copiado en una app Wayland: se lo ofrecemos también a las apps X11
     fn new_selection(
@@ -68,15 +68,19 @@ impl SelectionHandler for Kaze {
         }
     }
 
-    /// Una app Wayland pega algo que se copió en una app X11
+    /// Una app Wayland pega algo que se copió en una app X11 (o una captura de Kaze)
     fn send_selection(
         &mut self,
         tipo: smithay::wayland::selection::SelectionTarget,
         formato: String,
         fd: std::os::fd::OwnedFd,
         _seat: Seat<Self>,
-        _datos: &(),
+        datos: &crate::captura::Seleccion,
     ) {
+        if let crate::captura::Seleccion::Imagen(bytes) = datos {
+            crate::captura::enviar_bytes(bytes.clone(), fd);
+            return;
+        }
         if let Some(xwm) = self.xwm.as_mut()
             && let Err(error) = xwm.send_selection(tipo, formato, fd)
         {
