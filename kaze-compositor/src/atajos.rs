@@ -273,7 +273,7 @@ impl Kaze {
 
     fn mover_selector(&mut self, hacia_atras: bool) {
         let selector = self.atajos.selector.get_or_insert_with(|| Selector {
-            ventanas: self.space.elements().rev().filter(|v| !v.es_suelta()).cloned().collect(),
+            ventanas: self.space.elements().rev().filter(|v| v.en_barra()).cloned().collect(),
             elegida: 0,
         });
         let total = selector.ventanas.len();

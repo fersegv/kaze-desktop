@@ -36,6 +36,14 @@ impl WlrLayerShellHandler for Kaze {
         }
     }
 
+    /// Un globo (el texto de ayuda al pasar el ratón, un desplegable…) de una capa,
+    /// por ejemplo de la barra de tareas: que no se salga de la pantalla (si no
+    /// cabe debajo de la barra, sale encima).
+    fn new_popup(&mut self, _padre: SuperficieCapa, popup: smithay::wayland::shell::xdg::PopupSurface) {
+        // Ya tiene padre: ahora sí se puede colocar dentro de la pantalla
+        self.unconstrain_popup(&popup);
+    }
+
     fn layer_destroyed(&mut self, superficie: SuperficieCapa) {
         self.pedir_fotograma();
         // Si el menú tenía el teclado, vuelve a la ventana de arriba

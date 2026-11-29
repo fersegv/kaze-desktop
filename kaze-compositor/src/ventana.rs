@@ -25,6 +25,9 @@ pub trait Ventana {
     /// Ventanas sueltas de X11 (menús, desplegables, avisos): las coloca la propia app
     /// y no son ventanas "de verdad" (ni barra de tareas, ni Alt+Tab, ni animaciones).
     fn es_suelta(&self) -> bool;
+    /// ¿Sale en la barra de tareas y en Alt+Tab? (no: menús, avisos, ventanas
+    /// auxiliares invisibles de algunos programas X11…)
+    fn en_barra(&self) -> bool;
     /// ¿Es una ventana de X11?
     fn es_x11(&self) -> bool;
     /// Pide a la app que se cierre (puede preguntar "¿guardar cambios?").
@@ -61,6 +64,41 @@ impl Ventana for Window {
 
     fn es_x11(&self) -> bool {
         self.x11_surface().is_some()
+    }
+
+    fn en_barra(&self) -> bool {
+        if self.es_suelta() {
+            return false;
+        }
+        let (titulo, app) = self.titulo_y_app();
+        if let Some(x11) = self.x11_surface() {
+            use smithay::xwayland::xwm::WmWindowType as Tipo;
+            let auxiliar = matches!(
+                x11.window_type(),
+                Some(
+                    Tipo::Toolbar
+                        | Tipo::Splash
+                        | Tipo::Menu
+                        | Tipo::DropdownMenu
+                        | Tipo::PopupMenu
+                        | Tipo::Tooltip
+                        | Tipo::Notification
+                        | Tipo::Combo
+                        | Tipo::Dnd
+                        | Tipo::Desktop
+                        | Tipo::Dock
+                )
+            );
+            let geometria = x11.geometry();
+            // Ventanas de 1×1 o sin nombre ni clase: ayudantes invisibles (VirtualBox, Wine…)
+            // (o que no pintan nada: ventanas solo para recibir eventos)
+            let invisible = geometria.size.w <= 2
+                || geometria.size.h <= 2
+                || (titulo.is_empty() && app.is_empty())
+                || x11.wl_surface().is_none();
+            return !(auxiliar || invisible || x11.is_skip_taskbar() || x11.is_transient_for().is_some());
+        }
+        !(titulo.is_empty() && app.is_empty())
     }
 
     fn cerrar(&self) {

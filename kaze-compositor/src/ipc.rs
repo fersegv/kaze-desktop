@@ -110,8 +110,8 @@ impl Kaze {
         let minimizadas = self.ipc.minimizadas.iter().map(|(v, _)| (v, true));
         let mut lista: Vec<InfoVentana> = visibles
             .chain(minimizadas)
-            // Los menús sueltos de X11 no son ventanas de verdad
-            .filter(|(ventana, _)| !ventana.es_suelta())
+            // Ni los menús sueltos de X11 ni las ventanas auxiliares (invisibles) cuentan
+            .filter(|(ventana, _)| ventana.en_barra())
             .map(|(ventana, minimizada)| {
                 let (titulo, app_id) = ventana.titulo_y_app();
                 InfoVentana {

@@ -44,6 +44,8 @@ struct Aparato {
     expulsable: bool,
     apagable: bool,
     extraible: bool,
+    /// Un lector de CD/DVD (también los "discos" de las máquinas virtuales)
+    optico: bool,
 }
 
 #[derive(Clone)]
@@ -71,7 +73,7 @@ impl Unidades {
     pub fn nuevas(avisos: Avisos) -> Self {
         let seccion = gtk::Box::new(gtk::Orientation::Vertical, 4);
         seccion.add_css_class("centro-unidades");
-        let titulo = gtk::Label::new(Some("Unidades USB"));
+        let titulo = gtk::Label::new(Some("Unidades"));
         titulo.add_css_class("centro-seccion");
         titulo.set_xalign(0.0);
         let lista = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -80,7 +82,7 @@ impl Unidades {
         seccion.set_visible(false);
         let icono_bandeja = kaze_ui::iconos::imagen("usb", 16);
         icono_bandeja.set_visible(false);
-        icono_bandeja.set_tooltip_text(Some("Unidades USB conectadas"));
+        icono_bandeja.set_tooltip_text(Some("USB y discos conectados"));
 
         let unidades = Unidades {
             i: Rc::new(Interior {
@@ -247,6 +249,11 @@ impl Unidades {
         format!("Unidad de {}", kaze_ui::formato::tamano(volumen.tamano))
     }
 
+    /// El icono de una unidad: un disco si es un CD/DVD; si no, un pendrive.
+    fn icono(&self, volumen: &Volumen) -> &'static str {
+        if self.i.aparatos.borrow().get(&volumen.unidad).is_some_and(|a| a.optico) { "disco" } else { "usb" }
+    }
+
     fn montar(&self, ruta: String) {
         let Some(conexion) = self.i.conexion.borrow().clone() else { return };
         let yo = self.clone();
@@ -280,7 +287,7 @@ impl Unidades {
                     }
                     yo.pintar();
                     if avisar {
-                        yo.avisar_conectada(&ruta, &nombre, carpeta);
+                        yo.avisar_conectada(&ruta, &nombre, yo.icono(&volumen), carpeta);
                     }
                 }
                 Err(error) => {
@@ -288,7 +295,7 @@ impl Unidades {
                     if avisar {
                         yo.i.avisos.publicar_sistema(
                             "Dispositivos",
-                            "usb",
+                            yo.icono(&volumen),
                             &format!("No se puede abrir «{nombre}»"),
                             "Puede que esté dañada o tenga un formato que Kaze no sabe leer.",
                             false,
@@ -301,12 +308,12 @@ impl Unidades {
         });
     }
 
-    fn avisar_conectada(&self, ruta: &str, nombre: &str, carpeta: PathBuf) {
+    fn avisar_conectada(&self, ruta: &str, nombre: &str, icono: &str, carpeta: PathBuf) {
         let yo = self.clone();
         let ruta = ruta.to_string();
         self.i.avisos.publicar_sistema(
             "Dispositivos",
-            "usb",
+            icono,
             &format!("«{nombre}» conectada"),
             "Ya puedes usarla. Expúlsala antes de quitarla.",
             false,
@@ -398,7 +405,7 @@ impl Unidades {
             abrir.set_hexpand(true);
             abrir.set_tooltip_text(Some("Abrir en Archivos"));
             let contenido = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-            contenido.append(&kaze_ui::iconos::imagen("usb", 18));
+            contenido.append(&kaze_ui::iconos::imagen(self.icono(volumen), 18));
             let textos = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let nombre = gtk::Label::new(Some(&self.nombre(volumen)));
             nombre.set_xalign(0.0);
@@ -475,6 +482,11 @@ fn aparato_de(datos: &HashMap<String, glib::Variant>) -> Aparato {
         expulsable: si("Ejectable"),
         apagable: si("CanPowerOff"),
         extraible: si("Removable") || si("MediaRemovable") || texto("ConnectionBus") == "usb",
+        optico: si("Optical")
+            || datos
+                .get("MediaCompatibility")
+                .and_then(|v| v.get::<Vec<String>>())
+                .is_some_and(|m| m.iter().any(|t| t.starts_with("optical"))),
     }
 }
 

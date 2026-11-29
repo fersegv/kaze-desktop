@@ -288,11 +288,13 @@ pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: 
 }
 
 impl Kaze {
-    fn unconstrain_popup(&self, popup: &PopupSurface) {
+    pub fn unconstrain_popup(&self, popup: &PopupSurface) {
         let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
             return;
         };
         let Some(window) = self.space.elements().find(|w| w.es(&root)) else {
+            // No es de una ventana: ¿de una capa (la barra, el centro de control…)?
+            self.unconstrain_popup_capa(popup, &root);
             return;
         };
 
@@ -309,6 +311,25 @@ impl Kaze {
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
+    }
+
+    /// Un globo de una capa (el texto de ayuda de la barra, un desplegable…): que no
+    /// se salga de la pantalla (si no cabe debajo de la barra, sale encima).
+    fn unconstrain_popup_capa(&self, popup: &PopupSurface, raiz: &WlSurface) {
+        for salida in self.space.outputs() {
+            let mapa = smithay::desktop::layer_map_for_output(salida);
+            let Some(capa) = mapa.layers().find(|c| c.wl_surface() == raiz) else { continue };
+            let (Some(geometria), Some(pantalla)) = (mapa.layer_geometry(capa), self.space.output_geometry(salida)) else {
+                continue;
+            };
+            let mut objetivo = smithay::utils::Rectangle::from_size(pantalla.size);
+            objetivo.loc -= geometria.loc;
+            objetivo.loc -= get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
+            popup.with_pending_state(|estado| {
+                estado.geometry = estado.positioner.get_unconstrained_geometry(objetivo);
+            });
+            return;
+        }
     }
 }
 
