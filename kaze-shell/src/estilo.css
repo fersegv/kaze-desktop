@@ -690,3 +690,395 @@ window.centro-ventana {
 .muestra-acento:hover {
   background-color: alpha(@kaze_texto, 0.08);
 }
+
+/* ───────────── Widgets del escritorio ───────────── */
+
+.widget {
+  background-color: alpha(@kaze_panel, 0.80);
+  border: 1px solid alpha(@kaze_texto, 0.08);
+  border-radius: 20px;
+  box-shadow: 0 10px 30px alpha(@kaze_sombra, 0.55), 0 1px 3px alpha(@kaze_sombra, 0.35);
+  color: @kaze_texto;
+  transition: box-shadow 160ms ease-out, opacity 160ms ease-out;
+}
+
+.widget-contenido {
+  padding: 16px 18px;
+}
+
+.widget-cabecera {
+  margin-bottom: 8px;
+}
+
+.widget-titulo {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.widget-dim {
+  color: alpha(@kaze_texto, 0.62);
+}
+
+.widget-pequeno {
+  font-size: 12px;
+}
+
+/* Botones pequeños sin fondo (flechas del calendario, anterior/siguiente) */
+.widget-boton {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.widget-boton:hover {
+  background: alpha(@kaze_texto, 0.10);
+}
+
+.widget-boton:active {
+  background: alpha(@kaze_texto, 0.16);
+}
+
+.widget-boton:disabled {
+  opacity: 0.35;
+}
+
+/* Reloj */
+.widget-reloj .widget-contenido {
+  padding: 14px 22px;
+}
+
+.reloj-saludo {
+  font-size: 13px;
+}
+
+.reloj-hora {
+  font-size: 64px;
+  font-weight: 300;
+  font-feature-settings: "tnum";
+  letter-spacing: -1px;
+  margin: -6px 0 -4px -2px;
+}
+
+.reloj-fecha {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* Calendario */
+.calendario-cabecera {
+  margin: -4px -6px 6px -8px;
+}
+
+.calendario-titulo {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.calendario-titulo:hover {
+  background: alpha(@kaze_texto, 0.08);
+}
+
+.calendario-semana {
+  font-size: 11px;
+  font-weight: 600;
+  color: alpha(@kaze_texto, 0.5);
+}
+
+.calendario-dia {
+  font-size: 13px;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 999px;
+  font-feature-settings: "tnum";
+}
+
+.calendario-dia.finde {
+  color: alpha(@kaze_texto, 0.75);
+}
+
+.calendario-dia.fuera {
+  color: alpha(@kaze_texto, 0.28);
+}
+
+.calendario-dia.hoy {
+  background: @kaze_acento;
+  color: @kaze_texto_acento;
+  font-weight: 700;
+}
+
+/* Tiempo */
+.tiempo-ahora {
+  margin-bottom: 12px;
+}
+
+.tiempo-temperatura {
+  font-size: 44px;
+  font-weight: 300;
+  letter-spacing: -1px;
+  margin-right: 2px;
+}
+
+.tiempo-estado {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tiempo-dias {
+  border-top: 1px solid alpha(@kaze_texto, 0.10);
+  padding-top: 10px;
+}
+
+.tiempo-dias label {
+  font-feature-settings: "tnum";
+}
+
+.tiempo-aviso {
+  font-size: 13px;
+}
+
+/* Sistema */
+.sistema-porcentaje {
+  font-size: 14px;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+}
+
+.sistema-nombre {
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+/* Música */
+.musica-caratula {
+  border-radius: 12px;
+  box-shadow: 0 4px 14px alpha(@kaze_sombra, 0.5);
+}
+
+.musica-caratula-vacia {
+  background: alpha(@kaze_texto, 0.08);
+  border-radius: 12px;
+}
+
+.musica-caratula-vacia image {
+  opacity: 0.55;
+}
+
+.musica-app {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: alpha(@kaze_texto, 0.55);
+}
+
+.musica-titulo {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.musica-artista {
+  font-size: 13px;
+}
+
+.musica-progreso {
+  margin-top: 6px;
+}
+
+.musica-tiempo {
+  font-size: 11px;
+  font-feature-settings: "tnum";
+}
+
+.musica-controles {
+  margin-top: 2px;
+}
+
+.musica-play {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  box-shadow: none;
+  background: @kaze_texto;
+  color: @kaze_fondo;
+}
+
+.musica-play:hover {
+  background: alpha(@kaze_texto, 0.85);
+}
+
+/* Notas */
+.notas-texto,
+.notas-texto text {
+  background: transparent;
+  color: @kaze_texto;
+  font-size: 14px;
+}
+
+.notas-pista {
+  font-size: 14px;
+}
+
+/* Modo colocar */
+.editando-widgets .escritorio-icono {
+  opacity: 0.3;
+}
+
+.widget-marco.editando .widget {
+  outline: 2px dashed alpha(@kaze_acento, 0.85);
+  outline-offset: 3px;
+}
+
+.widget-marco.levantado .widget {
+  box-shadow: 0 22px 50px alpha(@kaze_sombra, 0.8), 0 2px 6px alpha(@kaze_sombra, 0.4);
+  outline: 2px solid @kaze_acento;
+}
+
+.widget-agarre {
+  border-radius: 20px;
+  background: alpha(@kaze_acento, 0.06);
+}
+
+.widget-agarre:hover {
+  background: alpha(@kaze_acento, 0.12);
+}
+
+.widget-quitar {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  background: @kaze_menu;
+  border: 1px solid alpha(@kaze_texto, 0.15);
+  box-shadow: 0 2px 8px alpha(@kaze_sombra, 0.5);
+}
+
+.widget-quitar:hover {
+  background: @kaze_peligro;
+}
+
+.widget-quitar:hover .icono-kaze {
+  filter: none;
+}
+
+.widgets-edicion {
+  background: @kaze_menu;
+  border: 1px solid alpha(@kaze_texto, 0.10);
+  border-radius: 999px;
+  padding: 6px 6px 6px 18px;
+  box-shadow: 0 12px 34px alpha(@kaze_sombra, 0.6);
+}
+
+.widgets-edicion-texto {
+  font-weight: 600;
+}
+
+.widgets-boton {
+  border-radius: 999px;
+  padding: 7px 14px;
+  background: alpha(@kaze_texto, 0.07);
+  border: none;
+  box-shadow: none;
+  color: @kaze_texto;
+}
+
+.widgets-boton:hover,
+.widgets-boton.abierto {
+  background: alpha(@kaze_texto, 0.14);
+}
+
+.widgets-boton.sugerido {
+  background: @kaze_acento;
+  color: @kaze_texto_acento;
+  font-weight: 600;
+  padding: 7px 20px;
+}
+
+.widgets-boton.sugerido:hover {
+  background: alpha(@kaze_acento, 0.88);
+}
+
+.widgets-galeria {
+  background: @kaze_menu;
+  border: 1px solid alpha(@kaze_texto, 0.10);
+  border-radius: 18px;
+  padding: 14px;
+  box-shadow: 0 12px 34px alpha(@kaze_sombra, 0.6);
+}
+
+.widgets-ficha {
+  background: alpha(@kaze_texto, 0.04);
+  border: 1px solid alpha(@kaze_texto, 0.07);
+  border-radius: 14px;
+  padding: 12px 14px;
+  box-shadow: none;
+  color: @kaze_texto;
+  min-width: 230px;
+}
+
+.widgets-ficha:hover {
+  background: alpha(@kaze_texto, 0.09);
+}
+
+.widgets-ficha.activa {
+  border-color: alpha(@kaze_acento, 0.7);
+  background: alpha(@kaze_acento, 0.10);
+}
+
+.widgets-ficha-icono {
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 10px;
+  background: alpha(@kaze_acento, 0.18);
+}
+
+.widgets-ficha-nombre {
+  font-weight: 600;
+}
+
+.widgets-ficha-estado {
+  font-size: 11px;
+  color: alpha(@kaze_texto, 0.6);
+}
+
+.widgets-ficha.activa .widgets-ficha-estado {
+  color: @kaze_acento;
+  font-weight: 600;
+}
+
+.widgets-ficha-texto {
+  font-size: 12px;
+  color: alpha(@kaze_texto, 0.62);
+}
+
+.widgets-ciudades {
+  background: transparent;
+}
+
+.widgets-ciudad {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: @kaze_texto;
+}
+
+.widgets-ciudad:hover {
+  background: alpha(@kaze_texto, 0.08);
+}
+
+/* Mientras se arrastra, la tarjeta es opaca (no se mezcla con lo que tiene debajo) */
+.widget-marco.levantado .widget {
+  background-color: @kaze_panel;
+}

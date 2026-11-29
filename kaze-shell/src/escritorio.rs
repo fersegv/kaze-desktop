@@ -32,6 +32,7 @@ use kaze_ui::{
 use crate::{
     apps, menu,
     personalizar::{Pagina, Personalizar},
+    widgets::Widgets,
 };
 
 /// Espacio entre el borde de la pantalla y los iconos.
@@ -166,6 +167,8 @@ struct Interior {
     personalizar: Personalizar,
     monitor: RefCell<Option<gio::FileMonitor>>,
     aviso_reloj: RefCell<Option<glib::SourceId>>,
+    /// Los widgets (reloj, tiempo, música…), encima del fondo
+    widgets: Widgets,
 }
 
 impl Escritorio {
@@ -197,6 +200,7 @@ impl Escritorio {
         capas.add_overlay(&lienzo);
         capas.add_overlay(&aviso);
         ventana.set_child(Some(&capas));
+        let widgets = Widgets::nuevos(&capas, personalizar.clone());
 
         let escritorio = Escritorio {
             i: Rc::new(Interior {
@@ -220,9 +224,17 @@ impl Escritorio {
                 personalizar,
                 monitor: RefCell::new(None),
                 aviso_reloj: RefCell::new(None),
+                widgets,
             }),
         };
         escritorio.conectar(&capas);
+        // Los iconos se apartan de donde estén los widgets
+        let debil = Rc::downgrade(&escritorio.i);
+        escritorio.i.widgets.al_recolocar(move || {
+            if let Some(i) = debil.upgrade() {
+                Escritorio { i }.colocar();
+            }
+        });
         escritorio.vigilar_carpeta();
         escritorio.recargar();
         escritorio.i.ventana.present();
@@ -401,9 +413,11 @@ impl Escritorio {
     /// el resto, de arriba abajo y de izquierda a derecha (como en Windows).
     fn colocar(&self) {
         let (columnas, filas) = self.rejilla();
+        // Los huecos que tapan los widgets no se usan
+        let tapadas = self.celdas_tapadas(columnas, filas);
         let ajustes = self.i.ajustes.borrow();
         let mut iconos = self.i.iconos.borrow_mut();
-        let mut ocupadas = HashSet::new();
+        let mut ocupadas = tapadas.clone();
         let mut sin_sitio = Vec::new();
         for (indice, icono) in iconos.iter_mut().enumerate() {
             let guardada = (!ajustes.automatico)
@@ -431,6 +445,26 @@ impl Escritorio {
             icono.widget.set_size_request(celda_ancho as i32 - 6, -1);
             self.i.fijo.move_(&icono.widget, x + 3.0, y);
         }
+    }
+
+    /// Los huecos de la cuadrícula que quedan debajo de algún widget.
+    fn celdas_tapadas(&self, columnas: i32, filas: i32) -> HashSet<(i32, i32)> {
+        let (celda_ancho, celda_alto) = self.i.ajustes.borrow().tamano.celda();
+        let zonas = self.i.widgets.zonas();
+        let mut tapadas = HashSet::new();
+        for c in 0..columnas {
+            for f in 0..filas {
+                let (x, y) = self.posicion((c, f));
+                // Un poco de margen: que el icono no quede pegado a la tarjeta
+                let toca = zonas.iter().any(|&(wx, wy, ww, wh)| {
+                    x < wx + ww + 4.0 && wx < x + celda_ancho - 4.0 && y < wy + wh + 4.0 && wy < y + celda_alto - 4.0
+                });
+                if toca {
+                    tapadas.insert((c, f));
+                }
+            }
+        }
+        tapadas
     }
 
     // ───────────── Selección ─────────────
@@ -517,6 +551,19 @@ impl Escritorio {
         let ctrl = estado.contains(gdk::ModifierType::CONTROL_MASK);
         let mayus = estado.contains(gdk::ModifierType::SHIFT_MASK);
         self.i.solo_al_soltar.replace(None);
+        // Los widgets se encargan de sus clics; con el derecho, su menú
+        if let Some(id) = self.i.widgets.en(x, y) {
+            if boton == gdk::BUTTON_SECONDARY && !self.i.widgets.editando() {
+                self.seleccionar_nada();
+                self.i.menu.mostrar(x, y, Some(self.limites()), self.i.widgets.entradas_menu(id));
+            }
+            return;
+        }
+        if self.i.widgets.ocupa(x, y) {
+            return;
+        }
+        // Clic fuera de una nota: el teclado vuelve al escritorio
+        self.soltar_foco_de_widget();
         let tocado = self.icono_en(x, y);
 
         match (boton, tocado) {
@@ -563,6 +610,10 @@ impl Escritorio {
     }
 
     fn empieza_arrastre(&self, gesto: &gtk::GestureDrag, x: f64, y: f64) {
+        if self.i.widgets.ocupa(x, y) {
+            gesto.set_state(gtk::EventSequenceState::Denied);
+            return;
+        }
         if let Some(ruta) = self.icono_en(x, y) {
             // Qué iconos se mueven se decide al empezar a moverse: GTK avisa del
             // arrastre antes que del clic, y el clic es el que selecciona
@@ -696,6 +747,14 @@ impl Escritorio {
     // ───────────── Teclado ─────────────
 
     fn tecla(&self, tecla: gdk::Key, estado: gdk::ModifierType) -> glib::Propagation {
+        if self.i.widgets.editando() && tecla == gdk::Key::Escape {
+            self.i.widgets.salir_edicion();
+            return glib::Propagation::Stop;
+        }
+        // Escribiendo en un widget (notas): las teclas son suyas
+        if self.escribiendo_en_widget() {
+            return glib::Propagation::Proceed;
+        }
         if self.i.renombrando.borrow().is_some() {
             if tecla == gdk::Key::Escape {
                 self.terminar_renombrar(false);
@@ -728,6 +787,18 @@ impl Escritorio {
             _ => return glib::Propagation::Proceed,
         }
         glib::Propagation::Stop
+    }
+
+    /// Si el teclado lo tiene un cuadro de texto de un widget (la nota).
+    fn escribiendo_en_widget(&self) -> bool {
+        gtk::prelude::GtkWindowExt::focus(&self.i.ventana).is_some_and(|foco| foco.is::<gtk::TextView>() || foco.is::<gtk::Text>())
+            && self.i.renombrando.borrow().is_none()
+    }
+
+    fn soltar_foco_de_widget(&self) {
+        if self.escribiendo_en_widget() {
+            gtk::prelude::GtkWindowExt::set_focus(&self.i.ventana, None::<&gtk::Widget>);
+        }
     }
 
     // ───────────── Menús de click derecho ─────────────
@@ -828,6 +899,10 @@ impl Escritorio {
             }),
             Entrada::accion("Personalizar", Some("personalizar"), move || {
                 personalizar.mostrar(Pagina::Fondo)
+            }),
+            Entrada::accion("Editar widgets", Some("widgets"), {
+                let widgets = self.i.widgets.clone();
+                move || widgets.entrar_edicion()
             }),
         ];
         self.i.menu.mostrar(x, y, Some(self.limites()), entradas);

@@ -5,7 +5,7 @@
 //! Windows+A (Ctrl+Alt+A en desarrollo). Las flechas llevan a su página: lista de
 //! redes, dispositivos bluetooth, salidas de sonido y opciones de apagado.
 
-mod servicios;
+pub(crate) mod servicios;
 
 use std::{
     cell::{Cell, RefCell},

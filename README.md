@@ -174,6 +174,21 @@ En **Configuración → Colores** (menú inicio → "Configuración", o click de
 
 Kaze pone **su propia barra de título** a las apps que no traen una bonita (Spotify, Discord, Steam, las de KDE, las antiguas de X11…): con el color del tema, los botones que elijas, doble clic para maximizar, clic con la rueda para cerrar y arrastrar para mover (y encajar en los bordes). Las que dibujan la suya con pestañas (Chrome, Firefox, VS Code) se quedan con la suya. Todo se guarda en `~/.config/kaze/apariencia.json` y se aplica al momento, sin reiniciar nada.
 
+### Widgets del escritorio
+
+Tarjetas encima del fondo y debajo de las ventanas, que se pueden usar:
+
+- **Reloj**: la hora en grande, la fecha y "Buenas noches, …" con tu nombre.
+- **Tiempo**: dónde estás (por tu conexión, o la ciudad que elijas), el tiempo de ahora y los próximos 5 días, con iconos dibujados por Kaze. La tarjeta se tiñe del color del cielo. Usa Open-Meteo (gratis, sin cuenta); lo último se guarda en `~/.cache/kaze/tiempo.json` y se ve aunque no haya internet.
+- **Música**: lo que suena en Spotify (o en Firefox, Chrome, VLC… cualquier reproductor MPRIS), con carátula, progreso (clic para saltar) y botones. La tarjeta se tiñe del color de la carátula; clic en la carátula abre el reproductor.
+- **Sistema**: procesador, memoria y disco en anillos (naranja si pasan del 85 %) y cuánto lleva encendido.
+- **Calendario**: el mes, empezando en lunes, con hoy marcado. Clic en el mes vuelve a hoy.
+- **Notas**: escribes y se guarda solo en `~/.config/kaze/notas.txt`.
+
+Para **colocarlos**: click derecho en el escritorio (o en un widget) → **Editar widgets**, o Configuración → Widgets → Colocar. Arrástralos: se pegan como imanes a los bordes, al centro y a los otros widgets (salen guías). Abajo hay una barra para añadir o quitar widgets y para volver a la colocación inicial. **Esc** o **Listo** para terminar. Los iconos del escritorio se apartan solos de donde estén los widgets.
+
+En **Configuración → Widgets** se activan y desactivan, se elige la ubicación del tiempo (automática o una ciudad), °C o °F, y el saludo y los segundos del reloj. Se guarda en `~/.config/kaze/widgets.json`.
+
 ---
 
 ## Tu primera modificación
@@ -223,6 +238,11 @@ kaze-shell/src/
 ├── apps.rs            → lector de apps instaladas (.desktop), apps de Kaze y buscador
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
 ├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas y ventanas
+├── widgets/mod.rs     → los widgets del escritorio: dónde va cada uno, modo colocar (arrastrar con imán y guías) y la galería
+├── widgets/ajustes.rs → qué widgets hay, dónde y sus opciones (~/.config/kaze/widgets.json)
+├── widgets/pagina.rs  → Configuración → Widgets
+├── widgets/reloj.rs, calendario.rs, tiempo.rs, musica.rs, sistema.rs, notas.rs → cada widget
+├── widgets/comun.rs   → la tarjeta, colores para dibujar y fechas en español
 ├── centro/mod.rs      → el centro de control: mosaicos, volumen, brillo, listas de wifi/bluetooth/sonido, apagar
 ├── centro/servicios.rs → cómo se habla con el wifi, bluetooth, sonido, brillo, batería…
 ├── ipc.rs             → conexión con el compositor
@@ -280,6 +300,7 @@ kaze-ui/
 - [x] **7a. Kaze Archivos**: explorador propio con lateral, ruta con migas, buscador, vistas de iconos y lista (ordenable por columnas), miniaturas, copiar/cortar/pegar, arrastrar y soltar, renombrar, papelera con restaurar, comprimir y extraer, propiedades (`kaze-archivos`)
 - [x] **7b. Configuración**: fondo de pantalla, **modo claro y oscuro** para todo Kaze, y pantalla (`personalizar.rs`, `kaze-ui/src/tema.rs`)
 - [x] **7d. Personalización**: color de énfasis, barra de tareas (alineación, tamaño, segundos) y **barras de título propias de Kaze** para las apps que no traen una bonita, con botones estilo Windows o Mac (`decoracion.rs`)
+- [x] **7e. Widgets del escritorio**: reloj, tiempo, música (MPRIS), sistema, calendario y notas; se colocan arrastrando, con imán y guías (`kaze-shell/src/widgets/`)
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, bienvenida, visor de fotos, editor de texto
 - [ ] **8. Instalador Kaze y primer arranque**
 

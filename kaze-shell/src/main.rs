@@ -10,6 +10,7 @@ mod escritorio;
 mod ipc;
 mod menu;
 mod personalizar;
+mod widgets;
 
 use std::{cell::RefCell, rc::Rc};
 

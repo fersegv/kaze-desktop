@@ -73,6 +73,7 @@ pub enum Pagina {
     Raton,
     Barra,
     Ventanas,
+    Widgets,
 }
 
 #[derive(Clone)]
@@ -170,6 +171,7 @@ impl Personalizar {
             Pagina::Raton => "raton",
             Pagina::Barra => "barra",
             Pagina::Ventanas => "ventanas",
+            Pagina::Widgets => "widgets",
         });
         for (cual, boton) in &partes.lateral {
             if *cual == pagina {
@@ -363,6 +365,15 @@ impl Personalizar {
         let (pagina_raton, nota_raton) = self.pagina_raton();
         pila.add_named(&desplazable(&pagina_raton), Some("raton"));
 
+        // Página Widgets: "Colocar" aparta Configuración para que se vea el escritorio
+        let para_minimizar = ventana.downgrade();
+        let pagina_widgets = crate::widgets::pagina::crear(move || {
+            if let Some(ventana) = para_minimizar.upgrade() {
+                ventana.minimize();
+            }
+        });
+        pila.add_named(&desplazable(&pagina_widgets), Some("widgets"));
+
         // Barra lateral
         let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
         lateral_caja.add_css_class("ajustes-lateral");
@@ -374,6 +385,7 @@ impl Personalizar {
             (Pagina::Raton, "Ratón y touchpad", "raton"),
             (Pagina::Barra, "Barra de tareas", "barra_tareas"),
             (Pagina::Ventanas, "Ventanas", "ventana"),
+            (Pagina::Widgets, "Widgets", "widgets"),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             fila.append(&kaze_ui::iconos::imagen(icono, 16));

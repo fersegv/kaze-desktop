@@ -302,8 +302,61 @@ def ventana(d):
     caja(d,2.5,4,21.5,20,2.5); linea(d,[(3,8.5),(21,8.5)])
     linea(d,[(16.5,6.2),(18.5,6.2)])
 
+@icono
+def play(d):
+    # Triángulo con las puntas redondeadas
+    d.polygon([p(8,5),p(8,19),p(19.5,12)],fill=C)
+    linea(d,[(8,5),(8,19),(19.5,12),(8,5)])
+@icono
+def pausa(d):
+    d.rounded_rectangle(p(6.5,5)+p(10.5,19),1.2*U,fill=C)
+    d.rounded_rectangle(p(13.5,5)+p(17.5,19),1.2*U,fill=C)
+@icono
+def siguiente(d):
+    d.polygon([p(5.5,6),p(5.5,18),p(15,12)],fill=C); linea(d,[(5.5,6),(5.5,18),(15,12),(5.5,6)])
+    linea(d,[(18.5,6),(18.5,18)])
+@icono
+def anterior(d):
+    d.polygon([p(18.5,6),p(18.5,18),p(9,12)],fill=C); linea(d,[(18.5,6),(18.5,18),(9,12),(18.5,6)])
+    linea(d,[(5.5,6),(5.5,18)])
+@icono
+def widgets(d):
+    caja(d,3,3,11,13,2); caja(d,13,3,21,9,2); caja(d,13,11,21,21,2); caja(d,3,15,11,21,2)
+@icono
+def ubicacion(d):
+    arco(d,12,9.5,6.5,150,390)
+    linea(d,[(6.4,12.8),(12,20.5),(17.6,12.8)]); circulo(d,12,9.5,2.2)
+@icono
+def mover(d):
+    linea(d,[(12,3),(12,21)]); linea(d,[(3,12),(21,12)])
+    for a,b,c in [((9.5,5.5),(12,3),(14.5,5.5)),((9.5,18.5),(12,21),(14.5,18.5)),((5.5,9.5),(3,12),(5.5,14.5)),((18.5,9.5),(21,12),(18.5,14.5))]:
+        linea(d,[a,b,c])
+
+@icono
+def reloj(d):
+    circulo(d,12,12,8.5); linea(d,[(12,7.5),(12,12),(15.2,14)])
+@icono
+def calendario(d):
+    caja(d,3.5,5,20.5,20.5,2.5); linea(d,[(4,10),(20,10)]); linea(d,[(8,3),(8,6.5)]); linea(d,[(16,3),(16,6.5)])
+    for x,y in [(8,14),(12,14),(16,14),(8,17.2),(12,17.2)]: circulo(d,x,y,0.9,True)
+@icono
+def nube(d):
+    arco(d,8.5,14,4.5,90,270); arco(d,12.5,10,5.5,190,340); arco(d,16.5,14.5,4,280,450)
+    linea(d,[(8.5,18.5),(16.5,18.5)])
+@icono
+def chip(d):
+    caja(d,6,6,18,18,2); caja(d,9.5,9.5,14.5,14.5,1)
+    for t in (9.5,14.5):
+        linea(d,[(t,3),(t,5.5)]); linea(d,[(t,18.5),(t,21)]); linea(d,[(3,t),(5.5,t)]); linea(d,[(18.5,t),(21,t)])
+@icono
+def nota(d):
+    linea(d,[(20,14),(20,5),(19,4),(5,4),(4,5),(4,19),(5,20),(14,20),(20,14)])
+    linea(d,[(14,20),(14,14),(20,14)]); linea(d,[(8,9),(16,9)]); linea(d,[(8,13),(11.5,13)])
+
 out=os.path.join(os.path.dirname(os.path.abspath(__file__)),"iconos")
+solo=os.environ.get('SOLO','').split(',') if os.environ.get('SOLO') else None
 for n,f in iconos.items():
+    if solo and n not in solo: continue
     im,d=lienzo(); f(d)
     im.resize((32,32),Image.LANCZOS).save(os.path.join(out,f"{n}.png"))
 print("Iconos:", ", ".join(iconos))
