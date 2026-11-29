@@ -1346,11 +1346,21 @@ window.bloqueo-ventana.visible {
 
 .bloqueo-velo {
   background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.45));
-  transition: background-color 300ms ease-out;
+  transition: background-color 380ms ease-out;
+}
+
+/* Tu fondo difuminado: aparece al pedir la contraseña */
+.bloqueo-difuminado {
+  opacity: 0;
+  transition: opacity 380ms ease-out;
+}
+
+.bloqueo-raiz.entrando .bloqueo-difuminado {
+  opacity: 1;
 }
 
 .bloqueo-raiz.entrando .bloqueo-velo {
-  background-color: rgba(0, 0, 0, 0.42);
+  background-color: rgba(0, 0, 0, 0.30);
 }
 
 .bloqueo-reposo {
@@ -1379,74 +1389,76 @@ window.bloqueo-ventana.visible {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
 }
 
-.bloqueo-entrar {
-  min-width: 340px;
-}
-
-.bloqueo-hora-pequena {
-  font-size: 15px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.8);
-  margin-bottom: 26px;
-}
-
 .bloqueo-avatar {
-  min-width: 112px;
-  min-height: 112px;
+  min-width: 128px;
+  min-height: 128px;
   border-radius: 999px;
   background-color: @kaze_acento;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.16), 0 10px 36px rgba(0, 0, 0, 0.35);
 }
 
 .bloqueo-inicial {
-  font-size: 48px;
+  font-size: 54px;
   font-weight: 600;
   color: @kaze_texto_acento;
 }
 
 .bloqueo-nombre {
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 600;
-  margin: 18px 0 22px 0;
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
+  margin: 22px 0 26px 0;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
 }
 
+/* La caja de la contraseña con la flecha dentro, en forma de píldora */
 .bloqueo-fila-clave {
-  min-width: 320px;
-}
-
-.bloqueo-clave {
-  min-height: 40px;
-  border-radius: 8px;
+  min-width: 340px;
+  min-height: 48px;
+  padding: 0 6px 0 18px;
+  border-radius: 999px;
   background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: white;
-  padding: 0 12px;
-  box-shadow: none;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
+  transition: background 150ms ease-out, border-color 150ms ease-out;
 }
 
-.bloqueo-clave:focus-within {
-  border-color: rgba(255, 255, 255, 0.55);
+.bloqueo-fila-clave:focus-within {
+  border-color: rgba(255, 255, 255, 0.6);
   background: rgba(255, 255, 255, 0.2);
 }
 
+.bloqueo-clave {
+  min-height: 46px;
+  background: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  color: white;
+  padding: 0;
+  font-size: 15px;
+}
+
 .bloqueo-clave text placeholder {
-  color: rgba(255, 255, 255, 0.6);
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.bloqueo-clave image {
+  color: rgba(255, 255, 255, 0.75);
 }
 
 .bloqueo-entrar-boton {
-  min-width: 40px;
-  min-height: 40px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: @kaze_acento;
+  border: none;
   box-shadow: none;
-  color: white;
+  outline: none;
 }
 
 .bloqueo-entrar-boton:hover {
-  background: rgba(255, 255, 255, 0.26);
+  background: mix(@kaze_acento, white, 0.15);
 }
 
 @keyframes temblar {
@@ -1460,11 +1472,14 @@ window.bloqueo-ventana.visible {
 
 .bloqueo-fila-clave.error {
   animation: temblar 420ms ease-out;
+  border-color: rgba(255, 120, 110, 0.85);
 }
 
+/* Lo de debajo (girando, error, mayúsculas) no mueve nada: tiene su sitio fijo,
+   y arriba hay un hueco igual para que el conjunto quede centrado */
 .bloqueo-estado {
-  margin-top: 14px;
-  min-height: 40px;
+  margin-top: 16px;
+  min-height: 48px;
 }
 
 .bloqueo-aviso {
@@ -1474,7 +1489,7 @@ window.bloqueo-ventana.visible {
 
 .bloqueo-mayusculas {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.9);
   background-color: rgba(0, 0, 0, 0.3);
   border-radius: 999px;
   padding: 3px 10px;

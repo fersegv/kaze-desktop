@@ -73,7 +73,7 @@ struct Interior {
     pila: gtk::Stack,
     hora: gtk::Label,
     fecha: gtk::Label,
-    hora_pequena: gtk::Label,
+    difuminado: gtk::Picture,
     clave: gtk::PasswordEntry,
     entrar: gtk::Button,
     girando: gtk::Spinner,
@@ -108,11 +108,21 @@ impl Bloqueo {
 
         let raiz = gtk::Overlay::new();
         raiz.add_css_class("bloqueo-raiz");
+        // Detrás de todo, tu fondo difuminado (sale al pedir la contraseña, como en
+        // Windows); encima, un velo oscuro para que se lea bien el texto blanco
+        let difuminado = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .can_shrink(true)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        difuminado.add_css_class("bloqueo-difuminado");
+        raiz.set_child(Some(&difuminado));
         let velo = gtk::Box::new(gtk::Orientation::Vertical, 0);
         velo.add_css_class("bloqueo-velo");
         velo.set_hexpand(true);
         velo.set_vexpand(true);
-        raiz.set_child(Some(&velo));
+        raiz.add_overlay(&velo);
 
         // ── Reposo: la hora y la fecha ──
         let hora = gtk::Label::new(None);
@@ -133,19 +143,23 @@ impl Bloqueo {
         caja_reposo.append(&reposo);
         caja_reposo.append(&pista);
 
-        // ── Entrar: tu foto, tu nombre y la contraseña ──
+        // ── Entrar: tu foto, tu nombre y la contraseña, justo en el centro ──
         let entrar_caja = gtk::Box::new(gtk::Orientation::Vertical, 0);
         entrar_caja.set_halign(gtk::Align::Center);
         entrar_caja.set_valign(gtk::Align::Center);
         entrar_caja.add_css_class("bloqueo-entrar");
-        let hora_pequena = gtk::Label::new(None);
-        hora_pequena.add_css_class("bloqueo-hora-pequena");
-        entrar_caja.append(&hora_pequena);
-        entrar_caja.append(&avatar());
+        // (un hueco arriba igual al de los avisos de abajo: así lo que se ve queda centrado)
+        let hueco = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        hueco.add_css_class("bloqueo-estado");
+        entrar_caja.append(&hueco);
+        let foto = avatar();
+        foto.set_halign(gtk::Align::Center);
+        entrar_caja.append(&foto);
         let nombre = gtk::Label::new(Some(&nombre_completo()));
         nombre.add_css_class("bloqueo-nombre");
         entrar_caja.append(&nombre);
 
+        // La contraseña, con la flecha dentro de la misma caja
         let clave = gtk::PasswordEntry::builder()
             .placeholder_text("Contraseña")
             .show_peek_icon(true)
@@ -158,8 +172,10 @@ impl Bloqueo {
             .valign(gtk::Align::Center)
             .build();
         entrar.add_css_class("bloqueo-entrar-boton");
-        let fila_clave = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        entrar.add_css_class("sobre-acento");
+        let fila_clave = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         fila_clave.add_css_class("bloqueo-fila-clave");
+        fila_clave.set_halign(gtk::Align::Center);
         fila_clave.append(&clave);
         fila_clave.append(&entrar);
         entrar_caja.append(&fila_clave);
@@ -174,6 +190,7 @@ impl Bloqueo {
         aviso.set_justify(gtk::Justification::Center);
         let mayusculas = gtk::Label::new(Some("Bloq Mayús está activado"));
         mayusculas.add_css_class("bloqueo-mayusculas");
+        mayusculas.set_halign(gtk::Align::Center);
         mayusculas.set_visible(false);
         let estado = gtk::Box::new(gtk::Orientation::Vertical, 6);
         estado.add_css_class("bloqueo-estado");
@@ -181,14 +198,18 @@ impl Bloqueo {
         estado.append(&aviso);
         estado.append(&mayusculas);
         entrar_caja.append(&estado);
+
         let volver = gtk::Label::new(Some("Esc para volver"));
         volver.add_css_class("bloqueo-pista");
-        volver.set_vexpand(true);
         volver.set_valign(gtk::Align::End);
-        let caja_entrar = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        entrar_caja.set_vexpand(true);
-        caja_entrar.append(&entrar_caja);
-        caja_entrar.append(&volver);
+        volver.set_halign(gtk::Align::Center);
+        let caja_entrar = gtk::Overlay::new();
+        let lleno = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        lleno.set_hexpand(true);
+        lleno.set_vexpand(true);
+        caja_entrar.set_child(Some(&lleno));
+        caja_entrar.add_overlay(&entrar_caja);
+        caja_entrar.add_overlay(&volver);
 
         let pila = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
@@ -235,7 +256,7 @@ impl Bloqueo {
                 pila,
                 hora,
                 fecha,
-                hora_pequena,
+                difuminado,
                 clave,
                 entrar,
                 girando,
@@ -388,6 +409,7 @@ impl Bloqueo {
         self.i.raiz.remove_css_class("entrando");
         self.pintar_hora();
         self.pintar_pendientes();
+        self.i.difuminado.set_paintable(fondo_difuminado().as_ref());
         self.i.ventana.present();
         let ventana = self.i.ventana.clone();
         glib::timeout_add_local_once(Duration::from_millis(16), move || ventana.add_css_class("visible"));
@@ -416,7 +438,6 @@ impl Bloqueo {
         let Ok(ahora) = glib::DateTime::now_local() else { return };
         let hora = ahora.format("%H:%M").map(|t| t.to_string()).unwrap_or_default();
         self.i.hora.set_label(&hora);
-        self.i.hora_pequena.set_label(&hora);
         let (ano, mes, dia) = (ahora.year(), ahora.month() as u32, ahora.day_of_month() as u32);
         let fecha = crate::widgets::fecha_larga(ano, mes, dia);
         let mut letras = fecha.chars();
@@ -519,6 +540,32 @@ impl Bloqueo {
     }
 }
 
+/// Tu fondo de pantalla, muy difuminado (como el cristal esmerilado de Windows).
+/// Se encoge muchísimo y se vuelve a agrandar: así sale borroso y no cuesta nada.
+fn fondo_difuminado() -> Option<gdk::Texture> {
+    use gtk::gdk_pixbuf::{InterpType, Pixbuf};
+    let eleccion: kaze_ipc::Fondo = std::fs::read_to_string(kaze_ui::sistema::carpeta_config().join("fondo.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let imagen = match eleccion {
+        kaze_ipc::Fondo::Kaze => {
+            let bytes = glib::Bytes::from_static(crate::personalizar::mini_kaze_bytes(kaze_ui::tema::actual()));
+            Pixbuf::from_stream(&gio::MemoryInputStream::from_bytes(&bytes), gio::Cancellable::NONE).ok()?
+        }
+        kaze_ipc::Fondo::Imagen { ruta } => Pixbuf::from_file_at_scale(ruta, 320, -1, true).ok()?,
+        // Un color liso no hace falta difuminarlo
+        kaze_ipc::Fondo::Color { .. } => return None,
+    };
+    let alto = |ancho: i32| (imagen.height() * ancho / imagen.width().max(1)).max(1);
+    let pequena = imagen.scale_simple(24, alto(24), InterpType::Hyper)?;
+    let mediana = pequena.scale_simple(96, alto(96), InterpType::Bilinear)?;
+    let pequena = mediana.scale_simple(48, alto(48), InterpType::Bilinear)?;
+    let final_ = pequena.scale_simple(192, alto(192), InterpType::Bilinear)?;
+    #[allow(deprecated)]
+    Some(gdk::Texture::for_pixbuf(&final_))
+}
+
 /// Tu nombre (el completo si lo hay).
 fn nombre_completo() -> String {
     let real = glib::real_name().to_string_lossy().to_string();
@@ -540,7 +587,7 @@ fn avatar() -> gtk::Widget {
     marco.add_css_class("bloqueo-avatar");
     marco.set_overflow(gtk::Overflow::Hidden);
     marco.set_halign(gtk::Align::Center);
-    marco.set_size_request(112, 112);
+    marco.set_size_request(128, 128);
     let inicial = nombre_completo().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     let letra = gtk::Label::new(Some(&inicial));
     letra.add_css_class("bloqueo-inicial");

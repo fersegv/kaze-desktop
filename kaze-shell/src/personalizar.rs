@@ -38,11 +38,15 @@ const MINI_KAZE_CLARO: &[u8] = include_bytes!("../recursos/fondo-claro-mini.jpg"
 
 /// La miniatura del fondo de Kaze que toca con el tema elegido.
 fn mini_kaze(tema: Tema) -> Option<gdk::Texture> {
-    let bytes = match tema {
+    gdk::Texture::from_bytes(&glib::Bytes::from_static(mini_kaze_bytes(tema))).ok()
+}
+
+/// La miniatura del fondo de Kaze (JPG), para quien la quiera (la pantalla de bloqueo).
+pub(crate) fn mini_kaze_bytes(tema: Tema) -> &'static [u8] {
+    match tema {
         Tema::Oscuro => MINI_KAZE,
         Tema::Claro => MINI_KAZE_CLARO,
-    };
-    gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()
+    }
 }
 /// Segundos para confirmar una resolución nueva.
 const SEGUNDOS_CONFIRMAR: u32 = 15;
