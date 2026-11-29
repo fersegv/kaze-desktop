@@ -61,6 +61,7 @@ impl XdgShellHandler for Kaze {
         if let Some(ventana) = ventana {
             self.space.unmap_elem(&ventana);
             self.antes_completa.retain(|(v, _)| v != &ventana);
+            self.olvidar_barra(&ventana);
         }
         // El teclado pasa a la ventana que queda arriba
         let siguiente = self.space.elements().rev().find(|v| !v.es_suelta()).cloned();
@@ -308,5 +309,64 @@ impl Kaze {
         popup.with_pending_state(|state| {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
+    }
+}
+
+// Barras de título: las apps que lo saben pedir (protocolo xdg-decoration) se las
+// dejan a Kaze, así todas se ven iguales (ver decoracion.rs).
+
+use smithay::{
+    reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as ModoBarra,
+    wayland::shell::xdg::decoration::XdgDecorationHandler,
+};
+
+/// Apps que dibujan su propia barra con pestañas: si piden la suya, se la dejamos
+/// (como en Windows, donde Chrome o VS Code dibujan su barra).
+const CON_BARRA_PROPIA: &[&str] = &["chrome", "chromium", "brave", "edge", "vivaldi", "opera", "code", "codium", "firefox", "zen"];
+
+fn app_de(toplevel: &ToplevelSurface) -> String {
+    smithay::wayland::compositor::with_states(toplevel.wl_surface(), |estados| {
+        estados
+            .data_map
+            .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+            .and_then(|d| d.lock().ok().and_then(|d| d.app_id.clone()))
+            .unwrap_or_default()
+            .to_lowercase()
+    })
+}
+
+fn poner_modo(toplevel: &ToplevelSurface, modo: ModoBarra) {
+    toplevel.with_pending_state(|estado| estado.decoration_mode = Some(modo));
+    if toplevel.is_initial_configure_sent() {
+        toplevel.send_pending_configure();
+    }
+}
+
+impl XdgDecorationHandler for Kaze {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        // De serie, la barra la pone Kaze
+        poner_modo(&toplevel, ModoBarra::ServerSide);
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, modo: ModoBarra) {
+        let app = app_de(&toplevel);
+        let modo = if modo == ModoBarra::ClientSide && CON_BARRA_PROPIA.iter().any(|a| app.contains(a)) {
+            ModoBarra::ClientSide
+        } else {
+            ModoBarra::ServerSide
+        };
+        poner_modo(&toplevel, modo);
+        self.pedir_fotograma();
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        poner_modo(&toplevel, ModoBarra::ServerSide);
+        self.pedir_fotograma();
+    }
+
+    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
+        // La app vuelve a dibujar su barra
+        toplevel.with_pending_state(|estado| estado.decoration_mode = Some(ModoBarra::ClientSide));
+        self.pedir_fotograma();
     }
 }

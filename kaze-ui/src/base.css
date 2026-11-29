@@ -41,6 +41,41 @@ window.kaze-app {
   filter: none;
 }
 
+/* Botones de ventana estilo Mac: tres círculos de colores; el símbolo sale al pasar */
+.kaze-controles-mac {
+  margin: 0 6px 0 2px;
+}
+
+.kaze-mac {
+  min-width: 12px;
+  min-height: 12px;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  border-radius: 999px;
+}
+
+.kaze-mac.cerrar {
+  background: #ff5f57;
+}
+
+.kaze-mac.minimizar {
+  background: #febc2e;
+}
+
+.kaze-mac.maximizar {
+  background: #28c840;
+}
+
+.kaze-mac .icono-kaze {
+  opacity: 0;
+  filter: invert(1) brightness(0.3);
+}
+
+.kaze-controles-mac:hover .kaze-mac .icono-kaze {
+  opacity: 0.8;
+}
+
 .kaze-boton-icono {
   background: transparent;
   border: none;

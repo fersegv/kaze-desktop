@@ -12,6 +12,7 @@ mod arrastre;
 mod atajos;
 mod cierre;
 mod cursor;
+mod decoracion;
 mod foco;
 mod fondo;
 mod gpu;

@@ -11,32 +11,43 @@ window.barra {
 .barra-fondo {
   background-color: @kaze_barra;
   border-top: 1px solid alpha(@kaze_texto, 0.07);
-  padding: 0 10px;
-  min-height: 48px;
+  padding: 0 8px;
 }
 
-.boton-inicio {
+/* El botón de inicio y los de las apps son iguales: mismo tamaño, misma forma, el
+   icono centrado. Así el logo queda a la misma altura que los iconos. */
+.boton-barra {
   background: transparent;
   border: none;
   box-shadow: none;
-  border-radius: 8px;
-  padding: 6px;
-  min-width: 36px;
-  min-height: 36px;
+  border-radius: 6px;
+  padding: 0;
+  min-width: 40px;
+  min-height: 40px;
   transition: background-color 150ms ease-out;
 }
 
-.boton-inicio:hover {
-  background-color: alpha(@kaze_texto, 0.10);
+.barra-pequena .boton-barra {
+  min-width: 34px;
+  min-height: 34px;
 }
 
-.boton-inicio:active {
-  background-color: alpha(@kaze_texto, 0.06);
+.barra-grande .boton-barra {
+  min-width: 48px;
+  min-height: 48px;
+}
+
+.boton-barra:hover {
+  background-color: alpha(@kaze_texto, 0.09);
+}
+
+.boton-barra:active {
+  background-color: alpha(@kaze_texto, 0.05);
 }
 
 .reloj {
   padding: 4px 10px;
-  border-radius: 8px;
+  border-radius: 6px;
   transition: background-color 150ms ease-out;
 }
 
@@ -55,39 +66,28 @@ window.barra {
   font-size: 11px;
 }
 
-/* Apps abiertas en la barra */
-.app {
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  border-radius: 8px;
-  padding: 4px 8px 2px 8px;
-  min-width: 36px;
-  min-height: 38px;
-  transition: background-color 150ms ease-out;
-}
-
-.app:hover {
-  background-color: alpha(@kaze_texto, 0.10);
-}
-
 .app.activa {
-  background-color: alpha(@kaze_texto, 0.08);
+  background-color: alpha(@kaze_texto, 0.07);
 }
 
-/* La rayita de debajo: pequeña si está abierta, larga y del color de énfasis si es la activa */
+.app.activa:hover {
+  background-color: alpha(@kaze_texto, 0.11);
+}
+
+/* La rayita de debajo: pequeña si está abierta, larga y del color de énfasis si es
+   la activa. Va superpuesta al fondo del botón: no empuja el icono hacia arriba. */
 .indicador {
   min-width: 6px;
   min-height: 3px;
-  margin-top: 3px;
+  margin-bottom: 2px;
   border-radius: 2px;
-  background-color: alpha(@kaze_texto, 0.40);
+  background-color: alpha(@kaze_texto, 0.45);
   transition: min-width 200ms ease-out, background-color 200ms ease-out;
 }
 
 .app.activa .indicador {
   min-width: 16px;
-  background-color: @kaze_texto;
+  background-color: @kaze_acento;
 }
 
 .app.minimizada .indicador {
@@ -674,4 +674,19 @@ window.centro-ventana {
 
 .ajustes-tarjeta + .ajustes-tarjeta {
   margin-top: 6px;
+}
+
+/* Colores de énfasis (Configuración → Colores) */
+.muestra-acento {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 2px;
+  border-radius: 999px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.muestra-acento:hover {
+  background-color: alpha(@kaze_texto, 0.08);
 }

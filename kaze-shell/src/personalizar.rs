@@ -9,6 +9,12 @@
 //!   15 segundos, vuelve a la anterior (por si la pantalla se queda en negro). En modo
 //!   desarrollo, también pantalla completa.
 //! - Ratón y touchpad: velocidad, tocar para hacer clic, desplazamiento natural…
+//! - Barra de tareas: iconos en el centro o a la izquierda, tamaño, segundos en el reloj.
+//! - Ventanas: barras de título que pone Kaze (botones como Windows o Mac, alto,
+//!   título centrado) y sombras.
+//!
+//! Todo lo de apariencia se guarda en `~/.config/kaze/apariencia.json` y se aplica al
+//! momento en todas partes (la shell, las apps de Kaze y el compositor).
 
 use std::{
     cell::{Cell, RefCell},
@@ -17,7 +23,10 @@ use std::{
 };
 
 use gtk::{gdk, glib, prelude::*};
-use kaze_ipc::{Entrada, Fondo, InfoPantalla, Modo, Orden};
+use kaze_ipc::{
+    Acento, AlineacionBarra, AltoTitulo, Apariencia, BotonesVentana, Entrada, Fondo, InfoPantalla, Modo, Orden,
+    TamanoBarra,
+};
 
 use kaze_ui::{miniaturas, sistema, tema::Tema};
 
@@ -62,6 +71,8 @@ pub enum Pagina {
     Colores,
     Pantalla,
     Raton,
+    Barra,
+    Ventanas,
 }
 
 #[derive(Clone)]
@@ -157,6 +168,8 @@ impl Personalizar {
             Pagina::Colores => "colores",
             Pagina::Pantalla => "pantalla",
             Pagina::Raton => "raton",
+            Pagina::Barra => "barra",
+            Pagina::Ventanas => "ventanas",
         });
         for (cual, boton) in &partes.lateral {
             if *cual == pagina {
@@ -250,7 +263,20 @@ impl Personalizar {
             temas.push((tema, tarjeta));
         }
         pagina_colores.append(&fila_temas);
+        pagina_colores.append(&subtitulo("Color de énfasis"));
+        let explicacion_acento = gtk::Label::new(Some(
+            "Botones activos, selecciones, interruptores y la rayita de la ventana activa.",
+        ));
+        explicacion_acento.add_css_class("ajustes-nota");
+        explicacion_acento.set_xalign(0.0);
+        explicacion_acento.set_margin_bottom(10);
+        pagina_colores.append(&explicacion_acento);
+        pagina_colores.append(&fila_acentos());
         pila.add_named(&desplazable(&pagina_colores), Some("colores"));
+
+        // Páginas Barra de tareas y Ventanas
+        pila.add_named(&desplazable(&pagina_barra()), Some("barra"));
+        pila.add_named(&desplazable(&pagina_ventanas()), Some("ventanas"));
 
         // Página Pantalla
         let resolucion = gtk::Label::new(None);
@@ -346,6 +372,8 @@ impl Personalizar {
             (Pagina::Colores, "Colores", "tema"),
             (Pagina::Pantalla, "Pantalla", "pantalla"),
             (Pagina::Raton, "Ratón y touchpad", "raton"),
+            (Pagina::Barra, "Barra de tareas", "barra_tareas"),
+            (Pagina::Ventanas, "Ventanas", "ventana"),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             fila.append(&kaze_ui::iconos::imagen(icono, 16));
@@ -853,6 +881,215 @@ impl Personalizar {
         partes.nota_ventana.set_visible(info.en_ventana);
         self.i.pintando.set(false);
     }
+}
+
+// ───────────── Barra de tareas, ventanas y color de énfasis ─────────────
+
+/// La página de la barra de tareas.
+fn pagina_barra() -> gtk::Box {
+    let pagina = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    pagina.add_css_class("ajustes-pagina");
+    pagina.append(&titulo("Barra de tareas"));
+    pagina.append(&subtitulo("Aspecto"));
+    pagina.append(&fila_eleccion(
+        "Alineación",
+        "Dónde van el botón de inicio y las apps abiertas.",
+        vec![(AlineacionBarra::Centro, "Centro"), (AlineacionBarra::Izquierda, "Izquierda")],
+        |a| a.barra.alineacion,
+        |a, v| a.barra.alineacion = v,
+    ));
+    pagina.append(&fila_eleccion(
+        "Tamaño",
+        "El alto de la barra y lo grandes que se ven los iconos.",
+        vec![
+            (TamanoBarra::Pequena, "Pequeña"),
+            (TamanoBarra::Normal, "Normal"),
+            (TamanoBarra::Grande, "Grande"),
+        ],
+        |a| a.barra.tamano,
+        |a, v| a.barra.tamano = v,
+    ));
+    pagina.append(&subtitulo("Reloj"));
+    pagina.append(&fila_interruptor_apariencia(
+        "Mostrar los segundos",
+        "El reloj de la barra enseña también los segundos.",
+        |a| a.barra.segundos,
+        |a, v| a.barra.segundos = v,
+    ));
+    pagina
+}
+
+/// La página de las ventanas: barras de título que pone Kaze y sombras.
+fn pagina_ventanas() -> gtk::Box {
+    let pagina = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    pagina.add_css_class("ajustes-pagina");
+    pagina.append(&titulo("Ventanas"));
+    let nota = gtk::Label::new(Some(
+        "Kaze pone su propia barra de título a las apps que no traen una bonita (Spotify, \
+         Discord, las de KDE, las antiguas de X11…), y también a las apps de Kaze. Las que \
+         dibujan la suya con pestañas (Chrome, Firefox, VS Code) se quedan con la suya.",
+    ));
+    nota.add_css_class("ajustes-nota");
+    nota.set_wrap(true);
+    nota.set_xalign(0.0);
+    nota.set_margin_bottom(10);
+    pagina.append(&nota);
+    pagina.append(&subtitulo("Barra de título"));
+    pagina.append(&fila_eleccion(
+        "Botones",
+        "Minimizar, maximizar y cerrar.",
+        vec![
+            (BotonesVentana::Windows, "A la derecha (Windows)"),
+            (BotonesVentana::Mac, "Círculos a la izquierda (Mac)"),
+        ],
+        |a| a.ventanas.botones,
+        |a, v| a.ventanas.botones = v,
+    ));
+    pagina.append(&fila_eleccion(
+        "Alto",
+        "Lo alta que es la barra de título.",
+        vec![
+            (AltoTitulo::Compacta, "Compacta"),
+            (AltoTitulo::Normal, "Normal"),
+            (AltoTitulo::Grande, "Grande"),
+        ],
+        |a| a.ventanas.alto,
+        |a, v| a.ventanas.alto = v,
+    ));
+    pagina.append(&fila_interruptor_apariencia(
+        "Título centrado",
+        "El nombre de la ventana en el centro de la barra, en lugar de a la izquierda.",
+        |a| a.ventanas.titulo_centrado,
+        |a, v| a.ventanas.titulo_centrado = v,
+    ));
+    pagina.append(&subtitulo("Efectos"));
+    pagina.append(&fila_interruptor_apariencia(
+        "Sombras",
+        "Una sombra suave alrededor de las ventanas, para distinguirlas mejor.",
+        |a| a.ventanas.sombras,
+        |a, v| a.ventanas.sombras = v,
+    ));
+    pagina
+}
+
+/// Una tarjeta con un nombre, una explicación y varias opciones (la elegida, resaltada).
+/// Cada clic se guarda al momento; y si la opción cambia desde otro sitio, se resalta sola.
+fn fila_eleccion<T: Copy + PartialEq + 'static>(
+    nombre: &str,
+    detalle: &str,
+    opciones: Vec<(T, &str)>,
+    leer: fn(&Apariencia) -> T,
+    poner: fn(&mut Apariencia, T),
+) -> gtk::Box {
+    let fila = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    fila.add_css_class("ajustes-tarjeta");
+    let nombre_etiqueta = gtk::Label::new(Some(nombre));
+    nombre_etiqueta.set_halign(gtk::Align::Start);
+    let explicacion = gtk::Label::new(Some(detalle));
+    explicacion.add_css_class("ajustes-nota");
+    explicacion.set_halign(gtk::Align::Start);
+    explicacion.set_wrap(true);
+    explicacion.set_xalign(0.0);
+    let botones = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    botones.add_css_class("ajustes-opciones");
+    let mut lista = Vec::new();
+    for (valor, texto) in opciones {
+        let boton = gtk::Button::with_label(texto);
+        boton.add_css_class("ajustes-opcion");
+        boton.connect_clicked(move |_| kaze_ui::tema::cambiar(|a| poner(a, valor)));
+        botones.append(&boton);
+        lista.push((valor, boton));
+    }
+    let resaltar = move |apariencia: &Apariencia| {
+        let elegida = leer(apariencia);
+        for (valor, boton) in &lista {
+            if *valor == elegida {
+                boton.add_css_class("elegida");
+            } else {
+                boton.remove_css_class("elegida");
+            }
+        }
+    };
+    resaltar(&kaze_ui::tema::apariencia_actual());
+    kaze_ui::tema::al_cambiar_apariencia(resaltar);
+    fila.append(&nombre_etiqueta);
+    fila.append(&explicacion);
+    fila.append(&botones);
+    fila
+}
+
+/// Como `fila_interruptor`, pero guardando en la apariencia.
+fn fila_interruptor_apariencia(
+    nombre: &str,
+    detalle: &str,
+    leer: fn(&Apariencia) -> bool,
+    poner: fn(&mut Apariencia, bool),
+) -> gtk::Box {
+    let (fila, interruptor) = fila_interruptor(nombre, detalle, leer(&kaze_ui::tema::apariencia_actual()));
+    interruptor.connect_active_notify(move |interruptor| {
+        let activo = interruptor.is_active();
+        if leer(&kaze_ui::tema::apariencia_actual()) != activo {
+            kaze_ui::tema::cambiar(|a| poner(a, activo));
+        }
+    });
+    let debil = interruptor.downgrade();
+    kaze_ui::tema::al_cambiar_apariencia(move |apariencia| {
+        if let Some(interruptor) = debil.upgrade()
+            && interruptor.is_active() != leer(apariencia)
+        {
+            interruptor.set_active(leer(apariencia));
+        }
+    });
+    fila
+}
+
+/// Los colores de énfasis: un círculo de cada, con un anillo en el elegido.
+fn fila_acentos() -> gtk::Box {
+    let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let mut muestras = Vec::new();
+    for acento in Acento::TODOS {
+        let dibujo = gtk::DrawingArea::new();
+        dibujo.set_content_width(34);
+        dibujo.set_content_height(34);
+        let elegido = Rc::new(Cell::new(false));
+        let elegido_dibujo = elegido.clone();
+        dibujo.set_draw_func(move |_, cairo, ancho, alto| {
+            let tema = kaze_ui::tema::actual();
+            let (r, g, b) = acento.rgb(tema);
+            let (cx, cy) = (ancho as f64 / 2.0, alto as f64 / 2.0);
+            cairo.set_source_rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0);
+            cairo.arc(cx, cy, 11.0, 0.0, std::f64::consts::TAU);
+            let _ = cairo.fill();
+            if elegido_dibujo.get() {
+                // Un anillo alrededor y una marca blanca/negra en el centro
+                cairo.set_line_width(2.0);
+                cairo.arc(cx, cy, 15.5, 0.0, std::f64::consts::TAU);
+                let _ = cairo.stroke();
+                let (tr, tg, tb) = Acento::rgb_texto(tema);
+                cairo.set_source_rgb(tr as f64 / 255.0, tg as f64 / 255.0, tb as f64 / 255.0);
+                cairo.set_line_width(2.0);
+                cairo.move_to(cx - 4.5, cy + 0.5);
+                cairo.line_to(cx - 1.0, cy + 4.0);
+                cairo.line_to(cx + 5.0, cy - 3.5);
+                let _ = cairo.stroke();
+            }
+        });
+        let boton = gtk::Button::builder().child(&dibujo).tooltip_text(acento.nombre()).build();
+        boton.add_css_class("muestra-acento");
+        boton.connect_clicked(move |_| kaze_ui::tema::cambiar(|a| a.acento = acento));
+        fila.append(&boton);
+        muestras.push((acento, elegido, dibujo));
+    }
+    let marcar = move |apariencia: &Apariencia| {
+        for (acento, elegido, dibujo) in &muestras {
+            elegido.set(*acento == apariencia.acento);
+            // También al cambiar de tema: los colores son otros
+            dibujo.queue_draw();
+        }
+    };
+    marcar(&kaze_ui::tema::apariencia_actual());
+    kaze_ui::tema::al_cambiar_apariencia(marcar);
+    fila
 }
 
 // ───────────── Piezas ─────────────

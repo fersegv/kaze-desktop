@@ -293,6 +293,14 @@ def chevron(d):
 @icono
 def reiniciar(d):
     actualizar(d)
+@icono
+def barra_tareas(d):
+    caja(d,2.5,4,21.5,20,2.5); linea(d,[(3,15.5),(21,15.5)])
+    for x in (9,12,15): d.ellipse(p(x-0.9,16.9)+p(x+0.9,18.7),fill=C)
+@icono
+def ventana(d):
+    caja(d,2.5,4,21.5,20,2.5); linea(d,[(3,8.5),(21,8.5)])
+    linea(d,[(16.5,6.2),(18.5,6.2)])
 
 out=os.path.join(os.path.dirname(os.path.abspath(__file__)),"iconos")
 for n,f in iconos.items():

@@ -397,6 +397,8 @@ impl Explorador {
         let cabecera = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         cabecera.add_css_class("archivos-cabecera");
         let navegacion = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        // Botones de ventana estilo Mac (si se eligen en Configuración → Ventanas)
+        cabecera.append(&kaze_ui::ventana::controles_mac(&i.ventana));
         navegacion.append(&i.atras);
         navegacion.append(&i.adelante);
         navegacion.append(&i.arriba);

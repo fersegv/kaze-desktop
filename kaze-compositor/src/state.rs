@@ -83,6 +83,9 @@ pub struct Kaze {
     pub entrada: kaze_ipc::Entrada,
     /// La sesión real: tarjeta gráfica, pantallas, teclado y ratón (ver sesion.rs)
     pub sesion: Option<crate::sesion::Sesion>,
+    /// Barras de título que pinta Kaze (y sus sombras)
+    pub decoraciones: crate::decoracion::Decoraciones,
+    pub xdg_decoration_state: smithay::wayland::shell::xdg::decoration::XdgDecorationState,
     /// Gestor de ventanas X11 (XWayland), cuando ya está en marcha
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
@@ -123,6 +126,8 @@ impl Kaze {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         // Para asociar cada ventana X11 con su superficie Wayland
         let xwayland_shell_state = smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
+        // Para que las apps dejen a Kaze ponerles la barra de título
+        let xdg_decoration_state = smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(&dh);
 
         // Data device is responsible for clipboard and drag-and-drop
         let data_device_state = DataDeviceState::new::<Self>(&dh);
@@ -199,6 +204,8 @@ impl Kaze {
             escalas_state,
             entrada: crate::sesion::entrada_guardada(),
             backend: None,
+            decoraciones: crate::decoracion::Decoraciones::nuevas(),
+            xdg_decoration_state,
             xwm: None,
             xwayland_shell_state,
             antes_completa: Vec::new(),
@@ -315,11 +322,16 @@ impl Kaze {
                     .map(|(s, p)| (s, (p + location).to_f64()))
             })
         };
-        en_capa(Layer::Overlay)
-            .or_else(|| en_capa(Layer::Top))
-            .or_else(en_ventana)
-            .or_else(|| en_capa(Layer::Bottom))
-            .or_else(|| en_capa(Layer::Background))
+        // Encima de una barra de título de Kaze no hay ninguna app
+        let sobre_barra = || self.decoracion_en(pos).is_some();
+        en_capa(Layer::Overlay).or_else(|| en_capa(Layer::Top)).or_else(|| {
+            if sobre_barra() {
+                return None;
+            }
+            en_ventana()
+                .or_else(|| en_capa(Layer::Bottom))
+                .or_else(|| en_capa(Layer::Background))
+        })
     }
 }
 

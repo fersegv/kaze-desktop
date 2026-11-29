@@ -233,6 +233,7 @@ impl XwmHandler for Kaze {
         let ventana = self.en_pantalla(&x11);
         if let Some(ventana) = ventana {
             self.space.unmap_elem(&ventana);
+            self.olvidar_barra(&ventana);
         }
         self.ipc.minimizadas.retain(|(v, _)| v.x11_surface() != Some(&x11));
         self.antes_completa.retain(|(v, _)| v.x11_surface() != Some(&x11));

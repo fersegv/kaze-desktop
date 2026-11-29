@@ -308,6 +308,8 @@ impl Kaze {
     /// Maximiza una ventana o la pega a media pantalla.
     pub fn colocar_ventana(&mut self, ventana: &Window, colocacion: Colocacion) {
         let Some(destino) = self.zona_de(colocacion) else { return };
+        // Si Kaze le pone barra de título, la barra también tiene que caber
+        let destino = self.zona_contenido(ventana, destino);
         if ventana.es_suelta() {
             return;
         }

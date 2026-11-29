@@ -13,6 +13,8 @@ kaze-ipc = { version = "0.1.0", path = "../kaze-ipc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
 xcursor = "0.3.3"
+# Para escribir los títulos en las barras de las ventanas
+fontdue = "0.9"
 
 [dependencies.smithay]
 git = "https://github.com/Smithay/smithay"

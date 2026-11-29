@@ -11,16 +11,16 @@ mod ipc;
 mod menu;
 mod personalizar;
 
+use std::{cell::RefCell, rc::Rc};
+
 use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use kaze_ipc::{Evento, InfoVentana, Orden};
+use kaze_ipc::{AlineacionBarra, Barra, Evento, InfoVentana, Orden, TamanoBarra};
 
 /// Logo de Kaze para el botón de inicio.
 const LOGO: &[u8] = include_bytes!("../recursos/logo.png");
 /// El aspecto de la barra (CSS, como en una web).
 const ESTILO: &str = include_str!("estilo.css");
-/// Alto de la barra de tareas, en píxeles.
-const ALTO_BARRA: i32 = 48;
 
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder().application_id("os.kaze.Shell").build();
@@ -46,9 +46,14 @@ fn construir_barra(app: &gtk::Application) {
     // El escritorio (iconos y click derecho), debajo de las ventanas
     let _escritorio = escritorio::Escritorio::nuevo(app, menu_contextual(app), personalizar.clone());
 
-    // Al cambiar entre claro y oscuro, el compositor también (fondo de Kaze, Alt+Tab)
-    let canal_tema = canal.clone();
-    kaze_ui::tema::al_cambiar(move |tema| canal_tema.enviar(&Orden::CambiarTema { tema }));
+    // Al cambiar la apariencia (aquí o desde Configuración), el compositor también:
+    // fondo de Kaze, Alt+Tab, barras de título, sombras…
+    let canal_apariencia = canal.clone();
+    kaze_ui::tema::al_cambiar_apariencia(move |apariencia| {
+        canal_apariencia.enviar(&Orden::CambiarApariencia { apariencia: apariencia.clone() })
+    });
+    // Y al arrancar, por si el compositor no la tiene al día
+    canal.enviar(&Orden::CambiarApariencia { apariencia: kaze_ui::tema::apariencia_actual() });
 
     let ventana = gtk::ApplicationWindow::new(app);
     ventana.add_css_class("barra");
@@ -61,14 +66,13 @@ fn construir_barra(app: &gtk::Application) {
     ventana.set_anchor(Edge::Right, true);
     ventana.set_anchor(Edge::Bottom, true);
     ventana.auto_exclusive_zone_enable();
-    ventana.set_default_size(-1, ALTO_BARRA);
 
-    // Tres zonas: izquierda (libre de momento), centro (inicio y apps),
-    // derecha (red, sonido y batería, que abren el centro de control; y el reloj)
+    // Tres zonas: izquierda (vacía, o las apps si se eligen a la izquierda), centro
+    // (inicio y apps), derecha (red, sonido y batería, que abren el centro de
+    // control; y el reloj)
     let barra = gtk::CenterBox::new();
     barra.add_css_class("barra-fondo");
-    let (zona, apps) = zona_central(&menu);
-    barra.set_center_widget(Some(&zona));
+    let tareas = Tareas::nuevas(&menu, canal.clone());
     let derecha = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     derecha.set_valign(gtk::Align::Center);
     derecha.append(&centro.bandeja());
@@ -76,13 +80,20 @@ fn construir_barra(app: &gtk::Application) {
     barra.set_end_widget(Some(&derecha));
 
     ventana.set_child(Some(&barra));
+    // Alineación y tamaño elegidos en Configuración (y cada vez que cambien)
+    let poner = {
+        let (ventana, barra, tareas) = (ventana.clone(), barra.clone(), tareas.clone());
+        move |opciones: &Barra| colocar_barra(&ventana, &barra, &tareas, opciones)
+    };
+    poner(&kaze_ui::tema::apariencia_actual().barra);
+    kaze_ui::tema::al_cambiar_apariencia(move |apariencia| poner(&apariencia.barra));
     ventana.present();
 
     // Lo que nos cuenta el compositor
     glib::spawn_future_local(async move {
         while let Ok(evento) = eventos.recv().await {
             match evento {
-                Evento::Ventanas { lista } => pintar_apps(&apps, &lista, &canal),
+                Evento::Ventanas { lista } => tareas.pintar(lista),
                 Evento::AlternarMenu => menu.alternar(),
                 Evento::CerrarMenu => {
                     menu.cerrar();
@@ -110,49 +121,120 @@ fn menu_contextual(app: &gtk::Application) -> kaze_ui::menu_contextual::MenuCont
     kaze_ui::menu_contextual::MenuContextual::en_ventana(&ventana)
 }
 
-/// El centro de la barra: botón de inicio y las apps abiertas.
-fn zona_central(menu: &menu::Menu) -> (gtk::Box, gtk::Box) {
-    let zona = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-
-    let logo = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)).ok();
-    let imagen = gtk::Image::builder().pixel_size(24).build();
-    imagen.add_css_class("logo-kaze");
-    if let Some(logo) = &logo {
-        imagen.set_paintable(Some(logo));
+/// Coloca la barra según las opciones: apps en el centro o a la izquierda, y tamaño.
+fn colocar_barra(ventana: &gtk::ApplicationWindow, barra: &gtk::CenterBox, tareas: &Tareas, opciones: &Barra) {
+    // Sacamos la zona de donde esté y la ponemos donde toca
+    if barra.center_widget().as_ref() == Some(tareas.zona.upcast_ref()) {
+        barra.set_center_widget(gtk::Widget::NONE);
     }
-    let inicio = gtk::Button::builder().child(&imagen).tooltip_text("Inicio").build();
-    inicio.add_css_class("boton-inicio");
-    let menu = menu.clone();
-    inicio.connect_clicked(move |_| menu.alternar());
-    zona.append(&inicio);
+    if barra.start_widget().as_ref() == Some(tareas.zona.upcast_ref()) {
+        barra.set_start_widget(gtk::Widget::NONE);
+    }
+    match opciones.alineacion {
+        AlineacionBarra::Centro => barra.set_center_widget(Some(&tareas.zona)),
+        AlineacionBarra::Izquierda => barra.set_start_widget(Some(&tareas.zona)),
+    }
+    for (tamano, clase) in [
+        (TamanoBarra::Pequena, "barra-pequena"),
+        (TamanoBarra::Normal, "barra-normal"),
+        (TamanoBarra::Grande, "barra-grande"),
+    ] {
+        if tamano == opciones.tamano {
+            ventana.add_css_class(clase);
+        } else {
+            ventana.remove_css_class(clase);
+        }
+    }
+    ventana.set_default_size(-1, opciones.tamano.alto());
+    barra.set_size_request(-1, opciones.tamano.alto());
+    tareas.cambiar_tamano(opciones.tamano.icono());
+}
 
-    // Las apps abiertas: se rehacen cada vez que el compositor nos cuenta algo nuevo
-    let apps = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    zona.append(&apps);
-    (zona, apps)
+/// El botón de inicio y las apps abiertas.
+#[derive(Clone)]
+struct Tareas {
+    zona: gtk::Box,
+    logo: gtk::Image,
+    apps: gtk::Box,
+    canal: ipc::Canal,
+    lista: Rc<RefCell<Vec<InfoVentana>>>,
+    tamano: Rc<std::cell::Cell<i32>>,
+}
+
+impl Tareas {
+    fn nuevas(menu: &menu::Menu, canal: ipc::Canal) -> Self {
+        let zona = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        zona.set_valign(gtk::Align::Center);
+
+        let logo = gdk::Texture::from_bytes(&glib::Bytes::from_static(LOGO)).ok();
+        let imagen = gtk::Image::builder().pixel_size(24).build();
+        imagen.add_css_class("logo-kaze");
+        if let Some(logo) = &logo {
+            imagen.set_paintable(Some(logo));
+        }
+        // Mismo tamaño y misma forma que los botones de las apps: así todo queda
+        // alineado (el logo a la misma altura que los iconos)
+        let inicio = gtk::Button::builder().child(&imagen).tooltip_text("Inicio").build();
+        inicio.add_css_class("boton-barra");
+        inicio.add_css_class("boton-inicio");
+        let menu = menu.clone();
+        inicio.connect_clicked(move |_| menu.alternar());
+        zona.append(&inicio);
+
+        // Las apps abiertas: se rehacen cada vez que el compositor nos cuenta algo nuevo
+        let apps = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        zona.append(&apps);
+        Tareas {
+            zona,
+            logo: imagen,
+            apps,
+            canal,
+            lista: Rc::new(RefCell::new(Vec::new())),
+            tamano: Rc::new(std::cell::Cell::new(24)),
+        }
+    }
+
+    fn cambiar_tamano(&self, tamano: i32) {
+        self.logo.set_pixel_size(tamano);
+        if self.tamano.replace(tamano) != tamano {
+            let lista = self.lista.borrow().clone();
+            self.pintar(lista);
+        }
+    }
+
+    fn pintar(&self, lista: Vec<InfoVentana>) {
+        pintar_apps(&self.apps, &lista, &self.canal, self.tamano.get());
+        self.lista.replace(lista);
+    }
 }
 
 /// Un botón por ventana abierta, con su icono y la rayita de debajo.
-fn pintar_apps(apps: &gtk::Box, lista: &[InfoVentana], canal: &ipc::Canal) {
+fn pintar_apps(apps: &gtk::Box, lista: &[InfoVentana], canal: &ipc::Canal, tamano: i32) {
     while let Some(hijo) = apps.first_child() {
         apps.remove(&hijo);
     }
     for ventana in lista {
-        let contenido = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let icono = match ventana.app_id.as_str() {
             // Nuestras propias ventanas llevan nuestros iconos
-            "os.kaze.Archivos" | "kaze-archivos" => kaze_ui::iconos::imagen_app("archivos", 24),
-            "os.kaze.Shell" | "kaze-shell" => kaze_ui::iconos::imagen_app("configuracion", 24),
-            _ => menu::icono(&nombre_icono(&ventana.app_id), 24),
+            "os.kaze.Archivos" | "kaze-archivos" => kaze_ui::iconos::imagen_app("archivos", tamano),
+            "os.kaze.Shell" | "kaze-shell" => kaze_ui::iconos::imagen_app("configuracion", tamano),
+            _ => menu::icono(&nombre_icono(&ventana.app_id), tamano),
         };
+        icono.set_halign(gtk::Align::Center);
+        icono.set_valign(gtk::Align::Center);
+        // La rayita va superpuesta abajo del todo: el icono queda centrado, a la
+        // misma altura que el logo de inicio (como en Windows 11)
         let indicador = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         indicador.add_css_class("indicador");
         indicador.set_halign(gtk::Align::Center);
-        contenido.append(&icono);
-        contenido.append(&indicador);
+        indicador.set_valign(gtk::Align::End);
+        let contenido = gtk::Overlay::new();
+        contenido.set_child(Some(&icono));
+        contenido.add_overlay(&indicador);
 
         let titulo = if ventana.titulo.is_empty() { &ventana.app_id } else { &ventana.titulo };
         let boton = gtk::Button::builder().child(&contenido).tooltip_text(titulo.as_str()).build();
+        boton.add_css_class("boton-barra");
         boton.add_css_class("app");
         if ventana.activa {
             boton.add_css_class("activa");
@@ -206,7 +288,8 @@ fn reloj() -> gtk::Box {
 
     let actualizar = move || {
         if let Ok(ahora) = glib::DateTime::now_local() {
-            hora.set_text(&ahora.format("%H:%M").map(|t| t.to_string()).unwrap_or_default());
+            let formato = if kaze_ui::tema::apariencia_actual().barra.segundos { "%H:%M:%S" } else { "%H:%M" };
+            hora.set_text(&ahora.format(formato).map(|t| t.to_string()).unwrap_or_default());
             fecha.set_text(&ahora.format("%d/%m/%Y").map(|t| t.to_string()).unwrap_or_default());
         }
     };

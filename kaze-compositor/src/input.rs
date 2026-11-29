@@ -58,6 +58,7 @@ impl Kaze {
                     },
                 );
                 puntero.frame(self);
+                self.mover_sobre_barras(pos);
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 let Some(output) = self.space.outputs().next() else { return };
@@ -82,6 +83,7 @@ impl Kaze {
                     },
                 );
                 pointer.frame(self);
+                self.mover_sobre_barras(pos);
             }
             InputEvent::PointerButton { event, .. } => {
                 let pointer = self.seat.get_pointer().unwrap();
@@ -125,6 +127,31 @@ impl Kaze {
                         desencajada: false,
                     };
                     pointer.set_grab(self, grab, serial, smithay::input::pointer::Focus::Clear);
+                    pointer.frame(self);
+                    return;
+                }
+
+                // Las barras de título que pone Kaze: botones, arrastrar, doble clic
+                let en_barra = if button_state == ButtonState::Pressed {
+                    !pointer.is_grabbed()
+                        && !self.sobre_capa_superior(pointer.current_location())
+                        && self.pulsar_barra(pointer.current_location(), true, button)
+                } else {
+                    self.pulsar_barra(pointer.current_location(), false, button)
+                };
+                if en_barra {
+                    if button_state == ButtonState::Pressed && self.teclado_en_capa() {
+                        self.enviar_evento(&kaze_ipc::Evento::CerrarMenu);
+                    }
+                    pointer.button(
+                        self,
+                        &ButtonEvent {
+                            button,
+                            state: button_state,
+                            serial,
+                            time: event.time(),
+                        },
+                    );
                     pointer.frame(self);
                     return;
                 }

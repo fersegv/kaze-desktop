@@ -165,6 +165,13 @@ impl Kaze {
             Orden::CambiarEscala { escala } => self.cambiar_escala(escala),
             Orden::CambiarEntrada { entrada } => self.cambiar_entrada(entrada),
             Orden::CambiarTema { tema } => self.cambiar_tema(tema),
+            Orden::CambiarApariencia { apariencia } => {
+                // Barras de título y sombras (y el tema, por si ha cambiado también)
+                if self.decoraciones.cambiar(&apariencia) {
+                    self.pedir_fotograma();
+                }
+                self.cambiar_tema(apariencia.tema);
+            }
             Orden::CerrarVentana { id } => {
                 if let Some(ventana) = self.buscar_ventana(id) {
                     ventana.cerrar();

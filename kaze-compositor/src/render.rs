@@ -39,6 +39,8 @@ smithay::backend::renderer::element::render_elements! {
     Capa=WaylandSurfaceRenderElement<GlesRenderer>,
     Cursor=MemoryRenderBufferRenderElement<GlesRenderer>,
     Repintar=smithay::backend::renderer::element::solid::SolidColorRenderElement,
+    Barra=RescaleRenderElement<MemoryRenderBufferRenderElement<GlesRenderer>>,
+    Sombra=RescaleRenderElement<smithay::backend::renderer::gles::element::PixelShaderElement>,
 }
 
 /// Color de reserva si el fondo no se pudiera cargar (gris casi negro).
@@ -91,12 +93,14 @@ impl Kaze {
             let Some(zona) = self.salida_en(raton).and_then(|s| self.space.output_geometry(&s)) else {
                 continue;
             };
-            let tamano = ventana.geometry().size;
+            // Con su barra de título, si se la pone Kaze
+            let alto_barra = self.alto_barra(&ventana);
+            let tamano = ventana.geometry().size + smithay::utils::Size::from((0, alto_barra));
             let otras = (self.space.elements().count() as i32 - 1).max(0);
             let desplazamiento = (otras % 8) * 32;
             let centrada: Point<i32, Logical> = (
                 zona.loc.x + ((zona.size.w - tamano.w) / 2).max(0) + desplazamiento,
-                zona.loc.y + ((zona.size.h - tamano.h) / 2).max(0) + desplazamiento,
+                zona.loc.y + ((zona.size.h - tamano.h) / 2).max(0) + desplazamiento + alto_barra,
             )
                 .into();
             self.space.map_element(ventana.clone(), centrada, true);
@@ -163,8 +167,12 @@ impl Kaze {
             };
             let Some(posicion) = self.space.element_location(&ventana) else { continue };
             let geometria = ventana.geometry();
-            // Solo las que se ven en esta pantalla
-            let caja = Rectangle::new(posicion, geometria.size);
+            // Solo las que se ven en esta pantalla (con su barra de título, si lleva)
+            let alto_barra = self.alto_barra(&ventana);
+            let caja = Rectangle::new(
+                posicion - Point::from((0, alto_barra)),
+                geometria.size + smithay::utils::Size::from((0, alto_barra)),
+            );
             if !caja.overlaps(zona) {
                 continue;
             }
@@ -174,9 +182,9 @@ impl Kaze {
             let opacidad = estado.opacidad * opacidad_arrastre;
             let escala_ventana = estado.escala * escala_arrastre;
 
-            // Las ventanas crecen desde su centro
+            // Las ventanas crecen desde su centro (contando su barra de título)
             let local = posicion - zona.loc;
-            let centro = (local + Point::from((geometria.size.w / 2, geometria.size.h / 2)))
+            let centro = (local + Point::from((geometria.size.w / 2, (geometria.size.h - alto_barra) / 2)))
                 .to_physical_precise_round(escala);
             let donde_pintar = (local - geometria.loc).to_physical_precise_round(escala);
 
@@ -185,6 +193,16 @@ impl Kaze {
             destino.extend(superficies.into_iter().map(|superficie| {
                 KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, centro, escala_ventana))
             }));
+            // Su barra de título (si se la pone Kaze) y, detrás de todo, su sombra
+            let (barra, sombra) =
+                self.elementos_decoracion(renderer, &ventana, local, escala, centro, escala_ventana, opacidad);
+            let destino = if ventana.a_pantalla_completa() && ventanas_normales.is_empty() {
+                &mut completa
+            } else {
+                &mut ventanas_normales
+            };
+            destino.extend(barra);
+            destino.extend(sombra);
 
             // Justo debajo de la ventana que arrastras: dónde va a encajar
             let es_la_arrastrada = self.arrastre.as_ref().map(|a| a.ventana == ventana).unwrap_or(false);

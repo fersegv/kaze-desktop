@@ -45,7 +45,15 @@ impl PointerGrab<Kaze> for MoveSurfaceGrab {
         }
 
         let delta = event.location - self.start_data.location;
-        let new_location = self.initial_window_location.to_f64() + delta;
+        let mut new_location = self.initial_window_location.to_f64() + delta;
+        // Que la barra de título (la que pone Kaze) no se salga por arriba: si no,
+        // no habría por dónde volver a cogerla
+        let alto_barra = data.alto_barra(&self.window) as f64;
+        if alto_barra > 0.0
+            && let Some(pantalla) = data.salida_en(event.location).and_then(|s| data.space.output_geometry(&s))
+        {
+            new_location.y = new_location.y.max(pantalla.loc.y as f64 + alto_barra);
+        }
         data.space
             .map_element(self.window.clone(), new_location.to_i32_round(), true);
         // ¿Estamos en un borde de la pantalla? (para encajar al soltar)

@@ -46,11 +46,187 @@ pub enum Tema {
     Claro,
 }
 
+/// Color de énfasis: botones activos, selecciones, interruptores, la ventana activa…
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Acento {
+    #[default]
+    Azul,
+    Morado,
+    Rosa,
+    Rojo,
+    Naranja,
+    Verde,
+    Turquesa,
+    Grafito,
+}
+
+impl Acento {
+    pub const TODOS: [Acento; 8] = [
+        Acento::Azul,
+        Acento::Morado,
+        Acento::Rosa,
+        Acento::Rojo,
+        Acento::Naranja,
+        Acento::Verde,
+        Acento::Turquesa,
+        Acento::Grafito,
+    ];
+
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Acento::Azul => "Azul",
+            Acento::Morado => "Morado",
+            Acento::Rosa => "Rosa",
+            Acento::Rojo => "Rojo",
+            Acento::Naranja => "Naranja",
+            Acento::Verde => "Verde",
+            Acento::Turquesa => "Turquesa",
+            Acento::Grafito => "Grafito",
+        }
+    }
+
+    /// El color (rojo, verde, azul) para cada modo: más intenso en claro, más suave
+    /// en oscuro, para que se lea bien sobre el fondo.
+    pub fn rgb(self, tema: Tema) -> (u8, u8, u8) {
+        let (claro, oscuro) = match self {
+            Acento::Azul => ((0x2f, 0x64, 0xd6), (0x8f, 0xb0, 0xf0)),
+            Acento::Morado => ((0x74, 0x4c, 0xd4), (0xb9, 0x9e, 0xf5)),
+            Acento::Rosa => ((0xc2, 0x3f, 0x7e), (0xf2, 0x9b, 0xc4)),
+            Acento::Rojo => ((0xc7, 0x3a, 0x3a), (0xf2, 0x9c, 0x9c)),
+            Acento::Naranja => ((0xc8, 0x62, 0x14), (0xf5, 0xb0, 0x78)),
+            Acento::Verde => ((0x2b, 0x86, 0x52), (0x8f, 0xd6, 0xa8)),
+            Acento::Turquesa => ((0x0e, 0x85, 0x8e), (0x80, 0xd3, 0xd8)),
+            Acento::Grafito => ((0x55, 0x5b, 0x66), (0xb8, 0xbe, 0xc8)),
+        };
+        match tema {
+            Tema::Claro => claro,
+            Tema::Oscuro => oscuro,
+        }
+    }
+
+    /// El texto que va encima del color de énfasis.
+    pub fn rgb_texto(tema: Tema) -> (u8, u8, u8) {
+        match tema {
+            Tema::Claro => (0xff, 0xff, 0xff),
+            Tema::Oscuro => (0x10, 0x10, 0x14),
+        }
+    }
+}
+
+/// Dónde van el botón de inicio y las apps en la barra de tareas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AlineacionBarra {
+    /// En el centro, como en Windows 11
+    #[default]
+    Centro,
+    /// A la izquierda, como en Windows 10
+    Izquierda,
+}
+
+/// Tamaño de la barra de tareas y de sus iconos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TamanoBarra {
+    Pequena,
+    #[default]
+    Normal,
+    Grande,
+}
+
+impl TamanoBarra {
+    /// Alto de la barra en píxeles
+    pub fn alto(self) -> i32 {
+        match self {
+            TamanoBarra::Pequena => 40,
+            TamanoBarra::Normal => 48,
+            TamanoBarra::Grande => 56,
+        }
+    }
+
+    /// Tamaño de los iconos
+    pub fn icono(self) -> i32 {
+        match self {
+            TamanoBarra::Pequena => 20,
+            TamanoBarra::Normal => 24,
+            TamanoBarra::Grande => 28,
+        }
+    }
+}
+
+/// La barra de tareas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Barra {
+    pub alineacion: AlineacionBarra,
+    pub tamano: TamanoBarra,
+    /// Mostrar también los segundos en el reloj
+    pub segundos: bool,
+}
+
+/// Cómo son los botones de las barras de título que dibuja Kaze.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BotonesVentana {
+    /// Minimizar, maximizar y cerrar a la derecha, cuadrados
+    #[default]
+    Windows,
+    /// Tres círculos de colores a la izquierda
+    Mac,
+}
+
+/// Alto de las barras de título que dibuja Kaze.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AltoTitulo {
+    Compacta,
+    #[default]
+    Normal,
+    Grande,
+}
+
+impl AltoTitulo {
+    pub fn pixeles(self) -> i32 {
+        match self {
+            AltoTitulo::Compacta => 32,
+            AltoTitulo::Normal => 40,
+            AltoTitulo::Grande => 46,
+        }
+    }
+}
+
+/// Las ventanas: barras de título (las de las apps que no traen la suya) y sombras.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ventanas {
+    pub botones: BotonesVentana,
+    pub alto: AltoTitulo,
+    /// Título centrado (si no, a la izquierda junto al borde)
+    pub titulo_centrado: bool,
+    /// Sombra suave alrededor de las ventanas
+    pub sombras: bool,
+}
+
+impl Default for Ventanas {
+    fn default() -> Self {
+        Ventanas {
+            botones: BotonesVentana::default(),
+            alto: AltoTitulo::default(),
+            titulo_centrado: false,
+            sombras: true,
+        }
+    }
+}
+
 /// Lo que se guarda en `~/.config/kaze/apariencia.json` (lo leen todas las partes de Kaze).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Apariencia {
     pub tema: Tema,
+    pub acento: Acento,
+    pub barra: Barra,
+    pub ventanas: Ventanas,
 }
 
 /// Una resolución de pantalla.
@@ -157,6 +333,8 @@ pub enum Orden {
     PantallaCompleta { activar: bool },
     /// Se ha cambiado entre modo claro y oscuro
     CambiarTema { tema: Tema },
+    /// Ha cambiado algo de la apariencia (color de énfasis, ventanas…); va entera
+    CambiarApariencia { apariencia: Apariencia },
     /// Cambiar la escala de la pantalla (1.0, 1.25, 1.5…)
     CambiarEscala { escala: f64 },
     /// Se han cambiado los ajustes del ratón y el touchpad (están en entrada.json)
@@ -185,6 +363,16 @@ mod pruebas {
         let linea = a_linea(&orden);
         assert_eq!(linea, "{\"orden\":\"pulsar_ventana\",\"id\":7}\n");
         assert_eq!(de_linea::<Orden>(&linea), Some(orden));
+    }
+
+    #[test]
+    fn apariencia_antigua_se_lee() {
+        // Un apariencia.json de antes (solo con el tema) sigue valiendo
+        let vieja: Apariencia = serde_json::from_str("{\"tema\":\"claro\"}").unwrap();
+        assert_eq!(vieja.tema, Tema::Claro);
+        assert_eq!(vieja.acento, Acento::Azul);
+        assert!(vieja.ventanas.sombras);
+        assert_eq!(vieja.barra.tamano.alto(), 48);
     }
 
     #[test]

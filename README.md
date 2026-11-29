@@ -165,7 +165,14 @@ Por dentro usa las herramientas de siempre de Linux: `nmcli` (red), `bluetoothct
 
 ### Modo claro y oscuro
 
-En **Configuración → Colores** (menú inicio → "Configuración", o click derecho en el escritorio → Personalizar). Cambia todo Kaze a la vez y al momento: barra, menús, escritorio, Archivos, el fondo de Kaze y el selector de Alt+Tab. Se guarda en `~/.config/kaze/apariencia.json`.
+En **Configuración → Colores** (menú inicio → "Configuración", o click derecho en el escritorio → Personalizar). Cambia todo Kaze a la vez y al momento: barra, menús, escritorio, Archivos, el fondo de Kaze y el selector de Alt+Tab. Ahí mismo eliges el **color de énfasis** (azul, morado, rosa, rojo, naranja, verde, turquesa o grafito): botones activos, selecciones, interruptores y la rayita de la ventana activa.
+
+### Personalizar la barra y las ventanas
+
+- **Configuración → Barra de tareas**: iconos centrados (como Windows 11) o a la izquierda (como Windows 10), tamaño pequeña/normal/grande y segundos en el reloj.
+- **Configuración → Ventanas**: botones a la derecha (Windows) o círculos de colores a la izquierda (Mac), alto de la barra de título, título centrado y sombras.
+
+Kaze pone **su propia barra de título** a las apps que no traen una bonita (Spotify, Discord, Steam, las de KDE, las antiguas de X11…): con el color del tema, los botones que elijas, doble clic para maximizar, clic con la rueda para cerrar y arrastrar para mover (y encajar en los bordes). Las que dibujan la suya con pestañas (Chrome, Firefox, VS Code) se quedan con la suya. Todo se guarda en `~/.config/kaze/apariencia.json` y se aplica al momento, sin reiniciar nada.
 
 ---
 
@@ -200,13 +207,14 @@ kaze-compositor/src/
 ├── gpu.rs         → las apps comparten su imagen en la GPU (dmabuf) y escalado fraccionado
 ├── ipc.rs         → el canal con la shell (ventanas, pantalla, fondo)
 ├── arrastre.rs    → arrastrar ventanas: levantar, encajar al borde y aterrizar
+├── decoracion.rs  → la barra de título que Kaze pone a las apps (botones Windows o Mac, sombra) y sus clics
 ├── xwayland.rs    → apps antiguas de X11 (Steam, juegos, Wine): ventanas, pantalla completa y portapapeles
 ├── ventana.rs     → lo que Kaze sabe hacer con cualquier ventana, sea Wayland o X11
 ├── foco.rs        → quién tiene el teclado (una superficie Wayland o una ventana X11)
 ├── handlers/      → cómo hablamos con las apps (protocolo Wayland)
 │   ├── compositor.rs → recibir lo que pintan las apps
 │   ├── capas.rs      → barras, menús y escritorio (layer-shell) y a quién va el teclado
-│   └── xdg_shell.rs  → ventanas: abrir, cerrar, maximizar, menús emergentes
+│   └── xdg_shell.rs  → ventanas: abrir, cerrar, maximizar, menús emergentes, y quién dibuja la barra de título
 └── grabs/         → arrastrar y redimensionar ventanas con el ratón
 
 kaze-shell/src/
@@ -214,7 +222,7 @@ kaze-shell/src/
 ├── menu.rs            → menú inicio con buscador
 ├── apps.rs            → lector de apps instaladas (.desktop), apps de Kaze y buscador
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
-├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro), pantalla (escala y resolución), ratón y touchpad
+├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas y ventanas
 ├── centro/mod.rs      → el centro de control: mosaicos, volumen, brillo, listas de wifi/bluetooth/sonido, apagar
 ├── centro/servicios.rs → cómo se habla con el wifi, bluetooth, sonido, brillo, batería…
 ├── ipc.rs             → conexión con el compositor
@@ -230,12 +238,12 @@ kaze-archivos/src/
 └── estilo.css         → el diseño de Archivos
 
 kaze-ui/
-├── src/tema.rs        → modo claro/oscuro: lo vigila y lo aplica al momento
+├── src/tema.rs        → la apariencia (claro/oscuro, énfasis, barra, ventanas): la vigila y la aplica al momento
 ├── src/oscuro.css     → los colores del modo oscuro (claro.css: los del claro)
 ├── src/base.css       → estilos comunes: botones, diálogos, menú de click derecho…
 ├── src/menu_contextual.rs → el menú de click derecho (en la shell o dentro de una ventana)
 ├── src/dialogo.rs     → "Cambiar nombre", "¿Eliminar para siempre?", "Propiedades"…
-├── src/ventana.rs     → nuestra barra de título con minimizar, maximizar y cerrar
+├── src/ventana.rs     → nuestra barra de título con minimizar, maximizar y cerrar (estilo Windows o Mac)
 ├── src/archivos.rs    → crear, renombrar, copiar, mover y papelera
 ├── src/portapapeles.rs → copiar/cortar/pegar archivos entre todas las partes de Kaze
 ├── src/miniaturas.rs  → miniaturas de fotos en otro hilo
@@ -271,6 +279,7 @@ kaze-ui/
 - [ ] **6d. Juegos y apps X11**: ~~XWayland~~ (hecho), bloquear el ratón en juegos, compartir pantalla (portal)
 - [x] **7a. Kaze Archivos**: explorador propio con lateral, ruta con migas, buscador, vistas de iconos y lista (ordenable por columnas), miniaturas, copiar/cortar/pegar, arrastrar y soltar, renombrar, papelera con restaurar, comprimir y extraer, propiedades (`kaze-archivos`)
 - [x] **7b. Configuración**: fondo de pantalla, **modo claro y oscuro** para todo Kaze, y pantalla (`personalizar.rs`, `kaze-ui/src/tema.rs`)
+- [x] **7d. Personalización**: color de énfasis, barra de tareas (alineación, tamaño, segundos) y **barras de título propias de Kaze** para las apps que no traen una bonita, con botones estilo Windows o Mac (`decoracion.rs`)
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, bienvenida, visor de fotos, editor de texto
 - [ ] **8. Instalador Kaze y primer arranque**
 
