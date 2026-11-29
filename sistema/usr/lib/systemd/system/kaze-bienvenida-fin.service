@@ -1,0 +1,8 @@
+[Unit]
+Description=Bienvenida de Kaze: pasar tus ajustes a tu cuenta y volver al inicio de sesión
+Documentation=https://github.com/fersegv/kaze-desktop
+ConditionPathExists=!/var/lib/kaze/bienvenida-terminada
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kaze-bienvenida-fin

@@ -144,14 +144,20 @@ impl Kaze {
         let mut seat_state = SeatState::new();
         let mut seat: Seat<Self> = seat_state.new_wl_seat(&dh, "winit");
 
-        // Teclado: el del sistema (o español). Se puede cambiar con la variable KAZE_TECLADO (ej: "us", "es,us").
+        // Teclado: el del sistema (o español). Se puede cambiar con la variable KAZE_TECLADO
+        // (ej: "us", "es,us", "es:cat" para una variante). La Bienvenida lo cambia al momento.
         // 200 = ms antes de que una tecla mantenida empiece a repetirse; 25 = repeticiones por segundo.
-        let distribucion = std::env::var("KAZE_TECLADO")
+        let (distribucion, variante) = std::env::var("KAZE_TECLADO")
             .ok()
+            .map(|valor| match valor.split_once(':') {
+                Some((d, v)) => (d.to_string(), v.to_string()),
+                None => (valor, String::new()),
+            })
             .or_else(distribucion_del_sistema)
-            .unwrap_or_else(|| "es".to_string());
+            .unwrap_or_else(|| ("es".to_string(), String::new()));
         let teclado = smithay::input::keyboard::XkbConfig {
             layout: &distribucion,
+            variant: &variante,
             ..Default::default()
         };
         seat.add_keyboard(teclado, 200, 25).unwrap();
@@ -350,12 +356,49 @@ impl Kaze {
 }
 
 /// La distribución de teclado elegida en el sistema (la que pone `localectl`), si hay.
-fn distribucion_del_sistema() -> Option<String> {
+fn distribucion_del_sistema() -> Option<(String, String)> {
     let texto = std::fs::read_to_string("/etc/X11/xorg.conf.d/00-keyboard.conf").ok()?;
-    let linea = texto.lines().find(|l| l.contains("XkbLayout"))?;
-    // Option "XkbLayout" "es"  → es
-    let valor = linea.split('"').nth(3)?.trim();
-    (!valor.is_empty()).then(|| valor.to_string())
+    leer_teclado_xorg(&texto)
+}
+
+/// Option "XkbLayout" "es" y Option "XkbVariant" "cat" → ("es", "cat")
+fn leer_teclado_xorg(texto: &str) -> Option<(String, String)> {
+    let valor = |clave: &str| {
+        texto
+            .lines()
+            .find(|l| l.contains(clave))
+            .and_then(|l| l.split('"').nth(3))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    let distribucion = valor("XkbLayout");
+    (!distribucion.is_empty()).then(|| (distribucion, valor("XkbVariant")))
+}
+
+impl Kaze {
+    /// Otra distribución de teclado, al momento (sin cerrar las apps).
+    pub fn cambiar_teclado(&mut self, distribucion: &str, variante: &str) {
+        let Some(teclado) = self.seat.get_keyboard() else { return };
+        let config = smithay::input::keyboard::XkbConfig {
+            layout: distribucion,
+            variant: variante,
+            ..Default::default()
+        };
+        if teclado.set_xkb_config(self, config).is_err() {
+            eprintln!("Kaze: no conozco el teclado «{distribucion}» («{variante}»)");
+        }
+    }
+}
+
+#[cfg(test)]
+mod pruebas_teclado {
+    #[test]
+    fn lee_distribucion_y_variante() {
+        let texto = "Section \"InputClass\"\n    Option \"XkbLayout\" \"es\"\n    Option \"XkbVariant\" \"cat\"\nEndSection\n";
+        assert_eq!(super::leer_teclado_xorg(texto), Some(("es".into(), "cat".into())));
+        assert_eq!(super::leer_teclado_xorg("Option \"XkbLayout\" \"us\""), Some(("us".into(), String::new())));
+        assert_eq!(super::leer_teclado_xorg(""), None);
+    }
 }
 
 /// Data associated with a wayland client that connects to Kaze.

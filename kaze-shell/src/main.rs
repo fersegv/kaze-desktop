@@ -7,6 +7,7 @@
 mod apps;
 mod autoarranque;
 mod avisos;
+mod bienvenida;
 mod bloqueo;
 mod captura;
 mod centro;
@@ -21,7 +22,7 @@ mod widgets;
 
 use std::{cell::RefCell, rc::Rc};
 
-use gtk::{gdk, glib, prelude::*};
+use gtk::{gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use kaze_ipc::{AlineacionBarra, Barra, Evento, InfoVentana, Orden, TamanoBarra};
 
@@ -30,12 +31,62 @@ const LOGO: &[u8] = include_bytes!("../recursos/logo.png");
 /// El aspecto de la barra (CSS, como en una web).
 const ESTILO: &str = include_str!("estilo.css");
 
+thread_local! {
+    /// `kaze-shell --bienvenida` sin otra shell abierta: abrirla en cuanto arranque
+    static BIENVENIDA_AL_ARRANCAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder().application_id("os.kaze.Shell").build();
+    app.add_main_option(
+        "bienvenida",
+        glib::Char::from(b'b'),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Abrir la Bienvenida de Kaze en modo prueba (no toca tu cuenta ni el sistema)",
+        None,
+    );
+    app.connect_handle_local_options(|app, opciones| {
+        if opciones.contains("bienvenida") {
+            // Si ya hay una shell, se lo pedimos a ella
+            if app.register(gio::Cancellable::NONE).is_ok() && app.is_remote() {
+                app.activate_action("bienvenida", None);
+                return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+            }
+            BIENVENIDA_AL_ARRANCAR.with(|b| b.set(true));
+        }
+        std::ops::ControlFlow::Continue(())
+    });
     // Estilos comunes de Kaze + los de la shell, siguiendo el modo claro u oscuro
     app.connect_startup(|_| kaze_ui::tema::iniciar(ESTILO));
-    app.connect_activate(construir_barra);
+    app.connect_activate(|app| {
+        if bienvenida::en_configuracion() {
+            solo_bienvenida(app);
+        } else {
+            construir_barra(app);
+        }
+    });
     app.run()
+}
+
+/// El primer arranque: solo la Bienvenida (sin barra, sin menú, sin bloqueo).
+fn solo_bienvenida(app: &gtk::Application) {
+    let (canal, eventos) = ipc::conectar();
+    // Lo que se elija de apariencia (tema, fondo de Kaze claro u oscuro) también en el compositor
+    let canal_apariencia = canal.clone();
+    kaze_ui::tema::al_cambiar_apariencia(move |apariencia| {
+        canal_apariencia.enviar(&Orden::CambiarApariencia { apariencia: apariencia.clone() })
+    });
+    canal.enviar(&Orden::CambiarApariencia { apariencia: kaze_ui::tema::apariencia_actual() });
+    // Aquí no hay contraseña con la que desbloquear
+    canal.enviar(&Orden::AjustesBloqueo { minutos: None });
+    let bienvenida = bienvenida::Bienvenida::nueva(app, canal, bienvenida::Modo::Configuracion, None);
+    bienvenida.abrir();
+    // Lo que cuente el compositor no nos hace falta (pero hay que leerlo)
+    glib::spawn_future_local(async move {
+        let _bienvenida = bienvenida;
+        while eventos.recv().await.is_ok() {}
+    });
 }
 
 fn construir_barra(app: &gtk::Application) {
@@ -76,6 +127,32 @@ fn construir_barra(app: &gtk::Application) {
     }
     // Las apps que se abren solas al entrar (una vez por sesión)
     autoarranque::arrancar_si_toca();
+    // La privacidad elegida (ubicación) donde la miran los portales
+    bienvenida::sistema::aplicar_privacidad();
+    // La Bienvenida en modo prueba: desde Configuración o con `kaze-shell --bienvenida`
+    {
+        let (app_accion, canal, avisos) = (app.clone(), canal.clone(), avisos.clone());
+        let abierta: Rc<RefCell<Option<bienvenida::Bienvenida>>> = Rc::default();
+        let accion = gio::SimpleAction::new("bienvenida", None);
+        accion.connect_activate(move |_, _| {
+            let mut abierta = abierta.borrow_mut();
+            if !abierta.as_ref().is_some_and(|b| b.abierta()) {
+                *abierta = Some(bienvenida::Bienvenida::nueva(
+                    &app_accion,
+                    canal.clone(),
+                    bienvenida::Modo::Prueba,
+                    Some(avisos.clone()),
+                ));
+            }
+            if let Some(bienvenida) = abierta.as_ref() {
+                bienvenida.abrir();
+            }
+        });
+        app.add_action(&accion);
+        if BIENVENIDA_AL_ARRANCAR.with(|b| b.replace(false)) {
+            app.activate_action("bienvenida", None);
+        }
+    }
     // El escritorio (iconos y click derecho), debajo de las ventanas
     let _escritorio = escritorio::Escritorio::nuevo(app, menu_contextual(app), personalizar.clone());
 

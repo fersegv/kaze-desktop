@@ -192,6 +192,7 @@ impl Kaze {
             }
             Orden::InhibirInactividad { activo } => self.energia.inhibida = activo,
             Orden::Despertar => self.hay_actividad(),
+            Orden::CambiarTeclado { distribucion, variante } => self.cambiar_teclado(&distribucion, &variante),
         }
     }
 

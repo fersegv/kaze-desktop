@@ -1,0 +1,37 @@
+// Bienvenida de Kaze: mientras se configura el equipo por primera vez, la cuenta
+// temporal "kaze-bienvenida" puede crear tu cuenta y poner el idioma, el teclado,
+// la hora, el nombre del equipo y la wifi sin pedir contraseña (no tiene).
+//
+// Solo desde la sesión de la pantalla (local y activa), y solo hasta que termina:
+// en cuanto existe /var/lib/kaze/bienvenida-terminada ya no puede nada.
+polkit.addRule(function (accion, sujeto) {
+  if (sujeto.user !== "kaze-bienvenida" || !sujeto.local || !sujeto.active) {
+    return polkit.Result.NOT_HANDLED;
+  }
+  try {
+    polkit.spawn(["/usr/bin/test", "!", "-e", "/var/lib/kaze/bienvenida-terminada"]);
+  } catch (terminada) {
+    return polkit.Result.NOT_HANDLED;
+  }
+  var permitidas = [
+    "org.freedesktop.accounts.user-administration",
+    "org.freedesktop.locale1.set-locale",
+    "org.freedesktop.locale1.set-keyboard",
+    "org.freedesktop.timedate1.set-timezone",
+    "org.freedesktop.timedate1.set-ntp",
+    "org.freedesktop.hostname1.set-static-hostname",
+    "org.freedesktop.hostname1.set-hostname",
+    "org.freedesktop.hostname1.set-machine-info"
+  ];
+  if (permitidas.indexOf(accion.id) >= 0 || accion.id.indexOf("org.freedesktop.NetworkManager.") === 0) {
+    return polkit.Result.YES;
+  }
+  if (
+    accion.id === "org.freedesktop.systemd1.manage-units" &&
+    accion.lookup("unit") === "kaze-bienvenida-fin.service" &&
+    accion.lookup("verb") === "start"
+  ) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

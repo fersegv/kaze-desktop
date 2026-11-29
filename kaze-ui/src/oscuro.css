@@ -18,3 +18,8 @@
 .sobre-acento .icono-kaze {
   filter: invert(0.94);
 }
+
+/* Iconos siempre blancos (sobre una foto o un color oscuro: la Bienvenida…) */
+.icono-blanco .icono-kaze {
+  filter: none;
+}

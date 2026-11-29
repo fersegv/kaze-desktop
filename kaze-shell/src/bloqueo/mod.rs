@@ -541,20 +541,24 @@ impl Bloqueo {
 }
 
 /// Tu fondo de pantalla, muy difuminado (como el cristal esmerilado de Windows).
-/// Se encoge muchísimo y se vuelve a agrandar: así sale borroso y no cuesta nada.
-fn fondo_difuminado() -> Option<gdk::Texture> {
-    use gtk::gdk_pixbuf::{InterpType, Pixbuf};
+pub(crate) fn fondo_difuminado() -> Option<gdk::Texture> {
     let eleccion: kaze_ipc::Fondo = std::fs::read_to_string(kaze_ui::sistema::carpeta_config().join("fondo.json"))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let imagen = match eleccion {
+    difuminar(&eleccion)
+}
+
+/// Un fondo, muy difuminado. Se encoge muchísimo y se vuelve a agrandar: así sale
+/// borroso y no cuesta nada. Un color liso no hace falta difuminarlo (`None`).
+pub(crate) fn difuminar(fondo: &kaze_ipc::Fondo) -> Option<gdk::Texture> {
+    use gtk::gdk_pixbuf::{InterpType, Pixbuf};
+    let imagen = match fondo {
         kaze_ipc::Fondo::Kaze => {
             let bytes = glib::Bytes::from_static(crate::personalizar::mini_kaze_bytes(kaze_ui::tema::actual()));
             Pixbuf::from_stream(&gio::MemoryInputStream::from_bytes(&bytes), gio::Cancellable::NONE).ok()?
         }
         kaze_ipc::Fondo::Imagen { ruta } => Pixbuf::from_file_at_scale(ruta, 320, -1, true).ok()?,
-        // Un color liso no hace falta difuminarlo
         kaze_ipc::Fondo::Color { .. } => return None,
     };
     let alto = |ancho: i32| (imagen.height() * ancho / imagen.width().max(1)).max(1);

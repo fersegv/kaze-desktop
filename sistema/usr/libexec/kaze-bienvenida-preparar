@@ -1,0 +1,58 @@
+#!/usr/bin/bash
+# Bienvenida de Kaze: prepara el primer arranque (lo arranca systemd antes de la
+# pantalla de inicio de sesión).
+#
+# Si el equipo aún no tiene ninguna cuenta de persona, hace que entre solo la
+# cuenta temporal "kaze-bienvenida", que enseña la Bienvenida (idioma, región,
+# teclado, red, tu cuenta…). Si ya hay alguien (por ejemplo, lo ha creado el
+# instalador), apunta que no hace falta y no vuelve a mirar.
+#
+# Para volver a verla en un equipo ya configurado (pruebas):
+#   sudo /usr/libexec/kaze-bienvenida-preparar --forzar && sudo systemctl restart display-manager
+set -u
+
+terminada=/var/lib/kaze/bienvenida-terminada
+autologin=/etc/sddm.conf.d/kaze-bienvenida.conf
+casa=/var/lib/kaze-bienvenida
+
+forzar=0
+[ "${1:-}" = "--forzar" ] && forzar=1
+mkdir -p /var/lib/kaze
+[ "$forzar" -eq 1 ] && rm -f "$terminada"
+
+if [ -e "$terminada" ]; then
+  rm -f "$autologin"
+  exit 0
+fi
+
+# ¿Hay ya alguna cuenta de persona (UID 1000–59999)?
+if [ "$forzar" -eq 0 ] && getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { hay = 1 } END { exit !hay }'; then
+  echo "Bienvenida de Kaze: ya hay cuentas en este equipo, no hace falta"
+  touch "$terminada"
+  rm -f "$autologin"
+  exit 0
+fi
+
+# La cuenta temporal (la crea systemd-sysusers; por si acaso, otra vez)
+if ! getent passwd kaze-bienvenida >/dev/null; then
+  systemd-sysusers /usr/lib/sysusers.d/kaze-bienvenida.conf
+fi
+if ! getent passwd kaze-bienvenida >/dev/null; then
+  echo "Bienvenida de Kaze: no existe la cuenta kaze-bienvenida" >&2
+  exit 1
+fi
+
+# Empieza siempre de cero (por si quedó algo de una vez anterior)
+install -d -o kaze-bienvenida -g kaze-bienvenida -m 0700 "$casa"
+rm -rf "$casa/.config" "$casa/.local" "$casa/.cache"
+
+mkdir -p /etc/sddm.conf.d
+cat >"$autologin" <<'FIN'
+# Bienvenida de Kaze: el primer arranque entra solo para configurar el equipo.
+# Se borra al terminar (kaze-bienvenida-fin).
+[Autologin]
+User=kaze-bienvenida
+Session=kaze.desktop
+Relogin=false
+FIN
+echo "Bienvenida de Kaze: preparada"

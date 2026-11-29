@@ -34,3 +34,13 @@
 .bloqueo-ventana .icono-kaze {
   filter: none;
 }
+
+/* Iconos siempre blancos (sobre una foto o un color oscuro: la Bienvenida…) */
+.icono-blanco .icono-kaze {
+  filter: none;
+}
+
+/* Avisos de la Bienvenida: rojo oscuro, que se lea sobre blanco */
+.bienvenida-aviso {
+  color: @kaze_peligro;
+}

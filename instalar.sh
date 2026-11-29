@@ -14,12 +14,17 @@ for programa in kaze-compositor kaze-shell kaze-archivos kaze-portal; do
   install -Dm755 "$compilado/$programa" "$destino/usr/bin/$programa"
 done
 
-# Todo lo de sistema/ (archivos de texto e iconos: 644; carpetas: 755)
+# Todo lo de sistema/ (archivos de texto e iconos: 644; programas de
+# usr/libexec: 755; carpetas: 755)
 (cd sistema && find . -type d) | while read -r carpeta; do
   install -d -m755 "$destino/$carpeta"
 done
 (cd sistema && find . -type f) | while read -r archivo; do
-  install -Dm644 "sistema/$archivo" "$destino/$archivo"
+  case "$archivo" in
+    ./usr/libexec/*) permisos=755 ;;
+    *) permisos=644 ;;
+  esac
+  install -Dm"$permisos" "sistema/$archivo" "$destino/$archivo"
 done
 
 echo "Kaze instalado en $destino"

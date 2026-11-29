@@ -1749,3 +1749,299 @@ window.permiso-ventana.visible {
   border-radius: 8px;
   color: @kaze_texto;
 }
+
+/* ───────────── Bienvenida de Kaze (primer arranque) ───────────── */
+
+window.bienvenida {
+  background: black;
+}
+
+.bienvenida-velo {
+  background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5));
+}
+
+.bienvenida-tarjeta {
+  background-color: alpha(@kaze_superficie, 0.94);
+  color: @kaze_texto;
+  border-radius: 18px;
+  border: 1px solid alpha(@kaze_texto, 0.10);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+}
+
+/* Hola */
+.bienvenida-hola {
+  padding: 40px;
+}
+
+.bienvenida-logo {
+  margin-bottom: 18px;
+}
+
+.bienvenida-saludos {
+  min-height: 96px;
+}
+
+.bienvenida-saludo {
+  font-size: 68px;
+  font-weight: 300;
+  letter-spacing: -1px;
+}
+
+.bienvenida-subtitulo {
+  font-size: 22px;
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.bienvenida-hola .bienvenida-texto {
+  margin-top: 8px;
+  margin-bottom: 30px;
+}
+
+.bienvenida-empezar {
+  padding: 10px 44px;
+  font-size: 15px;
+  border-radius: 8px;
+}
+
+/* Pasos: lado izquierdo */
+.bienvenida-lado {
+  padding: 48px 34px 48px 48px;
+}
+
+.bienvenida-circulo {
+  border-radius: 999px;
+  background-image: radial-gradient(circle at 30% 25%, alpha(@kaze_acento, 0.95), alpha(@kaze_acento, 0.55));
+  box-shadow: 0 10px 34px alpha(@kaze_acento, 0.35);
+  margin-bottom: 8px;
+}
+
+.bienvenida-titulo {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+
+.bienvenida-texto {
+  font-size: 14px;
+  color: alpha(@kaze_texto, 0.72);
+}
+
+/* Pasos: lado derecho */
+.bienvenida-derecha {
+  padding: 30px 34px 26px 22px;
+}
+
+.bienvenida-progreso {
+  margin-bottom: 20px;
+  font-size: 11px;
+  color: alpha(@kaze_texto, 0.45);
+}
+
+.bienvenida-raya {
+  min-height: 4px;
+  border-radius: 2px;
+  background-color: alpha(@kaze_texto, 0.10);
+  transition: background-color 300ms ease-out;
+}
+
+.bienvenida-progreso .hecho .bienvenida-raya {
+  background-color: alpha(@kaze_acento, 0.55);
+}
+
+.bienvenida-progreso .actual .bienvenida-raya {
+  background-color: @kaze_acento;
+}
+
+.bienvenida-progreso .actual label {
+  color: @kaze_texto;
+  font-weight: 600;
+}
+
+.bienvenida-pagina {
+  padding: 2px 4px;
+}
+
+.bienvenida-h2 {
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 12px;
+  margin-bottom: 2px;
+}
+
+.bienvenida-abajo {
+  margin-top: 18px;
+}
+
+.bienvenida-boton {
+  min-width: 96px;
+  padding: 8px 18px;
+}
+
+.bienvenida-boton:disabled {
+  opacity: 0.4;
+}
+
+.bienvenida-aviso {
+  color: #ff8a80;
+  font-size: 12px;
+}
+
+.bienvenida-lista {
+  background: transparent;
+  margin-right: 12px;
+}
+
+.bienvenida-lista > row {
+  border-radius: 8px;
+  padding: 9px 14px;
+  margin: 1px 0;
+  background: alpha(@kaze_texto, 0.03);
+  transition: background-color 120ms ease-out;
+}
+
+.bienvenida-lista > row:hover {
+  background: alpha(@kaze_texto, 0.08);
+}
+
+.bienvenida-lista > row.elegida {
+  background: alpha(@kaze_acento, 0.18);
+  box-shadow: inset 3px 0 0 @kaze_acento;
+}
+
+.bienvenida-buscar,
+.bienvenida-campo {
+  min-height: 36px;
+  border-radius: 8px;
+}
+
+.bienvenida-ahora {
+  font-size: 13px;
+  color: alpha(@kaze_texto, 0.7);
+  margin-top: 2px;
+  font-feature-settings: "tnum";
+}
+
+.bienvenida-cinta {
+  background: alpha(@kaze_acento, 0.16);
+  border: 1px solid alpha(@kaze_acento, 0.35);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.bienvenida-inicial {
+  font-size: 26px;
+  font-weight: 600;
+  color: @kaze_texto_acento;
+}
+
+.bienvenida-fuerza block.filled {
+  background-color: @kaze_acento;
+}
+
+.bienvenida-compromiso {
+  margin-top: 8px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: alpha(@kaze_acento, 0.10);
+  border: 1px solid alpha(@kaze_acento, 0.25);
+}
+
+.bienvenida-icono-boton {
+  min-width: 34px;
+  min-height: 34px;
+}
+
+/* Apps */
+.bienvenida-app {
+  background: alpha(@kaze_texto, 0.04);
+  border: 1px solid alpha(@kaze_texto, 0.07);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: none;
+  color: @kaze_texto;
+}
+
+.bienvenida-app:hover {
+  background: alpha(@kaze_texto, 0.08);
+}
+
+.bienvenida-app.elegida {
+  background: alpha(@kaze_acento, 0.14);
+  border-color: @kaze_acento;
+}
+
+.bienvenida-app:disabled {
+  opacity: 0.6;
+}
+
+.bienvenida-insignia {
+  font-size: 10px;
+  font-weight: 600;
+  color: @kaze_acento;
+}
+
+/* Resumen */
+.bienvenida-resumen-fila {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: alpha(@kaze_texto, 0.04);
+}
+
+.bienvenida-dato {
+  color: alpha(@kaze_texto, 0.72);
+}
+
+.bienvenida-enlace {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: @kaze_acento;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.bienvenida-enlace:hover {
+  background: alpha(@kaze_acento, 0.10);
+}
+
+/* Terminando */
+.bienvenida-fin {
+  padding: 40px;
+}
+
+.bienvenida-fin .bienvenida-texto {
+  margin-bottom: 6px;
+}
+
+.bienvenida-tareas {
+  min-width: 460px;
+}
+
+.bienvenida-tarea {
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: alpha(@kaze_texto, 0.04);
+}
+
+.bienvenida-tarea.fallida {
+  background: alpha(@kaze_peligro, 0.15);
+}
+
+/* Modo prueba */
+.bienvenida-prueba {
+  background: rgba(0, 0, 0, 0.45);
+  color: white;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bienvenida-salir {
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 999px;
+  min-width: 34px;
+  min-height: 34px;
+}

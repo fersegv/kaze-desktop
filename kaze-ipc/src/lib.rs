@@ -396,6 +396,9 @@ pub enum Orden {
     /// El equipo vuelve de suspender: encender la pantalla (aunque aún no se haya
     /// tocado nada) y contarlo como actividad
     Despertar,
+    /// Cambiar la distribución del teclado al momento (ej: "es", "latam", "us" con
+    /// variante "intl"). No se guarda: la del sistema la guarda localed.
+    CambiarTeclado { distribucion: String, variante: String },
 }
 
 /// Convierte un mensaje en una línea de texto lista para enviar.
@@ -430,6 +433,14 @@ mod pruebas {
         assert_eq!(vieja.acento, Acento::Azul);
         assert!(vieja.ventanas.sombras);
         assert_eq!(vieja.barra.tamano.alto(), 48);
+    }
+
+    #[test]
+    fn cambiar_teclado() {
+        let orden = Orden::CambiarTeclado { distribucion: "es".into(), variante: "cat".into() };
+        let linea = a_linea(&orden);
+        assert_eq!(linea, "{\"orden\":\"cambiar_teclado\",\"distribucion\":\"es\",\"variante\":\"cat\"}\n");
+        assert_eq!(de_linea::<Orden>(&linea), Some(orden));
     }
 
     #[test]

@@ -1,0 +1,69 @@
+#!/usr/bin/bash
+# Bienvenida de Kaze: termina la configuración del primer arranque (lo pide la
+# Bienvenida al pulsar "Empezar a usar Kaze"; corre como root).
+#
+# 1. Lleva tus ajustes de Kaze (tema, fondo, privacidad…) a tu cuenta nueva.
+# 2. Deja preparadas las apps que elegiste (las instala kaze-bienvenida-apps).
+# 3. Quita el inicio automático y vuelve a la pantalla de inicio de sesión, con
+#    tu cuenta ya elegida.
+set -u
+
+casa=/var/lib/kaze-bienvenida
+ajustes="$casa/.config/kaze"
+datos="$ajustes/bienvenida-fin"
+terminada=/var/lib/kaze/bienvenida-terminada
+apps=/var/lib/kaze/bienvenida-apps.txt
+
+# Solo archivos normales (nada de enlaces a otros sitios)
+if [ ! -f "$datos" ] || [ -L "$datos" ]; then
+  echo "Bienvenida de Kaze: no hay datos ($datos)" >&2
+  exit 1
+fi
+
+usuario=$(sed -n 's/^usuario=//p' "$datos" | head -n 1)
+if ! [[ "$usuario" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+  echo "Bienvenida de Kaze: usuario no válido" >&2
+  exit 1
+fi
+uid=$(id -u "$usuario" 2>/dev/null) || {
+  echo "Bienvenida de Kaze: la cuenta $usuario no existe" >&2
+  exit 1
+}
+if [ "$uid" -lt 1000 ]; then
+  echo "Bienvenida de Kaze: $usuario no es una cuenta de persona" >&2
+  exit 1
+fi
+grupo=$(id -gn "$usuario")
+hogar=$(getent passwd "$usuario" | cut -d: -f6)
+
+# 1. Tus ajustes de Kaze
+if [ -d "$hogar" ]; then
+  install -d -o "$usuario" -g "$grupo" -m 0700 "$hogar/.config"
+  install -d -o "$usuario" -g "$grupo" -m 0755 "$hogar/.config/kaze"
+  for archivo in apariencia.json fondo.json avisos.json bloqueo.json privacidad.json energia.json entrada.json; do
+    origen="$ajustes/$archivo"
+    if [ -f "$origen" ] && [ ! -L "$origen" ]; then
+      install -o "$usuario" -g "$grupo" -m 0644 "$origen" "$hogar/.config/kaze/$archivo"
+    fi
+  done
+fi
+
+# 2. Las apps elegidas (solo nombres de Flathub bien formados)
+sed -n 's/^app=//p' "$datos" | grep -E '^[A-Za-z0-9._-]+$' >"$apps.nuevo" || true
+if [ -s "$apps.nuevo" ]; then
+  mv -f "$apps.nuevo" "$apps"
+  systemctl --no-block start kaze-bienvenida-apps.service
+else
+  rm -f "$apps.nuevo"
+fi
+
+# 3. Se acabó la Bienvenida: ya no entra sola y su cuenta ya no puede cambiar nada
+touch "$terminada"
+rm -f /etc/sddm.conf.d/kaze-bienvenida.conf
+# La pantalla de inicio de sesión, con tu cuenta y Kaze ya elegidos
+if [ -d /var/lib/sddm ]; then
+  printf '[Last]\nUser=%s\nSession=/usr/share/wayland-sessions/kaze.desktop\n' "$usuario" >/var/lib/sddm/state.conf
+  chown sddm:sddm /var/lib/sddm/state.conf 2>/dev/null || true
+fi
+echo "Bienvenida de Kaze: terminada para $usuario"
+systemctl --no-block restart display-manager.service

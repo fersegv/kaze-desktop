@@ -393,10 +393,29 @@ def cohete(d):
     linea(d,[(8.5,11.5),(5.5,15),(5.5,18.2),(8.5,16)]); linea(d,[(15.5,11.5),(18.5,15),(18.5,18.2),(15.5,16)])
     linea(d,[(12,18),(12,21)])
 
+@icono
+def globo(d):
+    circulo(d,12,12,8.5)
+    d.ellipse(p(8.2,3.5)+p(15.8,20.5),outline=C,width=W)
+    linea(d,[(3.8,9.2),(20.2,9.2)]); linea(d,[(3.8,14.8),(20.2,14.8)])
+@icono
+def persona(d):
+    circulo(d,12,8.2,4.2)
+    arco(d,12,21,7.8,200,340)
+    linea(d,[(4.7,18.4),(4.7,20.2)]); linea(d,[(19.3,18.4),(19.3,20.2)])
+@icono
+def bolsa(d):
+    linea(d,[(5,8),(19,8),(20,20.5),(4,20.5),(5,8)])
+    arco(d,12,8,3.6,180,360)
+
 out=os.path.join(os.path.dirname(os.path.abspath(__file__)),"iconos")
+# GRANDE=carpeta: los guarda a 128 px en esa carpeta (las ilustraciones de la Bienvenida),
+# por ejemplo: SOLO=globo,teclado GRANDE=../../kaze-shell/recursos/bienvenida python3 iconos.py
+grande=os.environ.get('GRANDE')
 solo=os.environ.get('SOLO','').split(',') if os.environ.get('SOLO') else None
 for n,f in iconos.items():
     if solo and n not in solo: continue
     im,d=lienzo(); f(d)
+    if grande: im.save(os.path.join(grande,f"{n}.png")); continue
     im.resize((32,32),Image.LANCZOS).save(os.path.join(out,f"{n}.png"))
 print("Iconos:", ", ".join(iconos))

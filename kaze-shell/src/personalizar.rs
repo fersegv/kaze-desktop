@@ -37,7 +37,7 @@ const MINI_KAZE: &[u8] = include_bytes!("../recursos/fondo-mini.jpg");
 const MINI_KAZE_CLARO: &[u8] = include_bytes!("../recursos/fondo-claro-mini.jpg");
 
 /// La miniatura del fondo de Kaze que toca con el tema elegido.
-fn mini_kaze(tema: Tema) -> Option<gdk::Texture> {
+pub(crate) fn mini_kaze(tema: Tema) -> Option<gdk::Texture> {
     gdk::Texture::from_bytes(&glib::Bytes::from_static(mini_kaze_bytes(tema))).ok()
 }
 
@@ -54,7 +54,7 @@ const SEGUNDOS_CONFIRMAR: u32 = 15;
 const FICHA: (i32, i32) = (168, 95);
 
 /// Colores lisos para elegir: (nombre, rojo, verde, azul).
-const COLORES: &[(&str, u8, u8, u8)] = &[
+pub(crate) const COLORES: &[(&str, u8, u8, u8)] = &[
     ("Negro Kaze", 0x0e, 0x0e, 0x10),
     ("Grafito", 0x1e, 0x1f, 0x24),
     ("Pizarra", 0x2b, 0x2d, 0x33),
@@ -416,6 +416,26 @@ impl Personalizar {
             lateral_caja.append(&boton);
             lateral.push((pagina, boton));
         }
+
+        // Abajo del todo: volver a ver la Bienvenida (en modo prueba: no crea cuentas)
+        let hueco = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        hueco.set_vexpand(true);
+        lateral_caja.append(&hueco);
+        let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        fila.append(&kaze_ui::iconos::imagen("inicio", 16));
+        fila.append(&gtk::Label::new(Some("Bienvenida de Kaze")));
+        let bienvenida = gtk::Button::builder()
+            .child(&fila)
+            .tooltip_text("Vuelve a ver la Bienvenida (sin tocar tu cuenta ni el sistema)")
+            .build();
+        let (app, para_ocultar) = (self.i.app.clone(), ventana.downgrade());
+        bienvenida.connect_clicked(move |_| {
+            if let Some(ventana) = para_ocultar.upgrade() {
+                ventana.set_visible(false);
+            }
+            app.activate_action("bienvenida", None);
+        });
+        lateral_caja.append(&bienvenida);
 
         let todo = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         todo.append(&lateral_caja);
@@ -1076,7 +1096,7 @@ fn fila_interruptor_apariencia(
 }
 
 /// Los colores de énfasis: un círculo de cada, con un anillo en el elegido.
-fn fila_acentos() -> gtk::Box {
+pub(crate) fn fila_acentos() -> gtk::Box {
     let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let mut muestras = Vec::new();
     for acento in Acento::TODOS {
@@ -1203,7 +1223,7 @@ fn desplazable(hijo: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .build()
 }
 
-fn redondeado(cairo: &gtk::cairo::Context, ancho: f64, alto: f64, radio: f64) {
+pub(crate) fn redondeado(cairo: &gtk::cairo::Context, ancho: f64, alto: f64, radio: f64) {
     let pi = std::f64::consts::PI;
     cairo.new_sub_path();
     cairo.arc(ancho - radio, radio, radio, -pi / 2.0, 0.0);
@@ -1230,7 +1250,7 @@ fn imagen(ruta: &Path) -> Fondo {
 
 /// Fondos que trae el sistema (los de KDE, Fedora…). En la caja de desarrollo,
 /// los de Kaze OS están en /run/host.
-fn fondos_del_sistema() -> Vec<(String, PathBuf)> {
+pub(crate) fn fondos_del_sistema() -> Vec<(String, PathBuf)> {
     let mut fondos: Vec<(String, PathBuf)> = Vec::new();
     let mut vistos = std::collections::HashSet::new();
     let raices = ["/usr/share", "/run/host/usr/share"];

@@ -1,0 +1,38 @@
+#!/usr/bin/bash
+# Bienvenida de Kaze: instala desde Flathub las apps que elegiste (para todos los
+# usuarios). Si no hay Internet o algo falla, systemd lo vuelve a intentar cada
+# pocos minutos y en el siguiente arranque, hasta 20 veces.
+set -u
+
+apps=/var/lib/kaze/bienvenida-apps.txt
+intentos=/var/lib/kaze/bienvenida-apps.intentos
+[ -s "$apps" ] || exit 0
+
+n=$(( $(cat "$intentos" 2>/dev/null || echo 0) + 1 ))
+echo "$n" >"$intentos"
+if [ "$n" -gt 20 ]; then
+  echo "Bienvenida de Kaze: me rindo con las apps (demasiados intentos)" >&2
+  rm -f "$apps" "$intentos"
+  exit 0
+fi
+
+flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
+
+pendientes=()
+while read -r app; do
+  [[ "$app" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+  if flatpak info --system "$app" >/dev/null 2>&1; then
+    continue
+  fi
+  echo "Bienvenida de Kaze: instalando $app"
+  if ! flatpak install --system --noninteractive -y flathub "$app"; then
+    pendientes+=("$app")
+  fi
+done <"$apps"
+
+if [ "${#pendientes[@]}" -gt 0 ]; then
+  printf '%s\n' "${pendientes[@]}" >"$apps"
+  exit 1
+fi
+rm -f "$apps" "$intentos"
+echo "Bienvenida de Kaze: apps instaladas"
