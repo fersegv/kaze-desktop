@@ -13,9 +13,9 @@
 //!   siempre. Cambia tu apariencia y tu privacidad, e instala apps solo para ti; no
 //!   toca tu cuenta ni el sistema.
 
-mod datos;
+pub(crate) mod datos;
 pub(crate) mod sistema;
-mod textos;
+pub(crate) mod textos;
 
 // Ojo: nunca cambiar un interruptor o una lista con `eleccion` prestada (su aviso
 // de cambio vuelve a pedirla). Primero se lee el valor y luego se pone.
@@ -45,6 +45,11 @@ macro_rules! pagina {
 }
 
 const LOGO: &[u8] = include_bytes!("../../recursos/logo.png");
+
+thread_local! {
+    /// Al volver a montar la Bienvenida en otro idioma, enseñar el idioma elegido en la lista
+    static ENFOCAR_IDIOMA: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Los iconos de Kaze a 128 px, para el lado izquierdo de cada paso.
 const ILUSTRACIONES: &[(&str, &[u8])] = &[
@@ -405,7 +410,7 @@ impl Bienvenida {
         self.i.al_mostrar.borrow_mut().clear();
     }
 
-    /// Vuelve a montar todo en otro idioma (se queda lo elegido) y sigue en el paso 2.
+    /// Vuelve a montar todo en otro idioma (se queda lo elegido).
     fn reconstruir(&self) {
         let Some(ventana) = self.i.partes.borrow().as_ref().map(|p| p.ventana.clone()) else { return };
         self.i.al_mostrar.borrow_mut().clear();
@@ -452,7 +457,7 @@ impl Bienvenida {
             .build();
         fondo.add_css_class("bienvenida-difuminado");
         let velo = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        velo.add_css_class("bienvenida-velo");
+        velo.add_css_class(if self.i.modo == Modo::Configuracion { "instalador-velo" } else { "bienvenida-velo" });
 
         let raiz = gtk::Overlay::new();
         raiz.set_child(Some(&color));
@@ -481,6 +486,9 @@ impl Bienvenida {
         marco.set_size_request(1000.min(ancho - 40).max(640), 620.min(alto - 40).max(480));
         let tarjeta = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tarjeta.add_css_class("bienvenida-tarjeta");
+        if self.i.modo == Modo::Configuracion {
+            tarjeta.add_css_class("instalador-tarjeta");
+        }
         tarjeta.set_halign(gtk::Align::Center);
         tarjeta.set_valign(gtk::Align::Center);
         tarjeta.set_overflow(gtk::Overflow::Hidden);
@@ -646,6 +654,12 @@ impl Bienvenida {
     fn pintar_fondo(&self, fondo: Option<&Fondo>) {
         let partes = self.i.partes.borrow();
         let Some(partes) = partes.as_ref() else { return };
+        // En el primer arranque todavía no hay escritorio: el fondo de la instalación
+        if self.i.modo == Modo::Configuracion {
+            partes.fondo.set_paintable(crate::instalador::fondo().as_ref());
+            partes.fondo.set_visible(true);
+            return;
+        }
         let textura = match fondo {
             Some(fondo) => crate::bloqueo::difuminar(fondo),
             None => crate::bloqueo::fondo_difuminado(),
@@ -743,14 +757,6 @@ impl Bienvenida {
             if actual as usize == PASOS.len() - 1 {
                 self.terminar();
                 return;
-            }
-        }
-        // Al pasar del idioma, la Bienvenida se cambia a ese idioma
-        if actual == 0 && cuanto > 0 {
-            let lengua = textos::Lengua::de_idioma(self.i.eleccion.borrow().idioma);
-            if lengua != textos::actual() {
-                textos::poner(lengua);
-                self.reconstruir();
             }
         }
         if actual + cuanto < 0 {
@@ -851,6 +857,13 @@ impl Bienvenida {
                 for (codigo, fila, marca) in filas.iter() {
                     marca.set_visible(*codigo == elegido);
                     if *codigo == elegido {
+                        // Recién cambiado el idioma: que la lista siga donde estaba
+                        if ENFOCAR_IDIOMA.with(|e| e.replace(false)) {
+                            let fila = fila.clone();
+                            glib::idle_add_local_once(move || {
+                                fila.grab_focus();
+                            });
+                        }
                         fila.add_css_class("elegida");
                     } else {
                         fila.remove_css_class("elegida");
@@ -879,6 +892,18 @@ impl Bienvenida {
                 }
             }
             para_marcar();
+            // La Bienvenida cambia a ese idioma al momento (fuera de esta señal: se
+            // vuelve a montar todo, también esta lista)
+            let lengua = textos::Lengua::de_idioma(idioma.codigo);
+            if lengua != textos::actual() {
+                let yo = yo.clone();
+                glib::idle_add_local_once(move || {
+                    textos::poner(lengua);
+                    ENFOCAR_IDIOMA.with(|e| e.set(true));
+                    yo.reconstruir();
+                    yo.ir(0, true);
+                });
+            }
         });
         self.al_mostrar(Paso::Idioma, marcar);
         pagina!(&desplazable(&lista))
@@ -2034,6 +2059,8 @@ impl Bienvenida {
             return false;
         }
         tarea.hecha();
+        // Para que tu llavero de contraseñas se abra solo la primera vez que entras
+        sistema::guardar_llave(&clave);
         // La contraseña ya no hace falta aquí
         {
             let mut e = self.i.eleccion.borrow_mut();

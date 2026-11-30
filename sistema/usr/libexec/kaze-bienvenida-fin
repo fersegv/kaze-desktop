@@ -4,8 +4,9 @@
 #
 # 1. Lleva tus ajustes de Kaze (tema, fondo, widgets, privacidad…) a tu cuenta nueva.
 # 2. Deja preparadas las apps que elegiste (las instala kaze-bienvenida-apps).
-# 3. Quita el inicio automático y vuelve a la pantalla de inicio de sesión, con
-#    tu cuenta ya elegida.
+# 3. Quita el inicio automático de la Bienvenida y entra directamente en tu
+#    cuenta, en Kaze, sin pedirte la contraseña (solo esta vez: a partir del
+#    siguiente arranque se pide, como siempre).
 set -u
 
 casa=/var/lib/kaze-bienvenida
@@ -65,5 +66,37 @@ if [ -d /var/lib/sddm ]; then
   printf '[Last]\nUser=%s\nSession=/usr/share/wayland-sessions/kaze.desktop\n' "$usuario" >/var/lib/sddm/state.conf
   chown sddm:sddm /var/lib/sddm/state.conf 2>/dev/null || true
 fi
+
+# Tu contraseña, para que el llavero se abra solo en esta primera entrada: la
+# Bienvenida la deja en su carpeta de sesión (memoria) y pasa a la tuya, también
+# en memoria (/run). Kaze la borra al leerla; aquí se borra de todas formas.
+primera=/run/kaze-primera-vez
+llave="/run/user/$(id -u kaze-bienvenida 2>/dev/null)/kaze-bienvenida-llave"
+rm -rf "$primera"
+if [ -f "$llave" ] && [ ! -L "$llave" ]; then
+  install -d -o "$usuario" -g "$grupo" -m 0700 "$primera"
+  install -o "$usuario" -g "$grupo" -m 0600 "$llave" "$primera/llave"
+fi
+rm -f "$llave"
+
+# Entrar directamente esta vez (se borra en cuanto has entrado; y si no, al arrancar:
+# /usr/lib/tmpfiles.d/kaze-bienvenida.conf)
+unavez=(/etc/plasmalogin.conf.d/kaze-primera-vez.conf /etc/sddm.conf.d/kaze-primera-vez.conf)
+for archivo in "${unavez[@]}"; do
+  mkdir -p "$(dirname "$archivo")"
+  printf '# Kaze: al terminar la Bienvenida entras directamente (solo una vez).\n[Autologin]\nUser=%s\nSession=kaze.desktop\nRelogin=false\n' "$usuario" >"$archivo"
+done
 echo "Bienvenida de Kaze: terminada para $usuario"
 systemctl --no-block restart display-manager.service
+
+# Esperar a que hayas entrado (como mucho 2 minutos) y recoger
+for _ in $(seq 1 60); do
+  sleep 2
+  if loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$usuario" '$3 == u { hay = 1 } END { exit !hay }'; then
+    sleep 10
+    break
+  fi
+done
+rm -f "${unavez[@]}"
+rm -rf "$primera"
+exit 0

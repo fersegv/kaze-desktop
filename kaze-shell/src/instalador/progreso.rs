@@ -8,10 +8,12 @@ pub enum Fase {
     Descargar,
     Instalar,
     Arranque,
+    Compactar,
     Rematar,
 }
 
-pub const FASES: [Fase; 5] = [Fase::Preparar, Fase::Descargar, Fase::Instalar, Fase::Arranque, Fase::Rematar];
+pub const FASES: [Fase; 6] =
+    [Fase::Preparar, Fase::Descargar, Fase::Instalar, Fase::Arranque, Fase::Compactar, Fase::Rematar];
 
 impl Fase {
     pub fn nombre(self) -> &'static str {
@@ -20,6 +22,7 @@ impl Fase {
             Fase::Descargar => "Descargar Kaze OS",
             Fase::Instalar => "Instalar el sistema",
             Fase::Arranque => "Preparar el arranque",
+            Fase::Compactar => "Ahorrar espacio en el disco",
             Fase::Rematar => "Últimos detalles",
         }
     }
@@ -27,11 +30,12 @@ impl Fase {
     /// En qué tramo de la barra cae cada fase (de 0 a 1).
     pub fn tramo(self) -> (f64, f64) {
         match self {
-            Fase::Preparar => (0.0, 0.04),
-            Fase::Descargar => (0.04, 0.76),
-            Fase::Instalar => (0.76, 0.90),
-            Fase::Arranque => (0.90, 0.96),
-            Fase::Rematar => (0.96, 1.0),
+            Fase::Preparar => (0.0, 0.03),
+            Fase::Descargar => (0.03, 0.72),
+            Fase::Instalar => (0.72, 0.84),
+            Fase::Arranque => (0.84, 0.88),
+            Fase::Compactar => (0.88, 0.98),
+            Fase::Rematar => (0.98, 1.0),
         }
     }
 }
@@ -60,6 +64,7 @@ pub fn leer(linea: &str) -> Linea {
                 "descargar" => Linea::Fase(Fase::Descargar),
                 "instalar" => Linea::Fase(Fase::Instalar),
                 "arranque" => Linea::Fase(Fase::Arranque),
+                "compactar" => Linea::Fase(Fase::Compactar),
                 "rematar" => Linea::Fase(Fase::Rematar),
                 _ => Linea::Texto,
             },
@@ -86,7 +91,7 @@ pub fn leer(linea: &str) -> Linea {
         return Linea::Fase(Fase::Arranque);
     }
     if linea.starts_with("Trimming") || linea.starts_with("Finalizing filesystem") {
-        return Linea::Fase(Fase::Rematar);
+        return Linea::Fase(Fase::Arranque);
     }
     Linea::Texto
 }
@@ -112,7 +117,7 @@ pub fn avance(fase: Fase, descargado: u64, total: u64, segundos_en_fase: f64) ->
     let (desde, hasta) = fase.tramo();
     let dentro = match fase {
         Fase::Descargar if total > 0 => (descargado as f64 / total as f64).min(1.0),
-        Fase::Instalar => 1.0 - (-segundos_en_fase / 90.0).exp(),
+        Fase::Instalar | Fase::Compactar => 1.0 - (-segundos_en_fase / 90.0).exp(),
         _ => 1.0 - (-segundos_en_fase / 20.0).exp(),
     };
     desde + (hasta - desde) * dentro.clamp(0.0, 1.0)
@@ -178,7 +183,8 @@ mod pruebas {
         assert_eq!(leer("layers already present: 3; layers needed: 2 (812.5 MB)"), Linea::Descarga(812_500_000));
         assert_eq!(leer("Deploying container image"), Linea::Fase(Fase::Descargar));
         assert_eq!(leer("Running bootupctl to install bootloader"), Linea::Fase(Fase::Arranque));
-        assert_eq!(leer("Trimming root"), Linea::Fase(Fase::Rematar));
+        assert_eq!(leer("Trimming root"), Linea::Fase(Fase::Arranque));
+        assert_eq!(leer("@kaze fase compactar"), Linea::Fase(Fase::Compactar));
         assert_eq!(leer("Installing image: docker://ghcr.io/x/y"), Linea::Texto);
     }
 
@@ -186,8 +192,8 @@ mod pruebas {
     fn la_barra_no_retrocede_ni_se_pasa() {
         assert_eq!(avance(Fase::Preparar, 0, 0, 0.0), 0.0);
         let mitad = avance(Fase::Descargar, 2_000, 4_000, 0.0);
-        assert!((mitad - 0.40).abs() < 0.001);
-        assert!((avance(Fase::Descargar, 9_000, 4_000, 0.0) - 0.76).abs() < 0.001);
+        assert!((mitad - 0.375).abs() < 0.001);
+        assert!((avance(Fase::Descargar, 9_000, 4_000, 0.0) - 0.72).abs() < 0.001);
         let mut antes = 0.0;
         for fase in FASES {
             for segundos in [0.0, 5.0, 60.0, 600.0] {

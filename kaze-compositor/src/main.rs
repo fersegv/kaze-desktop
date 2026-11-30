@@ -208,7 +208,36 @@ fn arrancar_llavero() -> Vec<String> {
         }
     }
     println!("🔑 Llavero de contraseñas en marcha");
+    abrir_llavero_primera_vez();
     puestas
+}
+
+/// La primera vez, al terminar la Bienvenida, entras sin escribir la contraseña:
+/// `kaze-bienvenida-fin` la deja (solo en memoria, solo para ti) en
+/// /run/kaze-primera-vez/llave para abrir —o crear— tu llavero con ella. Se borra
+/// nada más leerla.
+fn abrir_llavero_primera_vez() {
+    use std::{io::Write, os::unix::fs::MetadataExt, process::Stdio};
+    let ruta = std::path::Path::new("/run/kaze-primera-vez/llave");
+    let Ok(datos) = std::fs::symlink_metadata(ruta) else { return };
+    let mia = datos.is_file() && std::fs::metadata("/proc/self").is_ok_and(|yo| yo.uid() == datos.uid()) && datos.mode() & 0o077 == 0;
+    let llave = if mia { std::fs::read(ruta).ok() } else { None };
+    let _ = std::fs::remove_file(ruta);
+    let Some(llave) = llave.filter(|l| !l.is_empty()) else { return };
+    let Ok(mut proceso) = std::process::Command::new("gnome-keyring-daemon")
+        .arg("--unlock")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return;
+    };
+    if let Some(mut entrada) = proceso.stdin.take() {
+        let _ = entrada.write_all(&llave);
+    }
+    let _ = proceso.wait();
+    println!("🔑 Llavero abierto (primera vez)");
 }
 
 fn init_logging() {

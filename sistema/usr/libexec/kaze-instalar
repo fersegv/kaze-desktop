@@ -9,7 +9,7 @@
 # mismo que escribiría una instalación real, para probar el instalador.
 #
 # Habla con el instalador por la salida, con líneas que empiezan por "@kaze":
-#   @kaze fase preparar|descargar|instalar|arranque|rematar
+#   @kaze fase preparar|descargar|instalar|arranque|compactar|rematar
 #   @kaze avance 42          (solo al simular)
 #   @kaze error <qué ha pasado>
 #   @kaze fin
@@ -89,12 +89,17 @@ if [ "$simular" = 1 ]; then
     echo "Running bootupctl to install bootloader"; sleep "$paso"
     echo "@kaze avance 92"
     echo "Installed: grub.cfg"; sleep "$paso"
-    fase rematar
     echo "Trimming root"; sleep "$paso"
-    echo "@kaze avance 97"
     echo "Finalizing filesystem root"; sleep "$paso"
     echo "Installation complete!"
-    echo "Redes wifi guardadas: 1"
+    fase compactar
+    echo "Comprimiendo el sistema para que ocupe menos…"
+    for n in 93 95 97; do
+        echo "@kaze avance $n"; sleep "$paso"
+    done
+    echo "Kaze OS ocupa 5,2 GB en el disco (antes de comprimir: 10,4 GB)"
+    fase rematar
+    echo "Redes wifi guardadas: 1"; sleep "$paso"
     echo "@kaze avance 100"
     echo "@kaze fin"
     exit 0
@@ -134,7 +139,10 @@ udevadm settle 2>/dev/null || true
 
 argumentos=(install to-disk --wipe --filesystem btrfs
     --source-imgref "docker://$imagen" --target-imgref "$imagen"
-    --skip-fetch-check --karg=quiet --karg=rhgb)
+    --skip-fetch-check --karg=quiet --karg=rhgb
+    # Lo que se escriba en el disco (actualizaciones, apps, tus archivos) se guarda
+    # comprimido: ocupa bastante menos y no se nota en la velocidad
+    --karg=rootflags=compress=zstd:1)
 # Disco externo (USB): que arranque en cualquier equipo, sin tocar el firmware
 if [ "$(lsblk -dno RM "$disco")" = 1 ] || [ "$(lsblk -dno TRAN "$disco")" = usb ]; then
     argumentos+=(--generic-image)
@@ -150,33 +158,58 @@ bootc "${argumentos[@]}" "$disco"
 codigo=$?
 [ "$codigo" = 0 ] || fallo "bootc ha terminado con un error (código $codigo)"
 
-# Llevar al sistema nuevo las redes wifi que has usado aquí, para que la
-# Bienvenida ya tenga Internet. Si algo de esto falla, no pasa nada.
-fase rematar
-(
-    raiz=$(lsblk -nrpo NAME,LABEL "$disco" | awk '$2=="root" {print $1; exit}')
-    [ -n "$raiz" ] || exit 0
-    destino=/run/kaze-destino
+# A partir de aquí Kaze OS ya está instalado: si algo de lo que sigue falla, no pasa nada.
+raiz=$(lsblk -nrpo NAME,LABEL "$disco" | awk '$2=="root" {print $1; exit}')
+destino=/run/kaze-destino
+montado=0
+if [ -n "$raiz" ]; then
     mkdir -p "$destino"
-    mount "$raiz" "$destino" || exit 0
-    redes=0
-    for etc in "$destino"/ostree/deploy/*/deploy/*/etc; do
-        [ -d "$etc" ] || continue
-        carpeta="$etc/NetworkManager/system-connections"
-        mkdir -p "$carpeta"
-        for red in /etc/NetworkManager/system-connections/*.nmconnection; do
-            [ -f "$red" ] || continue
-            cp "$red" "$carpeta/" || continue
-            chown root:root "$carpeta/$(basename "$red")"
-            chmod 600 "$carpeta/$(basename "$red")"
-            chcon --reference="$carpeta" "$carpeta/$(basename "$red")" 2>/dev/null || true
-            redes=$((redes + 1))
+    mount "$raiz" "$destino" && montado=1
+fi
+
+ocupado() {
+    df -B1 --output=used "$destino" 2>/dev/null | tail -n 1 | tr -d ' '
+}
+gigas() {
+    awk -v b="${1:-0}" 'BEGIN { printf "%.1f GB", b / 1000000000 }'
+}
+
+# Comprimir lo recién instalado (bootc lo escribe sin comprimir): Kaze OS pasa a
+# ocupar más o menos la mitad
+if [ "$montado" = 1 ] && command -v btrfs >/dev/null && [ -d "$destino/ostree/repo/objects" ]; then
+    fase compactar
+    antes=$(ocupado)
+    echo "Comprimiendo el sistema para que ocupe menos…"
+    timeout 1800 btrfs filesystem defragment -r -czstd "$destino/ostree/repo/objects" >/dev/null 2>&1 \
+        || echo "Aviso: no se ha podido comprimir todo (no es grave)"
+    sync
+    echo "Kaze OS ocupa $(gigas "$(ocupado)") en el disco (antes de comprimir: $(gigas "$antes"))"
+fi
+
+# Llevar al sistema nuevo las redes wifi que has usado aquí, para que la
+# Bienvenida ya tenga Internet
+fase rematar
+if [ "$montado" = 1 ]; then
+    (
+        redes=0
+        for etc in "$destino"/ostree/deploy/*/deploy/*/etc; do
+            [ -d "$etc" ] || continue
+            carpeta="$etc/NetworkManager/system-connections"
+            mkdir -p "$carpeta"
+            for red in /etc/NetworkManager/system-connections/*.nmconnection; do
+                [ -f "$red" ] || continue
+                cp "$red" "$carpeta/" || continue
+                chown root:root "$carpeta/$(basename "$red")"
+                chmod 600 "$carpeta/$(basename "$red")"
+                chcon --reference="$carpeta" "$carpeta/$(basename "$red")" 2>/dev/null || true
+                redes=$((redes + 1))
+            done
         done
-    done
-    echo "Redes wifi guardadas: $redes"
-    cp "$registro" "$destino/kaze-instalar.log" 2>/dev/null || true
-    umount "$destino" || umount -l "$destino"
-) || true
+        echo "Redes wifi guardadas: $redes"
+        cp "$registro" "$destino/kaze-instalar.log" 2>/dev/null || true
+    ) || true
+    umount "$destino" || umount -l "$destino" || true
+fi
 sync
 
 echo "@kaze fin"

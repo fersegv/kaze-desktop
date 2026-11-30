@@ -2,9 +2,12 @@
 
 use serde::Deserialize;
 
-/// Lo mínimo que tiene que medir el disco (13 GiB) y lo que recomendamos (30 GiB).
-pub const MINIMO: u64 = 13 * 1024 * 1024 * 1024;
-pub const RECOMENDADO: u64 = 30 * 1024 * 1024 * 1024;
+/// Lo mínimo que tiene que medir el disco (uno "de 25 GB") y lo que recomendamos
+/// (uno "de 64 GB"). Los discos miden algo menos de lo que anuncian.
+pub const MINIMO: u64 = 24_000_000_000;
+pub const RECOMENDADO: u64 = 60_000_000_000;
+pub const MINIMO_TEXTO: &str = "25 GB";
+pub const RECOMENDADO_TEXTO: &str = "64 GB";
 
 /// La orden que lista los discos.
 pub const LSBLK: &[&str] = &[
@@ -123,7 +126,7 @@ impl Disco {
             return Some("Kaze OS está funcionando desde aquí".into());
         }
         if self.tamano < MINIMO {
-            return Some(format!("Demasiado pequeño: hacen falta {}", tamano(MINIMO)));
+            return Some(format!("Demasiado pequeño: hacen falta {MINIMO_TEXTO}"));
         }
         None
     }
@@ -265,7 +268,7 @@ mod pruebas {
     const EJEMPLO: &str = r#"{"blockdevices":[
       {"name":"zram0","path":"/dev/zram0","size":8589934592,"type":"disk","tran":null,"rota":false,"rm":false,"ro":false,"model":null,"vendor":null,"fstype":"swap","label":"zram0","mountpoints":["[SWAP]"],"parttypename":null},
       {"name":"sr0","path":"/dev/sr0","size":4294967296,"type":"rom","tran":"sata","rota":true,"rm":true,"ro":false,"model":"VBOX CD-ROM","vendor":"VBOX","fstype":"iso9660","label":"KAZE-OS","mountpoints":["/run/initramfs/live"],"parttypename":null},
-      {"name":"sda","path":"/dev/sda","size":16106127360,"type":"disk","tran":"sata","rota":true,"rm":false,"ro":false,"model":"VBOX HARDDISK","vendor":"ATA     ","fstype":null,"label":null,"mountpoints":[null],"parttypename":null},
+      {"name":"sda","path":"/dev/sda","size":42949672960,"type":"disk","tran":"sata","rota":true,"rm":false,"ro":false,"model":"VBOX HARDDISK","vendor":"ATA     ","fstype":null,"label":null,"mountpoints":[null],"parttypename":null},
       {"name":"nvme0n1","path":"/dev/nvme0n1","size":256060514304,"type":"disk","tran":"nvme","rota":false,"rm":false,"ro":false,"model":"SAMSUNG MZVLB256","vendor":null,"fstype":null,"label":null,"mountpoints":[null],"parttypename":null,
         "children":[
           {"name":"nvme0n1p1","path":"/dev/nvme0n1p1","size":272629760,"type":"part","fstype":"vfat","label":"SYSTEM","mountpoints":[null],"parttypename":"EFI System"},
@@ -274,6 +277,7 @@ mod pruebas {
         ]},
       {"name":"sdb","path":"/dev/sdb","size":1000204886016,"type":"disk","tran":"usb","rota":false,"rm":false,"ro":false,"model":"Elements SE","vendor":"WD      ","fstype":null,"label":null,"mountpoints":[null],"parttypename":null,
         "children":[{"name":"sdb1","path":"/dev/sdb1","size":1000203837440,"type":"part","fstype":"exfat","label":"kiwii","mountpoints":[null],"parttypename":"Microsoft basic data"}]},
+      {"name":"sdd","path":"/dev/sdd","size":16106127360,"type":"disk","tran":"sata","rota":false,"rm":false,"ro":false,"model":"KINGSTON SA400","vendor":"ATA     ","fstype":null,"label":null,"mountpoints":[null],"parttypename":null},
       {"name":"sdc","path":"/dev/sdc","size":8004304896,"type":"disk","tran":"usb","rota":true,"rm":true,"ro":false,"model":"DataTraveler","vendor":"Kingston","fstype":"iso9660","label":"KAZE-OS","mountpoints":[null],"parttypename":null,
         "children":[{"name":"sdc1","path":"/dev/sdc1","size":4000000000,"type":"part","fstype":"iso9660","label":"KAZE-OS","mountpoints":["/run/initramfs/live"],"parttypename":null}]}
     ]}"#;
@@ -283,7 +287,7 @@ mod pruebas {
         let discos = leer(EJEMPLO);
         let rutas: Vec<&str> = discos.iter().map(|d| d.ruta.as_str()).collect();
         // Primero los que sirven (de mayor a menor); el USB de Kaze, al final
-        assert_eq!(rutas, ["/dev/sdb", "/dev/nvme0n1", "/dev/sda", "/dev/sdc"]);
+        assert_eq!(rutas, ["/dev/sdb", "/dev/nvme0n1", "/dev/sda", "/dev/sdd", "/dev/sdc"]);
     }
 
     #[test]
@@ -308,6 +312,8 @@ mod pruebas {
         let usb = de("/dev/sdc");
         assert!(usb.en_uso);
         assert!(usb.pega().is_some());
+        // 16 GB ya no llegan
+        assert!(de("/dev/sdd").pega().unwrap().contains("25 GB"));
     }
 
     #[test]
@@ -325,6 +331,7 @@ mod pruebas {
         assert_eq!(tamano(1000204886016), "1 TB");
         assert_eq!(tamano(1500000000000), "1,5 TB");
         assert_eq!(tamano(16106127360), "16 GB");
+        assert_eq!(tamano(42949672960), "43 GB");
         assert_eq!(tamano(524288000), "524 MB");
     }
 }

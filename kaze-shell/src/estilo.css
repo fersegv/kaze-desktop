@@ -2209,6 +2209,34 @@ window.bienvenida {
   min-height: 28px;
   border-radius: 999px;
   background-color: @kaze_acento;
-  color: white;
+  color: @kaze_texto_acento;
   font-weight: 700;
+}
+
+/* Instalación limpia: el fondo propio y la tarjeta teñida a juego */
+.instalador-velo {
+  background-image: linear-gradient(to bottom, rgba(4, 6, 18, 0.10), rgba(4, 6, 18, 0.35));
+}
+
+.instalador-tarjeta {
+  background-color: alpha(mix(@kaze_superficie, #1c2f6b, 0.22), 0.95);
+  border: 1px solid alpha(#9db8ff, 0.22);
+  box-shadow: 0 30px 90px rgba(2, 4, 16, 0.65);
+}
+
+.instalador-redondel {
+  min-width: 52px;
+  min-height: 52px;
+  border-radius: 999px;
+  background-color: @kaze_acento;
+}
+
+.instalador-teclado > button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.bienvenida-lista > row:selected {
+  background-color: alpha(@kaze_acento, 0.18);
+  box-shadow: inset 3px 0 @kaze_acento;
 }

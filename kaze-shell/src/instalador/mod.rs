@@ -1,28 +1,28 @@
 //! El instalador de Kaze OS.
 //!
-//! Se abre desde la tarjeta de Kaze en vivo ("Instalar Kaze OS"), desde el menú
-//! inicio o con `kaze-shell --instalar`. Tiene el mismo aspecto que la Bienvenida
-//! y cuatro pasos:
+//! Al arrancar desde el USB de Kaze OS (la ISO "en vivo") no se entra en el
+//! escritorio: solo sale el instalador, a pantalla completa, como al instalar
+//! Windows. Tiene el mismo aspecto que la Bienvenida y cuatro pasos:
 //!
-//! 1. **Antes de empezar**: comprueba Internet, la corriente, la memoria, el
-//!    arranque y que haya un disco donde quepa.
+//! 1. **Antes de empezar**: comprueba Internet (y deja conectarse a un wifi desde
+//!    aquí mismo), la corriente, la memoria, el arranque y que haya un disco.
 //! 2. **Dónde**: eliges el disco, viendo qué hay en cada uno.
 //! 3. **Último vistazo**: qué se va a borrar y qué va a pasar; hay que marcar
 //!    "Entiendo que se borrará todo".
-//! 4. **Instalando**: por dónde va, cuánto queda, y mientras tanto puedes esconder
-//!    la ventana y seguir usando Kaze. Al acabar: reiniciar, y te recibe la
-//!    Bienvenida para crear tu cuenta.
+//! 4. **Instalando**: por dónde va y cuánto queda. Al acabar: reiniciar, y te
+//!    recibe la Bienvenida para crear tu cuenta.
 //!
 //! El trabajo de verdad lo hace `/usr/libexec/kaze-instalar` como administrador
-//! (ver ese archivo). Fuera de Kaze en vivo (o con `KAZE_INSTALAR_SIMULAR=1`) el
-//! instalador funciona en **modo demostración**: se ve todo igual, pero no toca
-//! ningún disco.
+//! (ver ese archivo). Fuera de Kaze en vivo (`kaze-shell --instalar`, o con
+//! `KAZE_INSTALAR_SIMULAR=1`) funciona en **modo demostración**: se ve todo igual,
+//! pero no toca ningún disco.
 //!
 //! OJO (como en la Bienvenida): nunca cambiar un widget con `e` prestado; las
 //! señales vuelven a entrar aquí.
 
 pub mod discos;
 pub mod progreso;
+mod red;
 
 use std::{
     cell::RefCell,
@@ -35,14 +35,21 @@ use gtk::{gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use kaze_ipc::Orden;
 
-use crate::{avisos::Avisos, bienvenida::ilustracion, centro::servicios::ejecutar_con_tiempo, ipc::Canal};
+use crate::{bienvenida::ilustracion, centro::servicios::ejecutar_con_tiempo, ipc::Canal};
 use discos::Disco;
 use progreso::{FASES, Fase, Linea};
 
 const AYUDANTE: &str = "/usr/libexec/kaze-instalar";
 const REGISTRO: &str = "/tmp/kaze-instalar.log";
 /// Lo que suele pesar la descarga, hasta que `bootc` dice lo que pesa de verdad.
-const DESCARGA_HABITUAL: u64 = 4_000_000_000;
+const DESCARGA_HABITUAL: u64 = 5_000_000_000;
+/// El fondo de la instalación y de la Bienvenida del primer arranque.
+const FONDO: &[u8] = include_bytes!("../../recursos/fondo-instalacion.jpg");
+
+/// El fondo que se ve detrás mientras se instala y se configura Kaze OS.
+pub fn fondo() -> Option<gdk::Texture> {
+    gdk::Texture::from_bytes(&glib::Bytes::from_static(FONDO)).ok()
+}
 
 /// Lo que se cuenta de Kaze mientras se instala: (icono, título, texto).
 const DIAPOSITIVAS: &[(&str, &str, &str)] = &[
@@ -91,6 +98,8 @@ fn demostracion() -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Paso {
     Comprobar,
+    /// Conectarse a un wifi (se entra desde "Antes de empezar")
+    Red,
     Disco,
     Confirmar,
     Instalando,
@@ -102,6 +111,7 @@ impl Paso {
     fn clave(self) -> &'static str {
         match self {
             Paso::Comprobar => "comprobar",
+            Paso::Red => "red",
             Paso::Disco => "disco",
             Paso::Confirmar => "confirmar",
             Paso::Instalando => "instalando",
@@ -117,6 +127,11 @@ impl Paso {
                 "Antes de empezar",
                 "Comprobamos que este equipo está listo para Kaze OS. Todavía no se toca nada.",
             ),
+            Paso::Red => (
+                "wifi_4",
+                "Conéctate a Internet",
+                "Kaze OS se descarga mientras se instala. Elige tu wifi o enchufa un cable de red.",
+            ),
             Paso::Disco => (
                 "disco",
                 "¿Dónde lo instalamos?",
@@ -130,7 +145,7 @@ impl Paso {
             Paso::Instalando => (
                 "cohete",
                 "Instalando Kaze OS",
-                "No apagues el equipo ni quites el USB. Mientras tanto puedes seguir usando Kaze.",
+                "No apagues el equipo ni quites el USB. Tarda un rato: puedes dejarlo solo.",
             ),
             Paso::Hecho => ("marca", "Kaze OS está instalado", "Ya solo queda reiniciar. Gracias por instalar Kaze."),
             Paso::Fallo => (
@@ -143,7 +158,7 @@ impl Paso {
 
     fn numero(self) -> usize {
         match self {
-            Paso::Comprobar => 0,
+            Paso::Comprobar | Paso::Red => 0,
             Paso::Disco => 1,
             Paso::Confirmar => 2,
             _ => 3,
@@ -203,7 +218,9 @@ struct Partes {
     cabecera: gtk::Box,
     rayas: Vec<gtk::Box>,
     paso: gtk::Label,
-    ocultar: gtk::Button,
+    cerrar: gtk::Button,
+    apagar: gtk::Button,
+    reiniciar: gtk::Button,
     atras: gtk::Button,
     siguiente: gtk::Button,
     comprobaciones: gtk::Box,
@@ -218,12 +235,15 @@ struct Partes {
     registro: gtk::TextBuffer,
     marco_registro: gtk::ScrolledWindow,
     fin: gtk::Box,
+    /// Pone al día la página del wifi
+    mirar_red: Rc<dyn Fn()>,
 }
 
 struct Interior {
     app: gtk::Application,
     canal: Canal,
-    avisos: Avisos,
+    /// Kaze OS en vivo: no hay escritorio detrás, solo el instalador
+    solo: bool,
     partes: RefCell<Option<Partes>>,
     e: RefCell<Estado>,
 }
@@ -234,7 +254,7 @@ pub struct Instalador {
 }
 
 impl Instalador {
-    pub fn nuevo(app: &gtk::Application, canal: Canal, avisos: Avisos) -> Self {
+    pub fn nuevo(app: &gtk::Application, canal: Canal, solo: bool) -> Self {
         let ahora = Instant::now();
         let e = Estado {
             paso: Paso::Comprobar,
@@ -258,7 +278,7 @@ impl Instalador {
             diapositiva: 0,
         };
         Instalador {
-            i: Rc::new(Interior { app: app.clone(), canal, avisos, partes: RefCell::new(None), e: RefCell::new(e) }),
+            i: Rc::new(Interior { app: app.clone(), canal, solo, partes: RefCell::new(None), e: RefCell::new(e) }),
         }
     }
 
@@ -280,9 +300,20 @@ impl Instalador {
         self.i.partes.borrow().clone().expect("el instalador está construido")
     }
 
-    /// Esconde la ventana sin perder nada: la instalación (si la hay) sigue.
+    /// Cierra la demostración (en Kaze OS en vivo no hay nada detrás: no se cierra).
     fn ocultar(&self) {
-        self.partes().ventana.set_visible(false);
+        if !self.i.solo {
+            self.partes().ventana.set_visible(false);
+        }
+    }
+
+    /// Apagar o reiniciar el equipo desde el instalador.
+    fn energia(&self, orden: &str) {
+        if demostracion() {
+            self.ocultar();
+            return;
+        }
+        let _ = gio::Subprocess::newv(&[OsStr::new("systemctl"), OsStr::new(orden)], gio::SubprocessFlags::NONE);
     }
 
     // ---------------------------------------------------------------- ventana
@@ -300,10 +331,9 @@ impl Instalador {
         ventana.set_keyboard_mode(KeyboardMode::Exclusive);
 
         let fondo = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
-        fondo.add_css_class("bienvenida-difuminado");
-        fondo.set_paintable(crate::bloqueo::fondo_difuminado().as_ref());
+        fondo.set_paintable(self::fondo().as_ref());
         let velo = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        velo.add_css_class("bienvenida-velo");
+        velo.add_css_class("instalador-velo");
         let raiz = gtk::Overlay::new();
         raiz.set_child(Some(&fondo));
         raiz.add_overlay(&velo);
@@ -353,9 +383,11 @@ impl Instalador {
             .vhomogeneous(true)
             .build();
 
-        // 1. Antes de empezar
+        // 1. Antes de empezar (y el wifi)
         let comprobaciones = gtk::Box::new(gtk::Orientation::Vertical, 6);
         pila.add_named(&pagina(&[comprobaciones.upcast_ref()]), Some("comprobar"));
+        let (pagina_red, mirar_red) = red::pagina(self.i.canal.clone());
+        pila.add_named(&pagina_red, Some("red"));
 
         // 2. El disco
         let lista = gtk::ListBox::new();
@@ -443,12 +475,16 @@ impl Instalador {
             textos.set_valign(gtk::Align::Center);
             textos.append(&etiqueta(titulo, "instalador-diapositiva-titulo"));
             textos.append(&etiqueta(texto, "bienvenida-texto"));
-            let redondel = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            redondel.add_css_class("bienvenida-widget-icono");
+            let imagen = kaze_ui::iconos::imagen(icono, 26);
+            imagen.set_halign(gtk::Align::Center);
+            imagen.set_valign(gtk::Align::Center);
+            let redondel = gtk::CenterBox::new();
+            redondel.add_css_class("instalador-redondel");
+            redondel.add_css_class("icono-blanco");
+            redondel.set_size_request(52, 52);
+            redondel.set_halign(gtk::Align::Center);
             redondel.set_valign(gtk::Align::Center);
-            let imagen = kaze_ui::iconos::imagen(icono, 28);
-            imagen.add_css_class("icono-blanco");
-            redondel.append(&imagen);
+            redondel.set_center_widget(Some(&imagen));
             let diapositiva = gtk::Box::new(gtk::Orientation::Horizontal, 16);
             diapositiva.add_css_class("instalador-diapositiva");
             diapositiva.set_valign(gtk::Align::Center);
@@ -499,17 +535,23 @@ impl Instalador {
         pila.add_named(&pagina(&[fin.upcast_ref()]), Some("fin"));
 
         // Botones
-        let ocultar = gtk::Button::with_label("Seguir probando");
-        ocultar.add_css_class("boton-secundario");
-        ocultar.add_css_class("bienvenida-boton");
-        let atras = gtk::Button::with_label("Atrás");
-        atras.add_css_class("boton-secundario");
-        atras.add_css_class("bienvenida-boton");
-        let siguiente = gtk::Button::with_label("Siguiente");
-        siguiente.add_css_class("boton-principal");
-        siguiente.add_css_class("bienvenida-boton");
+        let boton = |texto: &str, clase: &str| {
+            let boton = gtk::Button::with_label(texto);
+            boton.add_css_class(clase);
+            boton.add_css_class("bienvenida-boton");
+            boton
+        };
+        let cerrar = boton("Cerrar", "boton-secundario");
+        let apagar = boton("Apagar", "boton-secundario");
+        let reiniciar = boton("Reiniciar", "boton-secundario");
+        let atras = boton("Atrás", "boton-secundario");
+        let siguiente = boton("Siguiente", "boton-principal");
         let yo = self.clone();
-        ocultar.connect_clicked(move |_| yo.ocultar());
+        cerrar.connect_clicked(move |_| yo.ocultar());
+        let yo = self.clone();
+        apagar.connect_clicked(move |_| yo.energia("poweroff"));
+        let yo = self.clone();
+        reiniciar.connect_clicked(move |_| yo.energia("reboot"));
         let yo = self.clone();
         atras.connect_clicked(move |_| yo.atras());
         let yo = self.clone();
@@ -518,7 +560,9 @@ impl Instalador {
         hueco.set_hexpand(true);
         let abajo = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         abajo.add_css_class("bienvenida-abajo");
-        abajo.append(&ocultar);
+        abajo.append(&cerrar);
+        abajo.append(&apagar);
+        abajo.append(&reiniciar);
         abajo.append(&hueco);
         abajo.append(&atras);
         abajo.append(&siguiente);
@@ -548,6 +592,7 @@ impl Instalador {
         marco.set_size_request(1000.min(ancho - 40).max(640), 620.min(alto - 40).max(480));
         let tarjeta = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tarjeta.add_css_class("bienvenida-tarjeta");
+        tarjeta.add_css_class("instalador-tarjeta");
         tarjeta.set_halign(gtk::Align::Center);
         tarjeta.set_valign(gtk::Align::Center);
         tarjeta.set_overflow(gtk::Overflow::Hidden);
@@ -564,7 +609,7 @@ impl Instalador {
             raiz.add_overlay(&cartel);
         }
 
-        // Esc: esconder (la instalación, si la hay, sigue)
+        // Esc cierra la demostración
         let teclas = gtk::EventControllerKey::new();
         let yo = self.clone();
         teclas.connect_key_pressed(move |_, tecla, _, _| {
@@ -586,7 +631,9 @@ impl Instalador {
             cabecera,
             rayas,
             paso,
-            ocultar,
+            cerrar,
+            apagar,
+            reiniciar,
             atras,
             siguiente,
             comprobaciones,
@@ -601,6 +648,7 @@ impl Instalador {
             registro,
             marco_registro,
             fin,
+            mirar_red,
         }
     }
 
@@ -631,6 +679,7 @@ impl Instalador {
         }
         let nombre = match paso {
             Paso::Comprobar => "Antes de empezar",
+            Paso::Red => "Internet",
             Paso::Disco => "El disco",
             Paso::Confirmar => "Último vistazo",
             _ => "Instalación",
@@ -643,27 +692,31 @@ impl Instalador {
             (e.elegido.is_some(), e.bloqueado, e.comprobando)
         };
         let demo = demostracion();
-        p.ocultar.set_label("Seguir probando");
-        p.ocultar.set_visible(true);
+        // En Kaze OS en vivo se puede apagar o reiniciar (menos mientras se instala);
+        // en la demostración, cerrar
+        let solo = self.i.solo;
+        p.cerrar.set_visible(!solo);
+        p.apagar.set_visible(solo && paso != Paso::Instalando);
+        p.reiniciar.set_visible(solo && !matches!(paso, Paso::Instalando | Paso::Hecho));
         p.atras.set_visible(true);
         p.atras.set_sensitive(true);
         p.atras.set_label("Atrás");
         p.siguiente.set_visible(true);
         p.siguiente.set_label("Siguiente");
-        p.siguiente.remove_css_class("boton-peligro");
         match paso {
             Paso::Comprobar => {
                 p.atras.set_label("Volver a comprobar");
                 p.atras.set_sensitive(!comprobando);
                 p.siguiente.set_sensitive(!comprobando && (!bloqueado || demo));
             }
+            Paso::Red => p.siguiente.set_visible(false),
             Paso::Disco => p.siguiente.set_sensitive(elegido),
             Paso::Confirmar => {
                 p.siguiente.set_label("Instalar ahora");
                 p.siguiente.set_sensitive(p.casilla.is_active());
             }
             Paso::Instalando => {
-                p.ocultar.set_label("Seguir usando Kaze mientras se instala");
+                p.cerrar.set_visible(false);
                 p.atras.set_visible(false);
                 p.siguiente.set_visible(false);
             }
@@ -673,7 +726,6 @@ impl Instalador {
                 p.siguiente.set_sensitive(true);
             }
             Paso::Fallo => {
-                p.ocultar.set_label("Cerrar");
                 p.atras.set_visible(false);
                 p.siguiente.set_label("Volver a intentarlo");
                 p.siguiente.set_sensitive(true);
@@ -686,6 +738,10 @@ impl Instalador {
         let paso = self.i.e.borrow().paso;
         match paso {
             Paso::Comprobar => self.comprobar(),
+            Paso::Red => {
+                self.ir(Paso::Comprobar);
+                self.comprobar();
+            }
             Paso::Disco => self.ir(Paso::Comprobar),
             Paso::Confirmar => self.ir(Paso::Disco),
             _ => {}
@@ -705,22 +761,23 @@ impl Instalador {
             }
             Paso::Confirmar => self.instalar(),
             Paso::Hecho => {
+                self.energia("reboot");
                 if demostracion() {
-                    self.ocultar();
                     self.ir(Paso::Comprobar);
-                } else {
-                    let _ = gio::Subprocess::newv(
-                        &[OsStr::new("systemctl"), OsStr::new("reboot")],
-                        gio::SubprocessFlags::NONE,
-                    );
                 }
             }
             Paso::Fallo => {
                 self.ir(Paso::Comprobar);
                 self.comprobar();
             }
-            Paso::Instalando => {}
+            Paso::Instalando | Paso::Red => {}
         }
+    }
+
+    /// Abre la página del wifi.
+    fn ir_a_red(&self) {
+        self.ir(Paso::Red);
+        (self.partes().mirar_red)();
     }
 
     fn elegido(&self) -> Option<Disco> {
@@ -766,12 +823,22 @@ impl Instalador {
             let p = yo.partes();
             vaciar(&p.comprobaciones);
             for comprobacion in &lista {
-                p.comprobaciones.append(&fila_comprobacion(comprobacion));
+                let fila = fila_comprobacion(comprobacion);
+                // Sin Internet: conectarse a un wifi desde aquí mismo
+                if comprobacion.titulo == INTERNET && comprobacion.nota != Nota::Bien {
+                    let conectar = gtk::Button::with_label("Conectar");
+                    conectar.add_css_class("boton-principal");
+                    conectar.set_valign(gtk::Align::Center);
+                    let para_ir = yo.clone();
+                    conectar.connect_clicked(move |_| para_ir.ir_a_red());
+                    fila.append(&conectar);
+                }
+                p.comprobaciones.append(&fila);
             }
             let pie = if bloqueado && demostracion() {
                 "Falta algo imprescindible, pero como es una demostración puedes seguir."
             } else if bloqueado {
-                "Arregla lo que está en rojo y pulsa «Volver a comprobar». Para conectarte al wifi, pulsa «Seguir probando» y usa el icono de red de la barra; luego vuelve con «Instalar Kaze OS» en el menú inicio."
+                "Arregla lo que está en rojo y pulsa «Volver a comprobar»."
             } else if lista.iter().any(|c| c.nota == Nota::Aviso) {
                 "Puedes seguir, pero échale un ojo a lo que está en amarillo."
             } else {
@@ -853,7 +920,7 @@ impl Instalador {
         for (icono, que, valor) in [
             (disco.clase.icono(), "Disco", format!("{} · {} ({})", disco.modelo, discos::tamano(disco.tamano), disco.ruta)),
             ("eliminar", "Se borra", se_borra),
-            ("reloj", "Tardará", "Entre 10 y 30 minutos: se descargan unos 4 GB".to_string()),
+            ("reloj", "Tardará", "Entre 15 y 40 minutos: se descargan unos 5 GB".to_string()),
             ("persona", "Después", "Reinicias y la Bienvenida te ayuda a crear tu cuenta".to_string()),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -1085,6 +1152,7 @@ impl Instalador {
                 }
                 Fase::Instalar => "Colocando Kaze OS en el disco…".to_string(),
                 Fase::Arranque => "Preparando el arranque…".to_string(),
+                Fase::Compactar => "Comprimiendo el sistema para que ocupe menos…".to_string(),
                 Fase::Rematar => "Últimos detalles…".to_string(),
             };
             if cambiar_diapositiva {
@@ -1131,7 +1199,7 @@ impl Instalador {
                 "bienvenida-texto",
             ));
             let pasos: [(&str, &str, &str); 3] = [
-                ("reiniciar", "Reinicia el equipo", "Pulsa «Reiniciar ahora» cuando hayas terminado de curiosear."),
+                ("reiniciar", "Reinicia el equipo", "Pulsa «Reiniciar ahora»."),
                 (
                     "usb",
                     "Quita el USB",
@@ -1161,21 +1229,12 @@ impl Instalador {
             let pie = if externo {
                 "Lo has instalado en un disco externo: para arrancar desde él, elígelo en el menú de arranque del equipo (suele ser F12, F9 o Esc al encender)."
             } else {
-                "¿Vuelve a salir Kaze en vivo? El equipo sigue arrancando desde el USB: quítalo, o elige el disco en el menú de arranque (suele ser F12, F9 o Esc al encender)."
+                "¿Vuelve a salir este instalador? El equipo sigue arrancando desde el USB: quítalo, o elige el disco en el menú de arranque (suele ser F12, F9 o Esc al encender)."
             };
             let pie = etiqueta(pie, "ajustes-nota");
             pie.set_margin_top(6);
             p.fin.append(&pie);
             self.ir(Paso::Hecho);
-            self.i.avisos.publicar_sistema(
-                "Instalador de Kaze",
-                "marca",
-                "Kaze OS está instalado",
-                "Reinicia el equipo cuando quieras para estrenarlo.",
-                true,
-                &[],
-                |_| {},
-            );
         } else {
             self.pintar_fases(Some(false));
             let motivo = error.unwrap_or_else(|| "El instalador se ha cerrado antes de terminar".to_string());
@@ -1198,18 +1257,8 @@ impl Instalador {
             p.fin.append(&marco);
             p.fin.append(&etiqueta(&format!("El registro completo está en {REGISTRO}"), "ajustes-nota"));
             self.ir(Paso::Fallo);
-            self.i.avisos.publicar_sistema(
-                "Instalador de Kaze",
-                "info",
-                "No se ha podido instalar Kaze OS",
-                "Abre el instalador para ver qué ha pasado.",
-                true,
-                &[],
-                |_| {},
-            );
         }
         p.barra.set_fraction(if bien { 1.0 } else { p.barra.fraction() });
-        p.ventana.present();
     }
 }
 
@@ -1335,19 +1384,21 @@ async fn leer_discos() -> Vec<Disco> {
     }
 }
 
+const INTERNET: &str = "Conexión a Internet";
+
 fn comprobaciones(internet: &str, discos: &[Disco]) -> Vec<Comprobacion> {
     let mut lista = Vec::new();
 
     // Internet: Kaze OS se descarga al instalar
     let (nota, detalle) = match internet {
-        "full" => (Nota::Bien, "Conectado. Kaze OS se descarga durante la instalación (unos 4 GB)."),
+        "full" => (Nota::Bien, "Conectado. Kaze OS se descarga durante la instalación (unos 5 GB)."),
         "portal" => (Nota::Mal, "Esta red pide iniciar sesión en una página antes de dejarte navegar."),
         "limited" => (Nota::Mal, "Hay red, pero no llega a Internet."),
         _ => (Nota::Mal, "Sin conexión. Conéctate a un wifi o enchufa un cable de red."),
     };
     lista.push(Comprobacion {
         icono: if nota == Nota::Bien { "wifi_4" } else { "red_no" },
-        titulo: "Conexión a Internet",
+        titulo: INTERNET,
         detalle: detalle.into(),
         nota,
         imprescindible: true,
@@ -1357,14 +1408,14 @@ fn comprobaciones(internet: &str, discos: &[Disco]) -> Vec<Comprobacion> {
     let validos: Vec<&Disco> = discos.iter().filter(|d| d.pega().is_none()).collect();
     let mayor = validos.iter().map(|d| d.tamano).max().unwrap_or(0);
     let (nota, detalle) = if validos.is_empty() {
-        (Nota::Mal, format!("No hay ningún disco de al menos {} donde instalar.", discos::tamano(discos::MINIMO)))
+        (Nota::Mal, format!("No hay ningún disco de al menos {} donde instalar.", discos::MINIMO_TEXTO))
     } else if mayor < discos::RECOMENDADO {
         (
             Nota::Aviso,
             format!(
                 "Hay sitio ({}), pero va justo: recomendamos {} o más.",
                 discos::tamano(mayor),
-                discos::tamano(discos::RECOMENDADO)
+                discos::RECOMENDADO_TEXTO
             ),
         )
     } else if validos.len() == 1 {

@@ -186,6 +186,19 @@ pub fn guardar_fin(usuario: &str, apps: &[&str]) -> std::io::Result<()> {
     std::fs::write(carpeta.join("bienvenida-fin"), texto)
 }
 
+/// Al terminar entras directamente en tu cuenta, sin escribir la contraseña; para
+/// que tu llavero de contraseñas se abra igual, `kaze-bienvenida-fin` se la pasa a
+/// tu primera sesión. Solo vive en la memoria (la carpeta de la sesión, que
+/// desaparece al cerrarla), nunca en el disco.
+pub fn guardar_llave(clave: &str) {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let ruta = gtk::glib::user_runtime_dir().join("kaze-bienvenida-llave");
+    let _ = std::fs::remove_file(&ruta);
+    if let Ok(mut archivo) = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&ruta) {
+        let _ = archivo.write_all(clave.as_bytes());
+    }
+}
+
 /// Termina la Bienvenida: el sistema se lleva tus ajustes a tu cuenta y vuelve a
 /// la pantalla de inicio de sesión (esta sesión se cierra).
 pub async fn terminar() -> Result<(), String> {

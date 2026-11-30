@@ -5,6 +5,7 @@
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
 mod apps;
+mod apps_qt;
 mod autoarranque;
 mod avisos;
 mod bienvenida;
@@ -79,7 +80,9 @@ fn main() -> glib::ExitCode {
     // Estilos comunes de Kaze + los de la shell, siguiendo el modo claro u oscuro
     app.connect_startup(|_| kaze_ui::tema::iniciar(ESTILO));
     app.connect_activate(|app| {
-        if bienvenida::en_configuracion() {
+        if vivo::en_vivo() {
+            solo_instalador(app);
+        } else if bienvenida::en_configuracion() {
             solo_bienvenida(app);
         } else {
             construir_barra(app);
@@ -104,6 +107,20 @@ fn solo_bienvenida(app: &gtk::Application) {
     // Lo que cuente el compositor no nos hace falta (pero hay que leerlo)
     glib::spawn_future_local(async move {
         let _bienvenida = bienvenida;
+        while eventos.recv().await.is_ok() {}
+    });
+}
+
+/// Kaze OS en vivo (desde el USB): solo el instalador (sin barra, sin menú, sin escritorio).
+fn solo_instalador(app: &gtk::Application) {
+    let (canal, eventos) = ipc::conectar();
+    canal.enviar(&Orden::CambiarApariencia { apariencia: kaze_ui::tema::apariencia_actual() });
+    // Aquí no hay contraseña con la que desbloquear
+    canal.enviar(&Orden::AjustesBloqueo { minutos: None });
+    let instalador = instalador::Instalador::nuevo(app, canal, true);
+    instalador.abrir();
+    glib::spawn_future_local(async move {
+        let _instalador = instalador;
         while eventos.recv().await.is_ok() {}
     });
 }
@@ -146,21 +163,17 @@ fn construir_barra(app: &gtk::Application) {
     }
     // Las apps que se abren solas al entrar (una vez por sesión)
     autoarranque::arrancar_si_toca();
-    // Kaze OS en vivo (desde el USB): la tarjeta de "Probar / Instalar" y el instalador
+    // El instalador en modo demostración (`kaze-shell --instalar`): no toca ningún disco
     {
-        let instalador = instalador::Instalador::nuevo(app, canal.clone(), avisos.clone());
-        let vivo = vivo::Vivo::nuevo(app, instalador.clone());
+        let instalador = instalador::Instalador::nuevo(app, canal.clone(), false);
         let accion = gio::SimpleAction::new("instalar", None);
         let para_abrir = instalador.clone();
         accion.connect_activate(move |_, _| para_abrir.abrir());
         app.add_action(&accion);
         if INSTALAR_AL_ARRANCAR.with(|i| i.replace(false)) {
             instalador.abrir();
-        } else {
-            vivo.saludar_si_toca();
         }
     }
-    // La privacidad elegida (ubicación) donde la miran los portales
     bienvenida::sistema::aplicar_privacidad();
     // La Bienvenida en modo prueba: desde Configuración o con `kaze-shell --bienvenida`
     {
@@ -200,6 +213,9 @@ fn construir_barra(app: &gtk::Application) {
     // Las apps de GTK y de GNOME (y las de Flatpak, a través del portal) también
     avisar_apps_gtk(kaze_ui::tema::actual());
     kaze_ui::tema::al_cambiar(avisar_apps_gtk);
+    // …y para las de Qt y KDE (Dolphin, Okular…), con tu color de énfasis
+    apps_qt::avisar(&kaze_ui::tema::apariencia_actual());
+    kaze_ui::tema::al_cambiar_apariencia(apps_qt::avisar);
 
     let ventana = gtk::ApplicationWindow::new(app);
     ventana.add_css_class("barra");
