@@ -59,7 +59,7 @@ fi
 
 # 3. Se acabó la Bienvenida: ya no entra sola y su cuenta ya no puede cambiar nada
 touch "$terminada"
-rm -f /etc/sddm.conf.d/kaze-bienvenida.conf
+rm -f /etc/plasmalogin.conf.d/kaze-bienvenida.conf /etc/sddm.conf.d/kaze-bienvenida.conf
 # La pantalla de inicio de sesión, con tu cuenta y Kaze ya elegidos
 if [ -d /var/lib/sddm ]; then
   printf '[Last]\nUser=%s\nSession=/usr/share/wayland-sessions/kaze.desktop\n' "$usuario" >/var/lib/sddm/state.conf

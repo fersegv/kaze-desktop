@@ -12,7 +12,8 @@
 set -u
 
 terminada=/var/lib/kaze/bienvenida-terminada
-autologin=/etc/sddm.conf.d/kaze-bienvenida.conf
+# Entrar solo: Plasma Login Manager (Fedora 43 y siguientes) y SDDM (antes)
+autologin=(/etc/plasmalogin.conf.d/kaze-bienvenida.conf /etc/sddm.conf.d/kaze-bienvenida.conf)
 casa=/var/lib/kaze-bienvenida
 
 forzar=0
@@ -21,7 +22,7 @@ mkdir -p /var/lib/kaze
 [ "$forzar" -eq 1 ] && rm -f "$terminada"
 
 if [ -e "$terminada" ]; then
-  rm -f "$autologin"
+  rm -f "${autologin[@]}"
   exit 0
 fi
 
@@ -29,7 +30,7 @@ fi
 if [ "$forzar" -eq 0 ] && getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { hay = 1 } END { exit !hay }'; then
   echo "Bienvenida de Kaze: ya hay cuentas en este equipo, no hace falta"
   touch "$terminada"
-  rm -f "$autologin"
+  rm -f "${autologin[@]}"
   exit 0
 fi
 
@@ -46,8 +47,9 @@ fi
 install -d -o kaze-bienvenida -g kaze-bienvenida -m 0700 "$casa"
 rm -rf "$casa/.config" "$casa/.local" "$casa/.cache"
 
-mkdir -p /etc/sddm.conf.d
-cat >"$autologin" <<'FIN'
+for archivo in "${autologin[@]}"; do
+  mkdir -p "$(dirname "$archivo")"
+  cat >"$archivo" <<'FIN'
 # Bienvenida de Kaze: el primer arranque entra solo para configurar el equipo.
 # Se borra al terminar (kaze-bienvenida-fin).
 [Autologin]
@@ -55,4 +57,5 @@ User=kaze-bienvenida
 Session=kaze.desktop
 Relogin=false
 FIN
+done
 echo "Bienvenida de Kaze: preparada"
