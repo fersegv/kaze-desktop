@@ -2052,3 +2052,163 @@ window.bienvenida {
   min-width: 34px;
   min-height: 34px;
 }
+
+/* El instalador de Kaze OS (comparte el aspecto de la Bienvenida) */
+.instalador-punto {
+  min-width: 10px;
+  min-height: 10px;
+  border-radius: 999px;
+}
+
+.instalador-punto.nota-bien {
+  background-color: #4cc38a;
+  box-shadow: 0 0 10px alpha(#4cc38a, 0.6);
+}
+
+.instalador-punto.nota-aviso {
+  background-color: #f0b429;
+  box-shadow: 0 0 10px alpha(#f0b429, 0.6);
+}
+
+.instalador-punto.nota-mal {
+  background-color: #ff6b5e;
+  box-shadow: 0 0 10px alpha(#ff6b5e, 0.6);
+}
+
+.instalador-disco {
+  padding: 4px 2px;
+}
+
+.instalador-barra {
+  border-radius: 5px;
+  margin-top: 3px;
+  margin-bottom: 1px;
+}
+
+.instalador-parte {
+  border-radius: 3px;
+  min-height: 14px;
+}
+
+.instalador-parte.windows {
+  background-color: #3b8eea;
+}
+
+.instalador-parte.linux {
+  background-color: #e8a33d;
+}
+
+.instalador-parte.datos {
+  background-color: #9b7fe6;
+}
+
+.instalador-parte.arranque {
+  background-color: #7d8b99;
+}
+
+.instalador-parte.nada {
+  background-color: alpha(@kaze_texto, 0.12);
+}
+
+.instalador-parte.kaze {
+  background-image: linear-gradient(to right, alpha(@kaze_acento, 0.75), @kaze_acento);
+}
+
+.instalador-pronto {
+  padding: 2px 4px;
+}
+
+.instalador-valor {
+  font-size: 13px;
+}
+
+.instalador-peligro {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background-color: alpha(@kaze_peligro, 0.16);
+  border: 1px solid alpha(@kaze_peligro, 0.55);
+}
+
+.instalador-peligro-texto {
+  font-size: 13px;
+}
+
+.instalador-peligro checkbutton {
+  font-weight: 600;
+}
+
+.instalador-fase {
+  padding: 5px 12px;
+  border-radius: 8px;
+}
+
+.instalador-fase.actual {
+  background-color: alpha(@kaze_acento, 0.14);
+}
+
+.instalador-fase.actual .instalador-fase-nombre {
+  font-weight: 600;
+}
+
+.instalador-fase.pendiente .instalador-fase-nombre {
+  color: alpha(@kaze_texto, 0.5);
+}
+
+.instalador-pendiente {
+  min-width: 6px;
+  min-height: 6px;
+  border-radius: 999px;
+  background-color: alpha(@kaze_texto, 0.3);
+}
+
+.instalador-progreso {
+  margin-top: 6px;
+}
+
+.instalador-progreso trough,
+.instalador-progreso progress {
+  min-height: 8px;
+  border-radius: 4px;
+}
+
+.instalador-progreso progress {
+  background-image: linear-gradient(to right, alpha(@kaze_acento, 0.7), @kaze_acento);
+}
+
+.instalador-porcentaje {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.instalador-diapositiva {
+  padding: 16px 18px;
+  border-radius: 12px;
+  background-color: alpha(@kaze_texto, 0.05);
+}
+
+.instalador-diapositiva-titulo {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.instalador-registro,
+.instalador-registro text {
+  background-color: transparent;
+}
+
+.instalador-registro {
+  font-size: 11px;
+  padding: 8px;
+  border-radius: 8px;
+  background-color: alpha(@kaze_texto, 0.06);
+  color: alpha(@kaze_texto, 0.85);
+}
+
+.instalador-numero {
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 999px;
+  background-color: @kaze_acento;
+  color: white;
+  font-weight: 700;
+}

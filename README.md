@@ -332,6 +332,8 @@ kaze-shell/src/
 ├── autoarranque/      → apps al iniciar sesión y su página de Configuración
 ├── energia/           → minutos de pantalla y suspender, batería baja, apps que piden no apagar (salvapantallas.rs) y la página de Energía
 ├── vivo.rs            → Kaze OS en vivo (desde el USB): la tarjeta de "Probar Kaze OS / Instalar Kaze OS"
+├── instalador/        → el instalador de Kaze OS: comprobar el equipo, elegir disco, confirmar, instalar (con progreso) y reiniciar
+│                        (discos.rs: los discos según lsblk; progreso.rs: entender la salida de bootc; el trabajo lo hace sistema/usr/libexec/kaze-instalar)
 ├── bienvenida/        → la Bienvenida del primer arranque: los pasos (mod.rs), idiomas, países, teclados y apps (datos.rs), sus textos en 9 idiomas (textos.rs) y lo que cambia en el sistema por D-Bus (sistema.rs)
 ├── captura.rs         → capturas: recortar (rectángulo, ventana, pantalla), guardar y avisar
 ├── widgets/mod.rs     → los widgets del escritorio: dónde va cada uno, modo colocar (arrastrar con imán y guías) y la galería
@@ -411,6 +413,7 @@ kaze-ui/
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, visor de fotos, editor de texto
 - [x] **8a. Bienvenida (primer arranque)**: idioma, región y hora, teclado, red, tu cuenta, privacidad, tema, color, fondo y apps (`kaze-shell/src/bienvenida/`)
 - [x] **8b. ISO en vivo** para probar Kaze OS sin instalar: tarjeta "Probar / Instalar" al entrar (`kaze-shell/src/vivo.rs`; la ISO se hace en `fersegv/kaze-os`, carpeta `vivo/`)
+- [x] **8c. Instalador propio**: desde Kaze en vivo, "Instalar Kaze OS" comprueba el equipo, deja elegir el disco y lo instala con `bootc install to-disk` (`kaze-shell/src/instalador/`, `sistema/usr/libexec/kaze-instalar`). Fuera de Kaze en vivo funciona en modo demostración (`kaze-shell --instalar`): no toca nada
 - [ ] **8c. Instalador Kaze**: elegir disco, cifrado, progreso y reiniciar a la Bienvenida
 
 ---

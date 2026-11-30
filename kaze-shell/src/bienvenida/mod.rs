@@ -50,8 +50,10 @@ const LOGO: &[u8] = include_bytes!("../../recursos/logo.png");
 const ILUSTRACIONES: &[(&str, &[u8])] = &[
     ("bolsa", include_bytes!("../../recursos/bienvenida/bolsa.png")),
     ("cohete", include_bytes!("../../recursos/bienvenida/cohete.png")),
+    ("disco", include_bytes!("../../recursos/bienvenida/disco.png")),
     ("escudo", include_bytes!("../../recursos/bienvenida/escudo.png")),
     ("globo", include_bytes!("../../recursos/bienvenida/globo.png")),
+    ("info", include_bytes!("../../recursos/bienvenida/info.png")),
     ("lista", include_bytes!("../../recursos/bienvenida/lista.png")),
     ("marca", include_bytes!("../../recursos/bienvenida/marca.png")),
     ("persona", include_bytes!("../../recursos/bienvenida/persona.png")),
@@ -62,7 +64,7 @@ const ILUSTRACIONES: &[(&str, &[u8])] = &[
     ("wifi_4", include_bytes!("../../recursos/bienvenida/wifi_4.png")),
 ];
 
-fn ilustracion(nombre: &str) -> Option<gdk::Texture> {
+pub(crate) fn ilustracion(nombre: &str) -> Option<gdk::Texture> {
     let (_, bytes) = ILUSTRACIONES.iter().find(|(n, _)| *n == nombre)?;
     gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()
 }

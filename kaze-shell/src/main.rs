@@ -18,6 +18,7 @@ mod menu;
 mod permisos;
 mod personalizar;
 mod unidades;
+mod instalador;
 mod vivo;
 mod widgets;
 
@@ -147,13 +148,14 @@ fn construir_barra(app: &gtk::Application) {
     autoarranque::arrancar_si_toca();
     // Kaze OS en vivo (desde el USB): la tarjeta de "Probar / Instalar" y el instalador
     {
-        let vivo = vivo::Vivo::nuevo(app);
+        let instalador = instalador::Instalador::nuevo(app, canal.clone(), avisos.clone());
+        let vivo = vivo::Vivo::nuevo(app, instalador.clone());
         let accion = gio::SimpleAction::new("instalar", None);
-        let para_abrir = vivo.clone();
-        accion.connect_activate(move |_, _| para_abrir.abrir(vivo::Cara::Instalar));
+        let para_abrir = instalador.clone();
+        accion.connect_activate(move |_, _| para_abrir.abrir());
         app.add_action(&accion);
         if INSTALAR_AL_ARRANCAR.with(|i| i.replace(false)) {
-            vivo.abrir(vivo::Cara::Instalar);
+            instalador.abrir();
         } else {
             vivo.saludar_si_toca();
         }

@@ -2,8 +2,9 @@
 //!
 //! La ISO en vivo de Kaze OS trae el archivo `/usr/share/kaze/vivo`. Con él, al
 //! entrar sale una tarjeta: **Probar Kaze OS** (se cierra y lo usas tal cual; nada
-//! se guarda en el equipo) o **Instalar Kaze OS**. El instalador se abre también
-//! desde el menú inicio ("Instalar Kaze OS") o con `kaze-shell --instalar`.
+//! se guarda en el equipo) o **Instalar Kaze OS**, que abre el instalador
+//! (`crate::instalador`). El instalador se abre también desde el menú inicio
+//! ("Instalar Kaze OS") o con `kaze-shell --instalar`.
 //!
 //! Para verla sin la ISO (pruebas): `KAZE_VIVO=1`.
 
@@ -19,24 +20,16 @@ pub fn en_vivo() -> bool {
     std::env::var_os("KAZE_VIVO").is_some() || std::path::Path::new("/usr/share/kaze/vivo").exists()
 }
 
-/// Qué cara de la tarjeta se enseña.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Cara {
-    /// "Estás probando Kaze OS": probar o instalar
-    Hola,
-    /// El instalador
-    Instalar,
-}
-
 #[derive(Clone)]
 pub struct Vivo {
     app: gtk::Application,
-    abierta: Rc<RefCell<Option<(gtk::ApplicationWindow, gtk::Stack)>>>,
+    instalador: crate::instalador::Instalador,
+    abierta: Rc<RefCell<Option<gtk::ApplicationWindow>>>,
 }
 
 impl Vivo {
-    pub fn nuevo(app: &gtk::Application) -> Self {
-        Vivo { app: app.clone(), abierta: Rc::default() }
+    pub fn nuevo(app: &gtk::Application, instalador: crate::instalador::Instalador) -> Self {
+        Vivo { app: app.clone(), instalador, abierta: Rc::default() }
     }
 
     /// Al entrar en la sesión en vivo, la tarjeta sale sola (una vez por sesión:
@@ -50,32 +43,26 @@ impl Vivo {
             return;
         }
         let _ = std::fs::write(&marca, "");
-        self.abrir(Cara::Hola);
+        self.abrir();
     }
 
-    pub fn abrir(&self, cara: Cara) {
-        let nombre = match cara {
-            Cara::Hola => "hola",
-            Cara::Instalar => "instalar",
-        };
-        if let Some((ventana, pila)) = self.abierta.borrow().as_ref() {
-            pila.set_visible_child_name(nombre);
+    pub fn abrir(&self) {
+        if let Some(ventana) = self.abierta.borrow().as_ref() {
             ventana.present();
             return;
         }
-        let (ventana, pila) = self.construir();
-        pila.set_visible_child_name(nombre);
+        let ventana = self.construir();
         ventana.present();
-        self.abierta.replace(Some((ventana, pila)));
+        self.abierta.replace(Some(ventana));
     }
 
     fn cerrar(&self) {
-        if let Some((ventana, _)) = self.abierta.take() {
+        if let Some(ventana) = self.abierta.take() {
             ventana.destroy();
         }
     }
 
-    fn construir(&self) -> (gtk::ApplicationWindow, gtk::Stack) {
+    fn construir(&self) -> gtk::ApplicationWindow {
         let ventana = gtk::ApplicationWindow::new(&self.app);
         ventana.add_css_class("bienvenida");
         ventana.init_layer_shell();
@@ -97,19 +84,12 @@ impl Vivo {
         raiz.set_child(Some(&fondo));
         raiz.add_overlay(&velo);
 
-        let pila = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .transition_duration(250)
-            .build();
-        pila.add_named(&self.cara_hola(&pila), Some("hola"));
-        pila.add_named(&self.cara_instalar(&pila), Some("instalar"));
-
         let tarjeta = gtk::Box::new(gtk::Orientation::Vertical, 0);
         tarjeta.add_css_class("bienvenida-tarjeta");
         tarjeta.set_halign(gtk::Align::Center);
         tarjeta.set_valign(gtk::Align::Center);
         tarjeta.set_size_request(620, 440);
-        tarjeta.append(&pila);
+        tarjeta.append(&self.cara_hola());
         raiz.add_overlay(&tarjeta);
 
         // Esc: seguir probando
@@ -124,10 +104,10 @@ impl Vivo {
         });
         ventana.add_controller(teclas);
         ventana.set_child(Some(&raiz));
-        (ventana, pila)
+        ventana
     }
 
-    fn cara_hola(&self, pila: &gtk::Stack) -> gtk::Widget {
+    fn cara_hola(&self) -> gtk::Widget {
         let caja = cara("Estás probando Kaze OS", "Kaze OS funciona ahora desde el USB: puedes probarlo todo con calma. Nada se guarda en este equipo hasta que lo instales.");
         let probar = gtk::Button::with_label("Probar Kaze OS");
         probar.add_css_class("boton-secundario");
@@ -137,8 +117,11 @@ impl Vivo {
         instalar.add_css_class("bienvenida-empezar");
         let yo = self.clone();
         probar.connect_clicked(move |_| yo.cerrar());
-        let pila = pila.clone();
-        instalar.connect_clicked(move |_| pila.set_visible_child_name("instalar"));
+        let yo = self.clone();
+        instalar.connect_clicked(move |_| {
+            yo.cerrar();
+            yo.instalador.abrir();
+        });
         let botones = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         botones.set_halign(gtk::Align::Center);
         botones.append(&probar);
@@ -148,31 +131,6 @@ impl Vivo {
         nota.add_css_class("ajustes-nota");
         nota.set_margin_top(18);
         caja.append(&nota);
-        caja.upcast()
-    }
-
-    /// El instalador de Kaze. De momento avisa de que está en camino: el de verdad
-    /// (elegir disco, progreso y reiniciar a la Bienvenida) va aquí.
-    fn cara_instalar(&self, pila: &gtk::Stack) -> gtk::Widget {
-        let caja = cara(
-            "El instalador de Kaze está en camino",
-            "Muy pronto podrás instalar Kaze OS en tu disco desde aquí, en un par de clics. Mientras tanto, sigue probándolo: todo lo que ves funciona desde el USB.",
-        );
-        let atras = gtk::Button::with_label("Atrás");
-        atras.add_css_class("boton-secundario");
-        atras.add_css_class("bienvenida-empezar");
-        let seguir = gtk::Button::with_label("Seguir probando");
-        seguir.add_css_class("boton-principal");
-        seguir.add_css_class("bienvenida-empezar");
-        let pila = pila.clone();
-        atras.connect_clicked(move |_| pila.set_visible_child_name("hola"));
-        let yo = self.clone();
-        seguir.connect_clicked(move |_| yo.cerrar());
-        let botones = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        botones.set_halign(gtk::Align::Center);
-        botones.append(&atras);
-        botones.append(&seguir);
-        caja.append(&botones);
         caja.upcast()
     }
 }

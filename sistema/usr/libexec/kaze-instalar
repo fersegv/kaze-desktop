@@ -1,0 +1,183 @@
+#!/bin/bash
+# Instala Kaze OS en un disco. Lo llama el instalador de Kaze (kaze-shell) como
+# root desde la sesión en vivo:
+#
+#   sudo -n /usr/libexec/kaze-instalar --disco /dev/sda --imagen ghcr.io/…/kaze-os:latest
+#
+# BORRA EL DISCO ENTERO. Antes comprueba que es un disco de verdad y que no es el
+# USB desde el que está arrancado Kaze. Con `--simular` no toca nada: escribe lo
+# mismo que escribiría una instalación real, para probar el instalador.
+#
+# Habla con el instalador por la salida, con líneas que empiezan por "@kaze":
+#   @kaze fase preparar|descargar|instalar|arranque|rematar
+#   @kaze avance 42          (solo al simular)
+#   @kaze error <qué ha pasado>
+#   @kaze fin
+# Todo lo demás es el registro (también queda en /tmp/kaze-instalar.log).
+
+set -u
+export LC_ALL=C
+
+disco=""
+imagen=""
+simular=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --disco) disco="${2:-}"; shift 2 ;;
+        --imagen) imagen="${2:-}"; shift 2 ;;
+        --simular) simular=1; shift ;;
+        *) echo "@kaze error Opción desconocida: $1"; exit 2 ;;
+    esac
+done
+[ "${KAZE_INSTALAR_SIMULAR:-}" = 1 ] && simular=1
+
+registro=/tmp/kaze-instalar.log
+: > "$registro" 2>/dev/null || registro=/dev/null
+exec > >(tee -a "$registro") 2>&1
+
+fallo() {
+    echo "@kaze error $*"
+    exit 1
+}
+
+fase() {
+    echo "@kaze fase $1"
+}
+
+# La imagen: la que diga el instalador o la que apunta la ISO en vivo
+if [ -z "$imagen" ] && [ -r /usr/share/kaze/vivo ]; then
+    imagen=$(sed -n 's/^imagen=//p' /usr/share/kaze/vivo | head -n1)
+fi
+[ -n "$imagen" ] || imagen=ghcr.io/fersegv/kaze-os:latest
+[ -n "$disco" ] || fallo "No se ha dicho en qué disco instalar"
+
+echo "Instalador de Kaze OS · $(date '+%Y-%m-%d %H:%M:%S')"
+echo "Disco: $disco"
+echo "Imagen: $imagen"
+
+# --- Simulación: nada se toca -------------------------------------------------
+if [ "$simular" = 1 ]; then
+    paso=${KAZE_INSTALAR_PASO:-0.5}
+    echo "(simulación: no se toca ningún disco)"
+    fase preparar
+    echo "Desmontando $disco"; sleep "$paso"
+    echo "+ bootc install to-disk --wipe --filesystem btrfs --source-imgref docker://$imagen $disco"
+    echo "Installing image: docker://$imagen"; sleep "$paso"
+    echo "Wiping device $disco"; sleep "$paso"
+    echo "Creating root filesystem (btrfs)"; sleep "$paso"
+    echo "@kaze avance 4"
+    echo "Initializing ostree layout"; sleep "$paso"
+    fase descargar
+    echo "Deploying container image"
+    echo "layers already present: 0; layers needed: 68 (4.1 GB)"
+    if [ "${KAZE_INSTALAR_FALLAR:-}" = 1 ]; then
+        sleep "$paso"
+        echo "error: Deploying: Pulling: Fetching layer: error sending request: connection reset by peer"
+        fallo "bootc ha terminado con un error (código 1)"
+    fi
+    for n in $(seq 6 2 74); do
+        echo "@kaze avance $n"
+        echo "Fetched layer sha256:$(printf '%04x' $((n * 977)))… ($((n * 55)) MB)"
+        sleep "$paso"
+    done
+    fase instalar
+    for n in 78 82 86; do
+        echo "@kaze avance $n"; sleep "$paso"
+    done
+    echo "Deployment complete"
+    fase arranque
+    echo "Running bootupctl to install bootloader"; sleep "$paso"
+    echo "@kaze avance 92"
+    echo "Installed: grub.cfg"; sleep "$paso"
+    fase rematar
+    echo "Trimming root"; sleep "$paso"
+    echo "@kaze avance 97"
+    echo "Finalizing filesystem root"; sleep "$paso"
+    echo "Installation complete!"
+    echo "Redes wifi guardadas: 1"
+    echo "@kaze avance 100"
+    echo "@kaze fin"
+    exit 0
+fi
+
+# --- De verdad ----------------------------------------------------------------
+[ "$(id -u)" = 0 ] || fallo "Hay que ser administrador para instalar"
+command -v bootc >/dev/null || fallo "Falta bootc en este sistema"
+[ -b "$disco" ] || fallo "$disco no es un disco"
+[ "$(lsblk -dno TYPE "$disco" 2>/dev/null)" = disk ] || fallo "$disco no es un disco entero"
+
+# Nunca el disco desde el que está arrancado Kaze
+vivo=$(findmnt -no SOURCE /run/initramfs/live 2>/dev/null || true)
+if [ -n "$vivo" ]; then
+    padre=$(lsblk -no PKNAME "$vivo" 2>/dev/null | head -n1)
+    if [ "$vivo" = "$disco" ] || [ "/dev/$padre" = "$disco" ]; then
+        fallo "Ese es el USB desde el que está arrancado Kaze OS"
+    fi
+fi
+if lsblk -nro MOUNTPOINTS "$disco" | grep -qxE '/|/sysroot|/run/initramfs/live'; then
+    fallo "Ese disco lo está usando el sistema ahora mismo"
+fi
+
+fase preparar
+# Soltar el disco: memoria de intercambio, carpetas montadas y volúmenes
+for parte in $(lsblk -nrpo NAME "$disco"); do
+    swapoff "$parte" 2>/dev/null || true
+done
+lsblk -nro MOUNTPOINTS "$disco" | grep / | sort -r | while read -r punto; do
+    echo "Desmontando $punto"
+    umount -R "$punto" 2>/dev/null || umount -l "$punto" 2>/dev/null || true
+done
+for mapa in $(lsblk -nrpo NAME,TYPE "$disco" | awk '$2=="lvm" || $2=="crypt" {print $1}'); do
+    dmsetup remove --force "$mapa" 2>/dev/null || true
+done
+udevadm settle 2>/dev/null || true
+
+argumentos=(install to-disk --wipe --filesystem btrfs
+    --source-imgref "docker://$imagen" --target-imgref "$imagen"
+    --skip-fetch-check --karg=quiet --karg=rhgb)
+# Disco externo (USB): que arranque en cualquier equipo, sin tocar el firmware
+if [ "$(lsblk -dno RM "$disco")" = 1 ] || [ "$(lsblk -dno TRAN "$disco")" = usb ]; then
+    argumentos+=(--generic-image)
+fi
+# Sin SELinux en el sistema en vivo no se pueden poner las etiquetas
+if [ ! -e /sys/fs/selinux/enforce ]; then
+    echo "Aviso: SELinux no está cargado; se instala sin él"
+    argumentos+=(--disable-selinux)
+fi
+
+echo "+ bootc ${argumentos[*]} $disco"
+bootc "${argumentos[@]}" "$disco"
+codigo=$?
+[ "$codigo" = 0 ] || fallo "bootc ha terminado con un error (código $codigo)"
+
+# Llevar al sistema nuevo las redes wifi que has usado aquí, para que la
+# Bienvenida ya tenga Internet. Si algo de esto falla, no pasa nada.
+fase rematar
+(
+    raiz=$(lsblk -nrpo NAME,LABEL "$disco" | awk '$2=="root" {print $1; exit}')
+    [ -n "$raiz" ] || exit 0
+    destino=/run/kaze-destino
+    mkdir -p "$destino"
+    mount "$raiz" "$destino" || exit 0
+    redes=0
+    for etc in "$destino"/ostree/deploy/*/deploy/*/etc; do
+        [ -d "$etc" ] || continue
+        carpeta="$etc/NetworkManager/system-connections"
+        mkdir -p "$carpeta"
+        for red in /etc/NetworkManager/system-connections/*.nmconnection; do
+            [ -f "$red" ] || continue
+            cp "$red" "$carpeta/" || continue
+            chown root:root "$carpeta/$(basename "$red")"
+            chmod 600 "$carpeta/$(basename "$red")"
+            chcon --reference="$carpeta" "$carpeta/$(basename "$red")" 2>/dev/null || true
+            redes=$((redes + 1))
+        done
+    done
+    echo "Redes wifi guardadas: $redes"
+    cp "$registro" "$destino/kaze-instalar.log" 2>/dev/null || true
+    umount "$destino" || umount -l "$destino"
+) || true
+sync
+
+echo "@kaze fin"
+exit 0
