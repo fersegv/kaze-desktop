@@ -50,8 +50,9 @@ impl Default for Bloqueo {
 impl Kaze {
     /// Bloquea la pantalla (si no lo estaba) y avisa a la shell para que enseñe el bloqueo.
     pub fn bloquear(&mut self) {
-        // En la Bienvenida (el primer arranque) aún no hay cuenta con contraseña: no se bloquea
-        if std::env::var_os("KAZE_BIENVENIDA").is_some() {
+        // En la Bienvenida (el primer arranque) y en la ISO en vivo no hay cuenta con
+        // contraseña: no se bloquea (no habría forma de volver)
+        if std::env::var_os("KAZE_BIENVENIDA").is_some() || std::env::var_os("KAZE_VIVO").is_some() {
             return;
         }
         if !self.bloqueo.activo {

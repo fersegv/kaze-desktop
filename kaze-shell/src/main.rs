@@ -18,6 +18,7 @@ mod menu;
 mod permisos;
 mod personalizar;
 mod unidades;
+mod vivo;
 mod widgets;
 
 use std::{cell::RefCell, rc::Rc};
@@ -34,6 +35,8 @@ const ESTILO: &str = include_str!("estilo.css");
 thread_local! {
     /// `kaze-shell --bienvenida` sin otra shell abierta: abrirla en cuanto arranque
     static BIENVENIDA_AL_ARRANCAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Lo mismo con `kaze-shell --instalar`
+    static INSTALAR_AL_ARRANCAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn main() -> glib::ExitCode {
@@ -46,7 +49,22 @@ fn main() -> glib::ExitCode {
         "Abrir la Bienvenida de Kaze en modo prueba (no toca tu cuenta ni el sistema)",
         None,
     );
+    app.add_main_option(
+        "instalar",
+        glib::Char::from(b'i'),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Abrir el instalador de Kaze OS",
+        None,
+    );
     app.connect_handle_local_options(|app, opciones| {
+        if opciones.contains("instalar") {
+            if app.register(gio::Cancellable::NONE).is_ok() && app.is_remote() {
+                app.activate_action("instalar", None);
+                return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
+            }
+            INSTALAR_AL_ARRANCAR.with(|i| i.set(true));
+        }
         if opciones.contains("bienvenida") {
             // Si ya hay una shell, se lo pedimos a ella
             if app.register(gio::Cancellable::NONE).is_ok() && app.is_remote() {
@@ -127,6 +145,19 @@ fn construir_barra(app: &gtk::Application) {
     }
     // Las apps que se abren solas al entrar (una vez por sesión)
     autoarranque::arrancar_si_toca();
+    // Kaze OS en vivo (desde el USB): la tarjeta de "Probar / Instalar" y el instalador
+    {
+        let vivo = vivo::Vivo::nuevo(app);
+        let accion = gio::SimpleAction::new("instalar", None);
+        let para_abrir = vivo.clone();
+        accion.connect_activate(move |_, _| para_abrir.abrir(vivo::Cara::Instalar));
+        app.add_action(&accion);
+        if INSTALAR_AL_ARRANCAR.with(|i| i.replace(false)) {
+            vivo.abrir(vivo::Cara::Instalar);
+        } else {
+            vivo.saludar_si_toca();
+        }
+    }
     // La privacidad elegida (ubicación) donde la miran los portales
     bienvenida::sistema::aplicar_privacidad();
     // La Bienvenida en modo prueba: desde Configuración o con `kaze-shell --bienvenida`

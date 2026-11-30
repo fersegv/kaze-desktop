@@ -331,6 +331,7 @@ kaze-shell/src/
 ├── unidades.rs        → USB y discos externos: montar al conectar, avisar y expulsar (UDisks)
 ├── autoarranque/      → apps al iniciar sesión y su página de Configuración
 ├── energia/           → minutos de pantalla y suspender, batería baja, apps que piden no apagar (salvapantallas.rs) y la página de Energía
+├── vivo.rs            → Kaze OS en vivo (desde el USB): la tarjeta de "Probar Kaze OS / Instalar Kaze OS"
 ├── bienvenida/        → la Bienvenida del primer arranque: los pasos (mod.rs), idiomas, países, teclados y apps (datos.rs), sus textos en 9 idiomas (textos.rs) y lo que cambia en el sistema por D-Bus (sistema.rs)
 ├── captura.rs         → capturas: recortar (rectángulo, ventana, pantalla), guardar y avisar
 ├── widgets/mod.rs     → los widgets del escritorio: dónde va cada uno, modo colocar (arrastrar con imán y guías) y la galería
@@ -409,7 +410,7 @@ kaze-ui/
 - [x] **7g. Sistema base**: Kaze dentro de Kaze OS (sesión por defecto), permisos de administrador (polkit), llavero de contraseñas, portales (elegir archivos, tema, no apagar), USB, apps al iniciar sesión y energía (apagar pantalla, suspender, batería)
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, visor de fotos, editor de texto
 - [x] **8a. Bienvenida (primer arranque)**: idioma, región y hora, teclado, red, tu cuenta, privacidad, tema, color, fondo y apps (`kaze-shell/src/bienvenida/`)
-- [ ] **8b. ISO en vivo** para probar Kaze OS sin instalar
+- [x] **8b. ISO en vivo** para probar Kaze OS sin instalar: tarjeta "Probar / Instalar" al entrar (`kaze-shell/src/vivo.rs`; la ISO se hace en `fersegv/kaze-os`, carpeta `vivo/`)
 - [ ] **8c. Instalador Kaze**: elegir disco, cifrado, progreso y reiniciar a la Bienvenida
 
 ---
