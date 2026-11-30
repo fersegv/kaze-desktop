@@ -2,7 +2,7 @@
 # Bienvenida de Kaze: termina la configuración del primer arranque (lo pide la
 # Bienvenida al pulsar "Empezar a usar Kaze"; corre como root).
 #
-# 1. Lleva tus ajustes de Kaze (tema, fondo, privacidad…) a tu cuenta nueva.
+# 1. Lleva tus ajustes de Kaze (tema, fondo, widgets, privacidad…) a tu cuenta nueva.
 # 2. Deja preparadas las apps que elegiste (las instala kaze-bienvenida-apps).
 # 3. Quita el inicio automático y vuelve a la pantalla de inicio de sesión, con
 #    tu cuenta ya elegida.
@@ -40,7 +40,7 @@ hogar=$(getent passwd "$usuario" | cut -d: -f6)
 if [ -d "$hogar" ]; then
   install -d -o "$usuario" -g "$grupo" -m 0700 "$hogar/.config"
   install -d -o "$usuario" -g "$grupo" -m 0755 "$hogar/.config/kaze"
-  for archivo in apariencia.json fondo.json avisos.json bloqueo.json privacidad.json energia.json entrada.json; do
+  for archivo in apariencia.json fondo.json avisos.json bloqueo.json privacidad.json energia.json entrada.json widgets.json; do
     origen="$ajustes/$archivo"
     if [ -f "$origen" ] && [ ! -L "$origen" ]; then
       install -o "$usuario" -g "$grupo" -m 0644 "$origen" "$hogar/.config/kaze/$archivo"

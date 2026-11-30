@@ -268,15 +268,16 @@ Para editar código dentro de la VM: `kate archivo.rs` (el editor de KDE) o inst
 
 Lo primero que ves al encender un Kaze OS recién instalado, como en Windows: a pantalla completa sobre tu fondo difuminado, un "Hola" en muchos idiomas y luego, paso a paso:
 
-1. **Idioma** (el del sistema y las apps; Kaze, de momento, en español)
+1. **Idioma**: al pulsar Siguiente, la Bienvenida sigue en ese idioma (español, català, euskara, galego, English, français, Deutsch, italiano, português); el resto de Kaze, de momento, en español
 2. **Región y hora**: país, zona horaria (con su hora de allí) y hora automática
 3. **Teclado**: cambia al momento y lo pruebas escribiendo
 4. **Red**: cable o wifi (con contraseña)
 5. **Tu cuenta**: nombre, usuario, contraseña (te dice si es floja) y nombre del equipo
 6. **Privacidad**: ubicación, avisos en la pantalla de bloqueo, bloquear al no usar el equipo
 7. **Personaliza**: claro u oscuro, color de énfasis, fondo y barra centrada o a la izquierda (todo cambia al momento)
-8. **Apps**: elige de Flathub (Firefox, Telegram, OBS, GIMP, Godot, VS Code…)
-9. **Resumen** con "Cambiar" en cada cosa, y **Terminar**
+8. **Escritorio**: qué widgets quieres (reloj, tiempo, música, sistema, calendario, notas)
+9. **Apps**: elige de Flathub (Firefox, Telegram, OBS, GIMP, Godot, VS Code…)
+10. **Resumen** con "Cambiar" en cada cosa, y **Terminar**
 
 Cómo funciona: si al arrancar no hay ninguna cuenta de persona, `kaze-bienvenida-preparar.service` hace que entre sola una cuenta temporal (`kaze-bienvenida`), y Kaze solo enseña la Bienvenida (`KAZE_BIENVENIDA=1`: sin barra y sin bloqueo). Al terminar crea tu cuenta (AccountsService) y pone idioma, teclado, hora y nombre del equipo (localed, timedated, hostnamed); una regla de polkit le deja hacerlo sin contraseña, y solo hasta que termina. Luego `kaze-bienvenida-fin.service` pasa tus ajustes a tu cuenta, deja las apps instalándose (`kaze-bienvenida-apps.service`, reintenta si no hay Internet) y vuelve a la pantalla de inicio de sesión con tu cuenta elegida (`kaze-shell/src/bienvenida/`, `sistema/usr/libexec/kaze-bienvenida-*`).
 
@@ -330,7 +331,7 @@ kaze-shell/src/
 ├── unidades.rs        → USB y discos externos: montar al conectar, avisar y expulsar (UDisks)
 ├── autoarranque/      → apps al iniciar sesión y su página de Configuración
 ├── energia/           → minutos de pantalla y suspender, batería baja, apps que piden no apagar (salvapantallas.rs) y la página de Energía
-├── bienvenida/        → la Bienvenida del primer arranque: los pasos (mod.rs), idiomas, países, teclados y apps (datos.rs) y lo que cambia en el sistema por D-Bus (sistema.rs)
+├── bienvenida/        → la Bienvenida del primer arranque: los pasos (mod.rs), idiomas, países, teclados y apps (datos.rs), sus textos en 9 idiomas (textos.rs) y lo que cambia en el sistema por D-Bus (sistema.rs)
 ├── captura.rs         → capturas: recortar (rectángulo, ventana, pantalla), guardar y avisar
 ├── widgets/mod.rs     → los widgets del escritorio: dónde va cada uno, modo colocar (arrastrar con imán y guías) y la galería
 ├── widgets/ajustes.rs → qué widgets hay, dónde y sus opciones (~/.config/kaze/widgets.json)

@@ -15,6 +15,7 @@
 
 mod datos;
 pub(crate) mod sistema;
+mod textos;
 
 // Ojo: nunca cambiar un interruptor o una lista con `eleccion` prestada (su aviso
 // de cambio vuelve a pedirla). Primero se lee el valor y luego se pone.
@@ -30,7 +31,8 @@ use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use kaze_ipc::{AlineacionBarra, Fondo, Orden, Tema};
 
-use crate::ipc::Canal;
+use crate::{ipc::Canal, widgets::ajustes::Id as Widget};
+use textos::{T, t, tf};
 
 /// Una página de un paso con sus piezas, una debajo de otra.
 macro_rules! pagina {
@@ -56,6 +58,7 @@ const ILUSTRACIONES: &[(&str, &[u8])] = &[
     ("personalizar", include_bytes!("../../recursos/bienvenida/personalizar.png")),
     ("teclado", include_bytes!("../../recursos/bienvenida/teclado.png")),
     ("ubicacion", include_bytes!("../../recursos/bienvenida/ubicacion.png")),
+    ("widgets", include_bytes!("../../recursos/bienvenida/widgets.png")),
     ("wifi_4", include_bytes!("../../recursos/bienvenida/wifi_4.png")),
 ];
 
@@ -84,11 +87,12 @@ enum Paso {
     Cuenta,
     Privacidad,
     Personaliza,
+    Escritorio,
     Apps,
     Resumen,
 }
 
-const PASOS: [Paso; 9] = [
+const PASOS: [Paso; 10] = [
     Paso::Idioma,
     Paso::Region,
     Paso::Teclado,
@@ -96,24 +100,26 @@ const PASOS: [Paso; 9] = [
     Paso::Cuenta,
     Paso::Privacidad,
     Paso::Personaliza,
+    Paso::Escritorio,
     Paso::Apps,
     Paso::Resumen,
 ];
 
 impl Paso {
-    /// Lo que pone en la rayita de progreso.
+    /// Su nombre corto (en "Paso 3 de 10 · Teclado").
     fn nombre(self) -> &'static str {
-        match self {
-            Paso::Idioma => "Idioma",
-            Paso::Region => "Región",
-            Paso::Teclado => "Teclado",
-            Paso::Red => "Red",
-            Paso::Cuenta => "Cuenta",
-            Paso::Privacidad => "Privacidad",
-            Paso::Personaliza => "Personaliza",
-            Paso::Apps => "Apps",
-            Paso::Resumen => "Listo",
-        }
+        t(match self {
+            Paso::Idioma => T::NIdioma,
+            Paso::Region => T::NRegion,
+            Paso::Teclado => T::NTeclado,
+            Paso::Red => T::NRed,
+            Paso::Cuenta => T::NCuenta,
+            Paso::Privacidad => T::NPrivacidad,
+            Paso::Personaliza => T::NPersonaliza,
+            Paso::Escritorio => T::NEscritorio,
+            Paso::Apps => T::NApps,
+            Paso::Resumen => T::NListo,
+        })
     }
 
     fn icono(self) -> &'static str {
@@ -125,46 +131,41 @@ impl Paso {
             Paso::Cuenta => "persona",
             Paso::Privacidad => "escudo",
             Paso::Personaliza => "personalizar",
+            Paso::Escritorio => "widgets",
             Paso::Apps => "bolsa",
             Paso::Resumen => "lista",
         }
     }
 
     fn titulo(self) -> &'static str {
-        match self {
-            Paso::Idioma => "¿En qué idioma?",
-            Paso::Region => "¿Dónde estás?",
-            Paso::Teclado => "¿Cómo es tu teclado?",
-            Paso::Red => "Conéctate a Internet",
-            Paso::Cuenta => "¿Quién va a usar este equipo?",
-            Paso::Privacidad => "Tu privacidad",
-            Paso::Personaliza => "Hazlo tuyo",
-            Paso::Apps => "Tus apps",
-            Paso::Resumen => "Todo listo para empezar",
-        }
+        t(match self {
+            Paso::Idioma => T::TIdioma,
+            Paso::Region => T::TRegion,
+            Paso::Teclado => T::TTeclado,
+            Paso::Red => T::TRed,
+            Paso::Cuenta => T::TCuenta,
+            Paso::Privacidad => T::TPrivacidad,
+            Paso::Personaliza => T::TPersonaliza,
+            Paso::Escritorio => T::TEscritorio,
+            Paso::Apps => T::TApps,
+            Paso::Resumen => T::TResumen,
+        })
     }
 
     fn texto(self, modo: Modo) -> &'static str {
-        match (self, modo) {
-            (Paso::Idioma, _) => {
-                "Las apps (Chrome, LibreOffice…) usarán este idioma en sus menús. Kaze, de momento, habla español."
-            }
-            (Paso::Region, _) => "Para poner bien la hora, la fecha, los números y la moneda.",
-            (Paso::Teclado, _) => {
-                "Elige el tuyo y pruébalo escribiendo. Si dudas, fíjate en dónde está la @ o si tiene ñ."
-            }
-            (Paso::Red, _) => "Para instalar apps y recibir las actualizaciones de Kaze OS. También puedes hacerlo luego.",
-            (Paso::Cuenta, Modo::Configuracion) => {
-                "Tu cuenta, con tu contraseña. Será de administrador: podrás instalar apps y cambiar cualquier ajuste."
-            }
-            (Paso::Cuenta, Modo::Prueba) => {
-                "En el primer arranque aquí se crea tu cuenta. Ahora estás en modo prueba: puedes rellenarlo, pero no se crea nada."
-            }
-            (Paso::Privacidad, _) => "Tú decides. Lo puedes cambiar cuando quieras en Configuración.",
-            (Paso::Personaliza, _) => "Claro u oscuro, tu color y tu fondo. Mira cómo cambia todo al momento.",
-            (Paso::Apps, _) => "Elige las que quieras y se instalarán desde Flathub. Luego puedes añadir más.",
-            (Paso::Resumen, _) => "Repasa lo que has elegido. Puedes volver a cualquier paso para cambiarlo.",
-        }
+        t(match (self, modo) {
+            (Paso::Idioma, _) => T::XIdioma,
+            (Paso::Region, _) => T::XRegion,
+            (Paso::Teclado, _) => T::XTeclado,
+            (Paso::Red, _) => T::XRed,
+            (Paso::Cuenta, Modo::Configuracion) => T::XCuenta,
+            (Paso::Cuenta, Modo::Prueba) => T::XCuentaPrueba,
+            (Paso::Privacidad, _) => T::XPrivacidad,
+            (Paso::Personaliza, _) => T::XPersonaliza,
+            (Paso::Escritorio, _) => T::XEscritorio,
+            (Paso::Apps, _) => T::XApps,
+            (Paso::Resumen, _) => T::XResumen,
+        })
     }
 
     fn clave(self) -> &'static str {
@@ -176,6 +177,7 @@ impl Paso {
             Paso::Cuenta => "cuenta",
             Paso::Privacidad => "privacidad",
             Paso::Personaliza => "personaliza",
+            Paso::Escritorio => "escritorio",
             Paso::Apps => "apps",
             Paso::Resumen => "resumen",
         }
@@ -203,6 +205,8 @@ struct Eleccion {
     avisos_bloqueo: bool,
     bloquear: bool,
     apps: Vec<&'static str>,
+    /// Los widgets del escritorio
+    widgets: Vec<Widget>,
     /// Cómo está la red (para el resumen)
     red: String,
 }
@@ -246,23 +250,24 @@ impl Eleccion {
             // En tu sesión, lo que ya tengas; en un equipo nuevo, mejor que se bloquee
             bloquear: !prueba || crate::bloqueo::leer_ajustes().minutos.is_some(),
             apps: Vec::new(),
-            red: "Sin conexión".into(),
+            widgets: crate::widgets::ajustes::actuales().activos,
+            red: t(T::RedSin).into(),
         }
     }
 
     /// Lo que falta o está mal en la cuenta.
     fn problema_cuenta(&self) -> Option<&'static str> {
         if self.nombre.trim().is_empty() {
-            return Some("Escribe tu nombre");
+            return Some(t(T::ErrNombre));
         }
         if let Some(problema) = datos::problema_usuario(&self.usuario, datos::usuario_existe) {
             return Some(problema);
         }
         if self.clave.is_empty() {
-            return Some("Pon una contraseña");
+            return Some(t(T::ErrClave));
         }
         if self.clave != self.repetida {
-            return Some("Las contraseñas no coinciden");
+            return Some(t(T::ErrClaves));
         }
         None
     }
@@ -270,7 +275,7 @@ impl Eleccion {
     fn equipo_final(&self) -> String {
         if self.equipo.trim().is_empty() {
             let nombre = self.nombre.split_whitespace().next().unwrap_or("Kaze");
-            format!("PC de {nombre}")
+            tf(T::PcDe, &[nombre])
         } else {
             self.equipo.trim().to_string()
         }
@@ -308,6 +313,8 @@ struct Interior {
     al_mostrar: RefCell<Vec<(Paso, Repintar)>>,
     /// El teclado del sistema, para dejarlo como estaba al salir del modo prueba
     teclado_original: &'static str,
+    /// No se ha podido crear la cuenta (el botón del final vuelve a ella)
+    fallo: Cell<bool>,
 }
 
 type Repintar = Box<dyn Fn()>;
@@ -324,6 +331,7 @@ struct Partes {
     titulo: gtk::Label,
     texto: gtk::Label,
     progreso: Vec<gtk::Box>,
+    progreso_texto: gtk::Label,
     siguiente: gtk::Button,
     aviso: gtk::Label,
     fin: Fin,
@@ -343,6 +351,8 @@ impl Bienvenida {
     pub fn nueva(app: &gtk::Application, canal: Canal, modo: Modo, avisos: Option<crate::avisos::Avisos>) -> Self {
         let eleccion = Eleccion::nueva(modo);
         let teclado_original = eleccion.teclado;
+        // La Bienvenida empieza en el idioma que ya tenga el sistema
+        textos::poner(textos::Lengua::de_idioma(eleccion.idioma));
         Bienvenida {
             i: Rc::new(Interior {
                 app: app.clone(),
@@ -354,6 +364,7 @@ impl Bienvenida {
                 paso: Cell::new(0),
                 al_mostrar: RefCell::new(Vec::new()),
                 teclado_original,
+                fallo: Cell::new(false),
             }),
         }
     }
@@ -365,7 +376,7 @@ impl Bienvenida {
     /// Enseña la Bienvenida desde el principio ("Hola").
     pub fn abrir(&self) {
         if self.i.partes.borrow().is_none() {
-            let partes = self.construir();
+            let partes = self.construir(None);
             self.i.partes.replace(Some(partes));
             self.pintar_fondo(None);
         }
@@ -392,19 +403,36 @@ impl Bienvenida {
         self.i.al_mostrar.borrow_mut().clear();
     }
 
+    /// Vuelve a montar todo en otro idioma (se queda lo elegido) y sigue en el paso 2.
+    fn reconstruir(&self) {
+        let Some(ventana) = self.i.partes.borrow().as_ref().map(|p| p.ventana.clone()) else { return };
+        self.i.al_mostrar.borrow_mut().clear();
+        let partes = self.construir(Some(ventana));
+        partes.general.set_transition_type(gtk::StackTransitionType::None);
+        partes.general.set_visible_child_name("pasos");
+        partes.general.set_transition_type(gtk::StackTransitionType::Crossfade);
+        self.i.partes.replace(Some(partes));
+        self.pintar_fondo(None);
+    }
+
     // ───────────── La ventana ─────────────
 
-    fn construir(&self) -> Partes {
-        let ventana = gtk::ApplicationWindow::new(&self.i.app);
-        ventana.add_css_class("bienvenida");
-        ventana.init_layer_shell();
-        ventana.set_layer(Layer::Overlay);
-        ventana.set_namespace(Some("kaze-bienvenida"));
-        for borde in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            ventana.set_anchor(borde, true);
-        }
-        ventana.set_exclusive_zone(-1);
-        ventana.set_keyboard_mode(KeyboardMode::Exclusive);
+    /// Monta la Bienvenida (en una ventana nueva, o en la de antes al cambiar de idioma).
+    fn construir(&self, anterior: Option<gtk::ApplicationWindow>) -> Partes {
+        let nueva = anterior.is_none();
+        let ventana = anterior.unwrap_or_else(|| {
+            let ventana = gtk::ApplicationWindow::new(&self.i.app);
+            ventana.add_css_class("bienvenida");
+            ventana.init_layer_shell();
+            ventana.set_layer(Layer::Overlay);
+            ventana.set_namespace(Some("kaze-bienvenida"));
+            for borde in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+                ventana.set_anchor(borde, true);
+            }
+            ventana.set_exclusive_zone(-1);
+            ventana.set_keyboard_mode(KeyboardMode::Exclusive);
+            ventana
+        });
 
         // Detrás: tu fondo difuminado (o tu color), con un velo encima
         let color_fondo = Rc::new(Cell::new((0.07, 0.07, 0.08)));
@@ -465,16 +493,18 @@ impl Bienvenida {
             esquina.set_valign(gtk::Align::Start);
             esquina.set_margin_top(18);
             esquina.set_margin_end(18);
-            let etiqueta = gtk::Label::new(Some("Modo prueba"));
+            let etiqueta = gtk::Label::new(Some(t(T::ModoPrueba)));
             etiqueta.add_css_class("bienvenida-prueba");
-            let salir = kaze_ui::iconos::boton("cerrar", "Salir de la Bienvenida");
+            let salir = kaze_ui::iconos::boton("cerrar", t(T::Salir));
             salir.add_css_class("bienvenida-salir");
             let yo = self.clone();
             salir.connect_clicked(move |_| yo.cerrar());
             esquina.append(&etiqueta);
             esquina.append(&salir);
             raiz.add_overlay(&esquina);
-            // Esc también sale
+        }
+        // Esc también sale (en el modo prueba; la ventana es la misma al cambiar de idioma)
+        if nueva && self.i.modo == Modo::Prueba {
             let teclas = gtk::EventControllerKey::new();
             let yo = self.clone();
             teclas.connect_key_pressed(move |_, tecla, _, _| {
@@ -520,18 +550,16 @@ impl Bienvenida {
         fila_progreso.set_homogeneous(true);
         fila_progreso.add_css_class("bienvenida-progreso");
         let mut progreso = Vec::new();
-        for paso in PASOS {
-            let caja = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        for _ in PASOS {
             let raya = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             raya.add_css_class("bienvenida-raya");
-            let nombre = gtk::Label::new(Some(paso.nombre()));
-            nombre.set_xalign(0.0);
-            nombre.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            caja.append(&raya);
-            caja.append(&nombre);
-            fila_progreso.append(&caja);
-            progreso.push(caja);
+            fila_progreso.append(&raya);
+            progreso.push(raya);
         }
+        // "Paso 3 de 10 · Teclado"
+        let progreso_texto = gtk::Label::new(None);
+        progreso_texto.add_css_class("bienvenida-paso");
+        progreso_texto.set_xalign(0.0);
 
         let pila = gtk::Stack::builder()
             .transition_duration(260)
@@ -549,6 +577,7 @@ impl Bienvenida {
                 Paso::Privacidad => self.paso_privacidad(),
                 Paso::Personaliza => self.paso_personaliza(),
                 Paso::Apps => self.paso_apps(),
+                Paso::Escritorio => self.paso_escritorio(),
                 Paso::Resumen => self.paso_resumen(),
             };
             pila.add_named(&pagina, Some(paso.clave()));
@@ -559,10 +588,10 @@ impl Bienvenida {
         aviso.set_hexpand(true);
         aviso.set_xalign(0.0);
         aviso.set_wrap(true);
-        let atras = gtk::Button::with_label("Atrás");
+        let atras = gtk::Button::with_label(t(T::Atras));
         atras.add_css_class("boton-secundario");
         atras.add_css_class("bienvenida-boton");
-        let siguiente = gtk::Button::with_label("Siguiente");
+        let siguiente = gtk::Button::with_label(t(T::Siguiente));
         siguiente.add_css_class("boton-principal");
         siguiente.add_css_class("bienvenida-boton");
         let yo = self.clone();
@@ -579,6 +608,7 @@ impl Bienvenida {
         derecha.add_css_class("bienvenida-derecha");
         derecha.set_hexpand(true);
         derecha.append(&fila_progreso);
+        derecha.append(&progreso_texto);
         derecha.append(&pila);
         derecha.append(&abajo);
 
@@ -603,6 +633,7 @@ impl Bienvenida {
             titulo,
             texto,
             progreso,
+            progreso_texto,
             siguiente,
             aviso,
             fin: fin.1,
@@ -667,12 +698,12 @@ impl Bienvenida {
             glib::ControlFlow::Continue
         });
 
-        let titulo = gtk::Label::new(Some("Te damos la bienvenida a Kaze OS"));
+        let titulo = gtk::Label::new(Some(t(T::Bienvenida)));
         titulo.add_css_class("bienvenida-subtitulo");
         caja.append(&titulo);
         let texto = gtk::Label::new(Some(match self.i.modo {
-            Modo::Configuracion => "Vamos a dejarlo todo a tu gusto. Son solo unos minutos.",
-            Modo::Prueba => "Así es como empieza un Kaze OS recién instalado. Pruébalo: no se tocará tu cuenta.",
+            Modo::Configuracion => t(T::HolaTexto),
+            Modo::Prueba => t(T::HolaPrueba),
         }));
         texto.add_css_class("bienvenida-texto");
         texto.set_wrap(true);
@@ -680,7 +711,7 @@ impl Bienvenida {
         texto.set_max_width_chars(48);
         caja.append(&texto);
 
-        let empezar = gtk::Button::with_label("Empezar");
+        let empezar = gtk::Button::with_label(t(T::Empezar));
         empezar.add_css_class("boton-principal");
         empezar.add_css_class("bienvenida-empezar");
         empezar.set_halign(gtk::Align::Center);
@@ -710,6 +741,14 @@ impl Bienvenida {
             if actual as usize == PASOS.len() - 1 {
                 self.terminar();
                 return;
+            }
+        }
+        // Al pasar del idioma, la Bienvenida se cambia a ese idioma
+        if actual == 0 && cuanto > 0 {
+            let lengua = textos::Lengua::de_idioma(self.i.eleccion.borrow().idioma);
+            if lengua != textos::actual() {
+                textos::poner(lengua);
+                self.reconstruir();
             }
         }
         if actual + cuanto < 0 {
@@ -761,7 +800,11 @@ impl Bienvenida {
                 caja.add_css_class("actual");
             }
         }
-        partes.siguiente.set_label(if paso == Paso::Resumen { "Terminar" } else { "Siguiente" });
+        partes.progreso_texto.set_text(&tf(
+            T::PasoDe,
+            &[&(indice + 1).to_string(), &PASOS.len().to_string(), paso.nombre()],
+        ));
+        partes.siguiente.set_label(t(if paso == Paso::Resumen { T::Terminar } else { T::Siguiente }));
         self.pintar_botones();
     }
 
@@ -794,7 +837,7 @@ impl Bienvenida {
             {
                 continue;
             }
-            let (fila, marca) = fila_eleccion(idioma.nombre, idioma.en_espanol);
+            let (fila, marca) = fila_eleccion(idioma.nombre, "");
             lista.append(&fila);
             filas.push((idioma.codigo, fila, marca));
         }
@@ -842,12 +885,12 @@ impl Bienvenida {
     // ───────────── Región y hora ─────────────
 
     fn paso_region(&self) -> gtk::Widget {
-        let buscar = gtk::SearchEntry::builder().placeholder_text("Buscar país o región").build();
+        let buscar = gtk::SearchEntry::builder().placeholder_text(t(T::BuscarPais)).build();
         buscar.add_css_class("bienvenida-buscar");
         let lista = lista();
         let mut filas = Vec::new();
         for pais in datos::PAISES {
-            let (fila, marca) = fila_eleccion(pais.nombre, "");
+            let (fila, marca) = fila_eleccion(textos::pais(pais.codigo), "");
             lista.append(&fila);
             filas.push((pais.codigo, fila, marca));
         }
@@ -861,7 +904,7 @@ impl Bienvenida {
                     .iter()
                     .find(|(_, f, _)| f == fila)
                     .and_then(|(codigo, _, _)| datos::pais(codigo))
-                    .is_none_or(|pais| kaze_ui::formato::contiene(pais.nombre, &buscado))
+                    .is_none_or(|pais| kaze_ui::formato::contiene(textos::pais(pais.codigo), &buscado))
             });
         }
         let para_filtrar = lista.clone();
@@ -877,9 +920,9 @@ impl Bienvenida {
         let desplegable = gtk::DropDown::builder().model(&zonas).build();
         desplegable.add_css_class("bienvenida-desplegable");
         let ids_zonas: Rc<RefCell<Vec<String>>> = Rc::default();
-        let fila_zona = fila_tarjeta("reloj", "Zona horaria", "", &desplegable);
+        let fila_zona = fila_tarjeta("reloj", t(T::ZonaHoraria), "", &desplegable);
         let automatica = gtk::Switch::builder().valign(gtk::Align::Center).build();
-        let fila_auto = fila_tarjeta("actualizar", "Poner la hora automáticamente", "Por Internet, siempre en punto", &automatica);
+        let fila_auto = fila_tarjeta("actualizar", t(T::HoraAuto), t(T::HoraAutoDetalle), &automatica);
         let ahora = gtk::Label::new(None);
         ahora.add_css_class("bienvenida-ahora");
         ahora.set_xalign(0.0);
@@ -1005,13 +1048,13 @@ impl Bienvenida {
         let lista = lista();
         let mut filas = Vec::new();
         for teclado in datos::TECLADOS {
-            let (fila, marca) = fila_eleccion(teclado.nombre, teclado.pista);
+            let (fila, marca) = fila_eleccion(textos::teclado(teclado.clave), teclado.pista);
             lista.append(&fila);
             filas.push((teclado.clave, fila, marca));
         }
         let filas = Rc::new(filas);
         let prueba = gtk::Entry::builder()
-            .placeholder_text("Escribe aquí para probarlo: ñ, ç, @, €, ¿?…")
+            .placeholder_text(t(T::TecladoPrueba))
             .build();
         prueba.add_css_class("bienvenida-campo");
         let marcar = {
@@ -1050,7 +1093,7 @@ impl Bienvenida {
                 yo.poner_teclado();
             });
         }
-        let nota = nota("Cambia al momento: lo que escribas abajo ya sale con el teclado elegido.");
+        let nota = nota(t(T::TecladoNota));
         pagina!(&desplazable(&lista), &prueba, &nota)
     }
 
@@ -1070,14 +1113,14 @@ impl Bienvenida {
         use crate::centro::servicios;
 
         let estado_icono = kaze_ui::iconos::imagen("red_no", 24);
-        let estado_titulo = gtk::Label::new(Some("Mirando la red…"));
+        let estado_titulo = gtk::Label::new(Some(t(T::RedMirando)));
         estado_titulo.set_xalign(0.0);
         let estado_detalle = nota("");
         let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
         textos.set_hexpand(true);
         textos.append(&estado_titulo);
         textos.append(&estado_detalle);
-        let actualizar = kaze_ui::iconos::boton("actualizar", "Buscar redes otra vez");
+        let actualizar = kaze_ui::iconos::boton("actualizar", t(T::RedBuscar));
         actualizar.add_css_class("bienvenida-icono-boton");
         let estado = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         estado.add_css_class("ajustes-tarjeta");
@@ -1088,19 +1131,19 @@ impl Bienvenida {
 
         let redes = lista();
         let desplazable = desplazable(&redes);
-        let titulo_redes = subtitulo("Redes wifi");
+        let titulo_redes = subtitulo(t(T::RedWifis));
 
         // Para conectarse: contraseña debajo de la lista
         let nombre_red = gtk::Label::new(None);
         nombre_red.set_xalign(0.0);
         let clave = gtk::PasswordEntry::builder()
             .show_peek_icon(true)
-            .placeholder_text("Contraseña de la wifi")
+            .placeholder_text(t(T::RedClave))
             .activates_default(false)
             .hexpand(true)
             .build();
         clave.add_css_class("bienvenida-campo");
-        let conectar = gtk::Button::with_label("Conectar");
+        let conectar = gtk::Button::with_label(t(T::RedConectar));
         conectar.add_css_class("boton-principal");
         let fila_clave = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         fila_clave.append(&clave);
@@ -1149,13 +1192,13 @@ impl Bienvenida {
                     let red = servicios::leer_red().await;
                     kaze_ui::iconos::poner(&estado_icono, &red.icono());
                     let (titulo, detalle) = match (&red.wifi, red.cable) {
-                        (Some(nombre), _) => (format!("Conectado a {nombre}"), "Ya tienes Internet. ¡Perfecto!".to_string()),
-                        (None, true) => ("Conectado por cable".into(), "Ya tienes Internet. ¡Perfecto!".into()),
+                        (Some(nombre), _) => (tf(T::RedConectadoA, &[nombre]), t(T::RedPerfecto).to_string()),
+                        (None, true) => (t(T::RedCable).into(), t(T::RedPerfecto).into()),
                         _ if !red.disponible => {
-                            ("No se puede ver la red".into(), "Puedes conectarte luego desde la barra de tareas.".into())
+                            (t(T::RedNoSeVe).into(), t(T::RedLuego).into())
                         }
-                        _ if red.hay_wifi() => ("Sin conexión".into(), "Elige tu wifi de la lista.".into()),
-                        _ => ("Sin conexión".into(), "Conecta un cable de red, o sigue sin Internet y conéctate luego.".into()),
+                        _ if red.hay_wifi() => (t(T::RedSin).into(), t(T::RedElige).into()),
+                        _ => (t(T::RedSin).into(), t(T::RedSinNada).into()),
                     };
                     estado_titulo.set_text(&titulo);
                     estado_detalle.set_text(&detalle);
@@ -1181,9 +1224,9 @@ impl Bienvenida {
                         nombre.set_xalign(0.0);
                         textos.append(&nombre);
                         let detalle = match (wifi.conectada, wifi.segura) {
-                            (true, _) => "Conectada",
-                            (false, true) => "Protegida",
-                            (false, false) => "Abierta",
+                            (true, _) => t(T::WifiConectada),
+                            (false, true) => t(T::WifiProtegida),
+                            (false, false) => t(T::WifiAbierta),
                         };
                         textos.append(&nota(detalle));
                         caja.append(&textos);
@@ -1213,7 +1256,7 @@ impl Bienvenida {
                 let Some(wifi) = elegida.borrow().clone() else { return };
                 let (error, conectar, pintar, revelar, clave) =
                     (error.clone(), conectar.clone(), pintar.clone(), revelar.clone(), clave.clone());
-                error.set_text("Conectando…");
+                error.set_text(t(T::RedConectando));
                 conectar.set_sensitive(false);
                 glib::spawn_future_local(async move {
                     let resultado = servicios::conectar_wifi(&wifi.nombre, contrasena.as_deref(), wifi.conocida).await;
@@ -1226,10 +1269,10 @@ impl Bienvenida {
                         }
                         Err(fallo) if servicios::falta_contrasena(&fallo) => {
                             revelar.set_reveal_child(true);
-                            error.set_text(if contrasena.is_some() { "La contraseña no es correcta" } else { "" });
+                            error.set_text(if contrasena.is_some() { t(T::RedClaveMal) } else { "" });
                             clave.grab_focus();
                         }
-                        Err(_) => error.set_text("No se ha podido conectar. Prueba otra vez."),
+                        Err(_) => error.set_text(t(T::RedFallo)),
                     }
                     pintar(false);
                 });
@@ -1251,7 +1294,7 @@ impl Bienvenida {
                     return;
                 }
                 elegida.replace(Some(wifi.clone()));
-                nombre_red.set_text(&format!("Conectar a {}", wifi.nombre));
+                nombre_red.set_text(&tf(T::RedConectarA, &[&wifi.nombre]));
                 error.set_text("");
                 if wifi.segura && !wifi.conocida {
                     revelar.set_reveal_child(true);
@@ -1277,7 +1320,7 @@ impl Bienvenida {
         let pagina = gtk::Box::new(gtk::Orientation::Vertical, 10);
         pagina.add_css_class("bienvenida-pagina");
         if self.i.modo == Modo::Prueba {
-            let aviso = gtk::Label::new(Some("Modo prueba: no se creará ninguna cuenta"));
+            let aviso = gtk::Label::new(Some(t(T::CuentaCinta)));
             aviso.add_css_class("bienvenida-cinta");
             aviso.set_xalign(0.0);
             pagina.append(&aviso);
@@ -1301,17 +1344,17 @@ impl Bienvenida {
         avatar.add_overlay(&inicial);
         avatar.set_valign(gtk::Align::Center);
 
-        let nombre = campo("Tu nombre", "Ej: Fer García");
-        let usuario = campo("Nombre de usuario", "Ej: fer");
-        let clave = gtk::PasswordEntry::builder().show_peek_icon(true).placeholder_text("Contraseña").build();
+        let nombre = campo(t(T::TuNombre), t(T::EjNombre));
+        let usuario = campo(t(T::Usuario), t(T::EjUsuario));
+        let clave = gtk::PasswordEntry::builder().show_peek_icon(true).placeholder_text(t(T::Clave)).build();
         clave.add_css_class("bienvenida-campo");
         let repetida = gtk::PasswordEntry::builder()
             .show_peek_icon(true)
-            .placeholder_text("Repite la contraseña")
+            .placeholder_text(t(T::Repite))
             .activates_default(true)
             .build();
         repetida.add_css_class("bienvenida-campo");
-        let equipo = campo("Nombre del equipo", "PC de …");
+        let equipo = campo(t(T::Equipo), &tf(T::PcDe, &["…"]));
 
         let fuerza = gtk::LevelBar::builder().min_value(0.0).max_value(3.0).mode(gtk::LevelBarMode::Discrete).build();
         fuerza.add_css_class("bienvenida-fuerza");
@@ -1322,28 +1365,28 @@ impl Bienvenida {
         fila_fuerza.append(&fuerza);
         fila_fuerza.append(&fuerza_texto);
 
-        let nota_usuario = nota("Para entrar y para tu carpeta personal.");
-        let nota_equipo = nota("Así se verá en tu red.");
+        let nota_usuario = nota(t(T::NotaUsuario));
+        let nota_equipo = nota("");
 
         let arriba = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         let columna = gtk::Box::new(gtk::Orientation::Vertical, 6);
         columna.set_hexpand(true);
-        columna.append(&etiqueta("Tu nombre"));
+        columna.append(&etiqueta(t(T::TuNombre)));
         columna.append(&nombre);
         arriba.append(&avatar);
         arriba.append(&columna);
 
         let rejilla = gtk::Grid::builder().column_spacing(14).row_spacing(6).build();
-        rejilla.attach(&etiqueta("Nombre de usuario"), 0, 0, 1, 1);
+        rejilla.attach(&etiqueta(t(T::Usuario)), 0, 0, 1, 1);
         rejilla.attach(&usuario, 0, 1, 1, 1);
         rejilla.attach(&nota_usuario, 0, 2, 1, 1);
-        rejilla.attach(&etiqueta("Nombre del equipo"), 1, 0, 1, 1);
+        rejilla.attach(&etiqueta(t(T::Equipo)), 1, 0, 1, 1);
         rejilla.attach(&equipo, 1, 1, 1, 1);
         rejilla.attach(&nota_equipo, 1, 2, 1, 1);
-        rejilla.attach(&etiqueta("Contraseña"), 0, 3, 1, 1);
+        rejilla.attach(&etiqueta(t(T::Clave)), 0, 3, 1, 1);
         rejilla.attach(&clave, 0, 4, 1, 1);
         rejilla.attach(&fila_fuerza, 0, 5, 1, 1);
-        rejilla.attach(&etiqueta("Repite la contraseña"), 1, 3, 1, 1);
+        rejilla.attach(&etiqueta(t(T::Repite)), 1, 3, 1, 1);
         rejilla.attach(&repetida, 1, 4, 1, 1);
         for hijo in [&usuario, &equipo] {
             hijo.set_hexpand(true);
@@ -1351,7 +1394,7 @@ impl Bienvenida {
         rejilla.set_column_homogeneous(true);
         pagina.append(&arriba);
         pagina.append(&rejilla);
-        let recuerda = nota("Apúntala bien: la necesitarás para entrar y para instalar cosas.");
+        let recuerda = nota(t(T::Apuntala));
         recuerda.set_margin_top(4);
         pagina.append(&recuerda);
 
@@ -1364,7 +1407,7 @@ impl Bienvenida {
                 let e = yo.i.eleccion.borrow();
                 inicial.set_text(&e.nombre.trim().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default());
                 avatar.queue_draw();
-                nota_equipo.set_text(&format!("Así se verá en tu red: {}", datos::nombre_red(&e.equipo_final())));
+                nota_equipo.set_text(&tf(T::NotaEquipo, &[&datos::nombre_red(&e.equipo_final())]));
                 let (nivel, texto) = datos::fuerza_clave(&e.clave);
                 fuerza.set_value(nivel as f64);
                 fuerza_texto.set_text(texto);
@@ -1389,7 +1432,7 @@ impl Bienvenida {
                     let u = (!e.usuario_tocado).then(|| datos::usuario_desde_nombre(&texto));
                     let q = (!e.equipo_tocado).then(|| {
                         let primero = texto.split_whitespace().next().unwrap_or("");
-                        if primero.is_empty() { String::new() } else { format!("PC de {primero}") }
+                        if primero.is_empty() { String::new() } else { tf(T::PcDe, &[primero]) }
                     });
                     (u, q)
                 };
@@ -1445,8 +1488,26 @@ impl Bienvenida {
             });
         }
         {
-            let (nombre, pintar) = (nombre.clone(), pintar.clone());
+            let (yo, nombre, pintar, por_codigo) = (self.clone(), nombre.clone(), pintar.clone(), por_codigo.clone());
+            let (usuario, equipo, clave, repetida) = (usuario.clone(), equipo.clone(), clave.clone(), repetida.clone());
             self.al_mostrar(Paso::Cuenta, move || {
+                // Lo ya escrito (al volver a montar en otro idioma, los campos salen vacíos)
+                let (n, u, q, c, r) = {
+                    let e = yo.i.eleccion.borrow();
+                    (e.nombre.clone(), e.usuario.clone(), e.equipo.clone(), e.clave.clone(), e.repetida.clone())
+                };
+                por_codigo.set(true);
+                for (campo, texto) in [(nombre.upcast_ref::<gtk::Editable>(), &n), (usuario.upcast_ref(), &u), (equipo.upcast_ref(), &q)] {
+                    if campo.text() != texto.as_str() {
+                        campo.set_text(texto);
+                    }
+                }
+                for (campo, texto) in [(&clave, &c), (&repetida, &r)] {
+                    if campo.text() != texto.as_str() {
+                        campo.set_text(texto);
+                    }
+                }
+                por_codigo.set(false);
                 pintar();
                 let nombre = nombre.clone();
                 glib::idle_add_local_once(move || {
@@ -1465,25 +1526,25 @@ impl Bienvenida {
         let bloquear = gtk::Switch::builder().valign(gtk::Align::Center).build();
         let fila_ubicacion = fila_tarjeta(
             "ubicacion",
-            "Ubicación",
-            "Las apps que lo pidan (el tiempo, los mapas…) podrán saber dónde estás.",
+            t(T::PrivUbicacion),
+            t(T::PrivUbicacionTexto),
             &ubicacion,
         );
         let fila_avisos = fila_tarjeta(
             "campana",
-            "Notificaciones en la pantalla de bloqueo",
-            "Ver cuántas tienes sin desbloquear el equipo.",
+            t(T::PrivAvisos),
+            t(T::PrivAvisosTexto),
             &avisos,
         );
         let fila_bloquear = fila_tarjeta(
             "candado",
-            "Bloquear si no usas el equipo",
-            "A los 5 minutos sin tocar nada. Para volver, tu contraseña.",
+            t(T::PrivBloquear),
+            t(T::PrivBloquearTexto),
             &bloquear,
         );
         let escudo = kaze_ui::iconos::imagen("escudo", 20);
         let compromiso = gtk::Label::new(Some(
-            "Kaze no recoge datos tuyos: ni anuncios, ni telemetría, ni nada que mandar a nadie. Lo tuyo es tuyo.",
+            t(T::PrivCompromiso),
         ));
         compromiso.set_wrap(true);
         compromiso.set_xalign(0.0);
@@ -1522,7 +1583,7 @@ impl Bienvenida {
         // Claro u oscuro
         let fila_temas = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let mut temas = Vec::new();
-        for (tema, nombre) in [(Tema::Oscuro, "Oscuro"), (Tema::Claro, "Claro")] {
+        for (tema, nombre) in [(Tema::Oscuro, t(T::Oscuro)), (Tema::Claro, t(T::Claro))] {
             let foto = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).build();
             if let Some(mini) = crate::personalizar::mini_kaze(tema) {
                 foto.set_paintable(Some(&mini));
@@ -1625,8 +1686,8 @@ impl Bienvenida {
         }
 
         // La barra de tareas: centrada o a la izquierda
-        let centrada = gtk::Button::with_label("Centrada");
-        let izquierda = gtk::Button::with_label("A la izquierda");
+        let centrada = gtk::Button::with_label(t(T::Centrada));
+        let izquierda = gtk::Button::with_label(t(T::Izquierda));
         centrada.add_css_class("ajustes-opcion");
         izquierda.add_css_class("ajustes-opcion");
         let botones_barra = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -1637,7 +1698,7 @@ impl Bienvenida {
         for (boton, alineacion) in [(&centrada, AlineacionBarra::Centro), (&izquierda, AlineacionBarra::Izquierda)] {
             boton.connect_clicked(move |_| kaze_ui::tema::cambiar(|a| a.barra.alineacion = alineacion));
         }
-        let fila_barra = fila_tarjeta("barra_tareas", "Barra de tareas", "Las apps en el centro (como Windows 11) o a la izquierda.", &botones_barra);
+        let fila_barra = fila_tarjeta("barra_tareas", t(T::Barra), t(T::BarraTexto), &botones_barra);
 
         let marcar = {
             let (temas, centrada, izquierda) = (temas.clone(), centrada.clone(), izquierda.clone());
@@ -1672,14 +1733,69 @@ impl Bienvenida {
 
         let pagina = gtk::Box::new(gtk::Orientation::Vertical, 8);
         pagina.add_css_class("bienvenida-pagina");
-        pagina.append(&subtitulo("Modo"));
+        pagina.append(&subtitulo(t(T::Modo)));
         pagina.append(&fila_temas);
-        pagina.append(&subtitulo("Color de énfasis"));
+        pagina.append(&subtitulo(t(T::ColorEnfasis)));
         pagina.append(&crate::personalizar::fila_acentos());
-        pagina.append(&subtitulo("Fondo"));
+        pagina.append(&subtitulo(t(T::Fondo)));
         pagina.append(&fichas);
         pagina.append(&fila_barra);
         desplazable(&pagina).upcast()
+    }
+
+    // ───────────── Escritorio (widgets) ─────────────
+
+    fn paso_escritorio(&self) -> gtk::Widget {
+        let rejilla = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .max_children_per_line(2)
+            .min_children_per_line(2)
+            .column_spacing(8)
+            .row_spacing(8)
+            .homogeneous(true)
+            .valign(gtk::Align::Start)
+            .build();
+        let mut fichas = Vec::new();
+        for widget in Widget::TODOS {
+            let (nombre, detalle) = nombre_widget(widget);
+            let (boton, marca) = ficha_widget(widget, nombre, detalle);
+            let yo = self.clone();
+            let (marca_c, boton_c) = (marca.clone(), boton.clone());
+            boton.connect_clicked(move |_| {
+                let elegido = {
+                    let mut e = yo.i.eleccion.borrow_mut();
+                    if let Some(posicion) = e.widgets.iter().position(|w| *w == widget) {
+                        e.widgets.remove(posicion);
+                    } else {
+                        e.widgets.push(widget);
+                    }
+                    e.widgets.contains(&widget)
+                };
+                marca_c.set_visible(elegido);
+                if elegido {
+                    boton_c.add_css_class("elegida");
+                } else {
+                    boton_c.remove_css_class("elegida");
+                }
+            });
+            rejilla.insert(&boton, -1);
+            fichas.push((widget, boton, marca));
+        }
+        let yo = self.clone();
+        self.al_mostrar(Paso::Escritorio, move || {
+            let elegidos = yo.i.eleccion.borrow().widgets.clone();
+            for (widget, boton, marca) in &fichas {
+                let elegido = elegidos.contains(widget);
+                marca.set_visible(elegido);
+                if elegido {
+                    boton.add_css_class("elegida");
+                } else {
+                    boton.remove_css_class("elegida");
+                }
+            }
+        });
+        let nota = nota(t(T::WidgetsNota));
+        pagina!(&desplazable(&rejilla), &nota)
     }
 
     // ───────────── Apps ─────────────
@@ -1715,22 +1831,32 @@ impl Bienvenida {
                 }
             });
             rejilla.insert(&boton, -1);
-            fichas.push((app, boton, estado));
+            fichas.push((app, boton, estado, marca));
         }
         // Las que ya están no se pueden elegir
+        let yo = self.clone();
         self.al_mostrar(Paso::Apps, move || {
-            for (app, boton, estado) in &fichas {
+            let elegidas = yo.i.eleccion.borrow().apps.clone();
+            for (app, boton, estado, marca) in &fichas {
+                // Las elegidas (también al volver a montar en otro idioma)
+                let elegida = elegidas.contains(&app.id);
+                marca.set_visible(elegida);
+                if elegida {
+                    boton.add_css_class("elegida");
+                } else {
+                    boton.remove_css_class("elegida");
+                }
                 let instalada = datos::app_instalada(app.id);
                 if instalada || app.incluida {
                     boton.set_sensitive(false);
-                    estado.set_text(if instalada { "Ya instalada" } else { "Viene con Kaze" });
+                    estado.set_text(if instalada { t(T::YaInstalada) } else { t(T::VieneConKaze) });
                     estado.set_visible(true);
                 }
             }
         });
         let explicacion = nota(match self.i.modo {
-            Modo::Configuracion => "Se instalarán solas cuando entres (hace falta Internet). Saldrán en el menú inicio.",
-            Modo::Prueba => "Se instalarán solo para ti, por detrás. Te avisaremos cuando estén.",
+            Modo::Configuracion => t(T::AppsConfig),
+            Modo::Prueba => t(T::AppsPrueba),
         });
         pagina!(&explicacion, &desplazable(&rejilla))
     }
@@ -1747,33 +1873,38 @@ impl Bienvenida {
             }
             let e = yo.i.eleccion.borrow();
             let idioma = datos::idioma(e.idioma).map(|i| i.nombre).unwrap_or(e.idioma);
-            let pais = datos::pais(e.pais).map(|p| p.nombre).unwrap_or(e.pais);
-            let teclado = datos::teclado(e.teclado).map(|t| t.nombre).unwrap_or(e.teclado);
+            let pais = textos::pais(e.pais);
+            let teclado = textos::teclado(e.teclado);
             let cuenta = match yo.i.modo {
-                Modo::Prueba => "No se crea (modo prueba)".to_string(),
+                Modo::Prueba => t(T::NoSeCrea).to_string(),
                 Modo::Configuracion => format!("{} ({})", e.nombre.trim(), e.usuario),
             };
             let apariencia = kaze_ui::tema::apariencia_actual();
             let tema = match apariencia.tema {
-                Tema::Oscuro => "Oscuro",
-                Tema::Claro => "Claro",
+                Tema::Oscuro => t(T::Oscuro),
+                Tema::Claro => t(T::Claro),
             };
             let apps = match e.apps.len() {
-                0 => "Ninguna más".to_string(),
-                1 => "1 para instalar".to_string(),
-                n => format!("{n} para instalar"),
+                0 => t(T::NingunaMas).to_string(),
+                n => tf(T::NParaInstalar, &[&n.to_string()]),
             };
-            let privacidad = format!("Ubicación {}", if e.ubicacion { "sí" } else { "no" });
-            let filas: [(&str, &str, String, Paso); 9] = [
-                ("globo", "Idioma", idioma.to_string(), Paso::Idioma),
-                ("ubicacion", "Región y hora", format!("{pais} · {}", datos::nombre_zona(&e.zona)), Paso::Region),
-                ("teclado", "Teclado", teclado.to_string(), Paso::Teclado),
-                ("wifi_4", "Red", e.red.clone(), Paso::Red),
-                ("persona", "Cuenta", cuenta, Paso::Cuenta),
-                ("pantalla", "Nombre del equipo", e.equipo_final(), Paso::Cuenta),
-                ("escudo", "Privacidad", privacidad, Paso::Privacidad),
-                ("tema", "Apariencia", format!("{tema} · {}", apariencia.acento.nombre()), Paso::Personaliza),
-                ("bolsa", "Apps", apps, Paso::Apps),
+            let widgets = if e.widgets.is_empty() {
+                t(T::NingunWidget).to_string()
+            } else {
+                e.widgets.iter().map(|w| nombre_widget(*w).0).collect::<Vec<_>>().join(", ")
+            };
+            let privacidad = t(if e.ubicacion { T::UbicacionSi } else { T::UbicacionNo }).to_string();
+            let filas: [(&str, &str, String, Paso); 10] = [
+                ("globo", t(T::NIdioma), idioma.to_string(), Paso::Idioma),
+                ("ubicacion", t(T::RRegion), format!("{pais} · {}", datos::nombre_zona(&e.zona)), Paso::Region),
+                ("teclado", t(T::NTeclado), teclado.to_string(), Paso::Teclado),
+                ("wifi_4", t(T::NRed), e.red.clone(), Paso::Red),
+                ("persona", t(T::RCuenta), cuenta, Paso::Cuenta),
+                ("pantalla", t(T::Equipo), e.equipo_final(), Paso::Cuenta),
+                ("escudo", t(T::NPrivacidad), privacidad, Paso::Privacidad),
+                ("tema", t(T::RApariencia), format!("{tema} · {}", textos::acento(apariencia.acento)), Paso::Personaliza),
+                ("widgets", t(T::RWidgets), widgets, Paso::Escritorio),
+                ("bolsa", t(T::NApps), apps, Paso::Apps),
             ];
             drop(e);
             for (icono, nombre, valor, paso) in filas {
@@ -1789,7 +1920,7 @@ impl Bienvenida {
                 dato.set_hexpand(true);
                 dato.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 fila.append(&dato);
-                let cambiar = gtk::Button::with_label("Cambiar");
+                let cambiar = gtk::Button::with_label(t(T::Cambiar));
                 cambiar.add_css_class("bienvenida-enlace");
                 let yo = yo.clone();
                 cambiar.connect_clicked(move |_| {
@@ -1824,17 +1955,17 @@ impl Bienvenida {
         circulo.set_size_request(132, 132);
         dibujo.set_vexpand(true);
         circulo.append(&dibujo);
-        let titulo = gtk::Label::new(Some("Preparándolo todo"));
+        let titulo = gtk::Label::new(Some(t(T::Preparando)));
         titulo.add_css_class("bienvenida-titulo");
         titulo.set_wrap(true);
         titulo.set_justify(gtk::Justification::Center);
-        let texto = gtk::Label::new(Some("Esto tarda solo un momento. No apagues el equipo."));
+        let texto = gtk::Label::new(Some(t(T::PreparandoTexto)));
         texto.add_css_class("bienvenida-texto");
         texto.set_wrap(true);
         texto.set_justify(gtk::Justification::Center);
         let tareas = gtk::Box::new(gtk::Orientation::Vertical, 6);
         tareas.add_css_class("bienvenida-tareas");
-        let boton = gtk::Button::with_label("Empezar a usar Kaze");
+        let boton = gtk::Button::with_label(t(T::EmpezarKaze));
         boton.add_css_class("boton-principal");
         boton.add_css_class("bienvenida-empezar");
         boton.set_halign(gtk::Align::Center);
@@ -1862,8 +1993,8 @@ impl Bienvenida {
             fin.girando.set_visible(true);
             fin.girando.start();
             fin.dibujo.parent().inspect(|c| c.set_visible(false));
-            fin.titulo.set_text("Preparándolo todo");
-            fin.texto.set_text("Esto tarda solo un momento. No apagues el equipo.");
+            fin.titulo.set_text(t(T::Preparando));
+            fin.texto.set_text(t(T::PreparandoTexto));
             fin.boton.set_visible(false);
             partes.general.set_visible_child_name("fin");
         }
@@ -1895,7 +2026,7 @@ impl Bienvenida {
                 e.apps.clone(),
             )
         };
-        let tarea = self.tarea("Creando tu cuenta");
+        let tarea = self.tarea(t(T::TareaCuenta));
         if let Err(error) = sistema::crear_cuenta(&usuario, &nombre, &clave, idioma).await {
             tarea.fallida(&error);
             return false;
@@ -1908,16 +2039,16 @@ impl Bienvenida {
             e.repetida.clear();
         }
 
-        let tarea = self.tarea("Poniendo el idioma");
+        let tarea = self.tarea(t(T::TareaIdioma));
         tarea.terminar(sistema::poner_idioma(idioma, formatos.as_deref()).await);
-        let tarea = self.tarea("Configurando el teclado");
+        let tarea = self.tarea(t(T::TareaTeclado));
         let (distribucion, variante) = datos::partes_teclado(teclado);
         tarea.terminar(sistema::poner_teclado(distribucion, variante).await);
-        let tarea = self.tarea("Ajustando la fecha y la hora");
+        let tarea = self.tarea(t(T::TareaHora));
         tarea.terminar(sistema::poner_hora(&zona, automatica).await);
-        let tarea = self.tarea("Poniéndole nombre al equipo");
+        let tarea = self.tarea(t(T::TareaEquipo));
         tarea.terminar(sistema::poner_equipo(&equipo, &datos::nombre_red(&equipo)).await);
-        let tarea = self.tarea("Guardando tus preferencias");
+        let tarea = self.tarea(t(T::TareaPreferencias));
         self.aplicar_preferencias();
         tarea.terminar(sistema::guardar_fin(&usuario, &apps).map_err(|e| e.to_string()));
         true
@@ -1925,28 +2056,28 @@ impl Bienvenida {
 
     /// Modo prueba: solo lo tuyo (privacidad, avisos, bloqueo) y las apps.
     fn aplicar_prueba(&self) -> bool {
-        let tarea = self.tarea("Guardando tus preferencias");
+        let tarea = self.tarea(t(T::TareaPreferencias));
         self.aplicar_preferencias();
         tarea.hecha();
         let apps: Vec<String> = self.i.eleccion.borrow().apps.iter().map(|a| a.to_string()).collect();
         if !apps.is_empty() {
-            let tarea = self.tarea(&format!("Instalando {} por detrás", cuantas_apps(apps.len())));
-            tarea.hecha_con("Te avisaremos cuando estén");
+            let tarea = self.tarea(&tf(T::TareaApps, &[&cuantas_apps(apps.len())]));
+            tarea.hecha_con(t(T::TeAvisaremos));
             let avisos = self.i.avisos.clone();
             glib::spawn_future_local(async move {
                 let total = apps.len();
                 let fallidas = sistema::instalar_apps_tuyas(apps).await;
                 if let Some(avisos) = avisos {
                     let (titulo, cuerpo) = if fallidas.is_empty() {
-                        ("Apps instaladas".to_string(), format!("Ya tienes {} en el menú inicio.", cuantas_apps(total)))
+                        (t(T::AppsListas).to_string(), tf(T::AppsListasTexto, &[&cuantas_apps(total)]))
                     } else {
-                        ("Algunas apps no se han instalado".to_string(), format!("No se han podido instalar: {}", fallidas.join(", ")))
+                        (t(T::AppsMal).to_string(), tf(T::AppsMalTexto, &[&fallidas.join(", ")]))
                     };
                     avisos.publicar_sistema("Bienvenida de Kaze", "bolsa", &titulo, &cuerpo, false, &[], |_| {});
                 }
             });
         }
-        let nota = nota("En modo prueba no se tocan tu cuenta, el idioma, el teclado, la hora ni el nombre del equipo.");
+        let nota = nota(t(T::NotaPrueba));
         nota.set_justify(gtk::Justification::Center);
         nota.set_margin_top(6);
         if let Some(partes) = self.i.partes.borrow().as_ref() {
@@ -1958,10 +2089,14 @@ impl Bienvenida {
     /// Privacidad, notificaciones y bloqueo: en tus ajustes de Kaze (en el primer
     /// arranque, los de la Bienvenida, que luego pasan a tu cuenta).
     fn aplicar_preferencias(&self) {
-        let (ubicacion, avisos_bloqueo, bloquear) = {
+        let (ubicacion, avisos_bloqueo, bloquear, widgets) = {
             let e = self.i.eleccion.borrow();
-            (e.ubicacion, e.avisos_bloqueo, e.bloquear)
+            (e.ubicacion, e.avisos_bloqueo, e.bloquear, e.widgets.clone())
         };
+        // Los widgets, en el orden de siempre (se colocan solos)
+        crate::widgets::ajustes::cambiar(|a| {
+            a.activos = Widget::TODOS.into_iter().filter(|w| widgets.contains(w)).collect();
+        });
         sistema::guardar_privacidad(&sistema::Privacidad { ubicacion });
         crate::avisos::ajustes::cambiar(|a| a.en_bloqueo = avisos_bloqueo);
         let minutos = if bloquear { Some(5) } else { None };
@@ -1983,23 +2118,24 @@ impl Bienvenida {
         fin.girando.set_visible(false);
         fin.dibujo.parent().inspect(|c| c.set_visible(true));
         let nombre = self.i.eleccion.borrow().nombre.split_whitespace().next().unwrap_or("").to_string();
+        self.i.fallo.set(!correcto);
         if !correcto {
             fin.dibujo.set_paintable(ilustracion("persona").as_ref());
-            fin.titulo.set_text("No se ha podido crear tu cuenta");
-            fin.texto.set_text("Vuelve atrás, revisa tus datos y prueba otra vez.");
-            fin.boton.set_label("Volver a la cuenta");
+            fin.titulo.set_text(t(T::ErrCuentaTitulo));
+            fin.texto.set_text(t(T::ErrCuentaTexto));
+            fin.boton.set_label(t(T::VolverCuenta));
         } else if self.i.modo == Modo::Configuracion {
             fin.dibujo.set_paintable(ilustracion("cohete").as_ref());
-            fin.titulo.set_text(&if nombre.is_empty() { "¡Todo listo!".to_string() } else { format!("¡Todo listo, {nombre}!") });
+            fin.titulo.set_text(&if nombre.is_empty() { t(T::TodoListo).to_string() } else { tf(T::TodoListoNombre, &[&nombre]) });
             fin.texto.set_text(
-                "Ahora entra con tu contraseña. Si has elegido apps, se instalarán solas en un rato.",
+                t(T::TodoListoTexto),
             );
-            fin.boton.set_label("Empezar a usar Kaze");
+            fin.boton.set_label(t(T::EmpezarKaze));
         } else {
             fin.dibujo.set_paintable(ilustracion("marca").as_ref());
-            fin.titulo.set_text("¡Así de fácil!");
-            fin.texto.set_text("Esto es lo que verá quien instale Kaze OS por primera vez.");
-            fin.boton.set_label("Cerrar");
+            fin.titulo.set_text(t(T::AsiDeFacil));
+            fin.texto.set_text(t(T::AsiTexto));
+            fin.boton.set_label(t(T::Cerrar));
         }
         fin.boton.set_sensitive(true);
         fin.boton.set_visible(true);
@@ -2008,7 +2144,7 @@ impl Bienvenida {
 
     /// El botón del final: entrar (primer arranque), cerrar (prueba) o volver a la cuenta.
     fn salir(&self, boton: &gtk::Button) {
-        if boton.label().as_deref() == Some("Volver a la cuenta") {
+        if self.i.fallo.get() {
             if let Some(partes) = self.i.partes.borrow().as_ref() {
                 partes.general.set_visible_child_name("pasos");
             }
@@ -2021,15 +2157,15 @@ impl Bienvenida {
             Modo::Prueba => self.cerrar(),
             Modo::Configuracion => {
                 boton.set_sensitive(false);
-                boton.set_label("Un momento…");
+                boton.set_label(t(T::UnMomento));
                 let (yo, boton) = (self.clone(), boton.clone());
                 glib::spawn_future_local(async move {
                     // Al terminar, esta sesión se cierra y sale la pantalla de inicio de sesión
                     if let Err(error) = sistema::terminar().await {
                         boton.set_sensitive(true);
-                        boton.set_label("Empezar a usar Kaze");
+                        boton.set_label(t(T::EmpezarKaze));
                         if let Some(partes) = yo.i.partes.borrow().as_ref() {
-                            partes.fin.texto.set_text(&format!("No se ha podido terminar: {error}"));
+                            partes.fin.texto.set_text(&tf(T::NoTerminar, &[&error]));
                         }
                     }
                 });
@@ -2116,7 +2252,7 @@ fn fondo_guardado() -> Fondo {
 }
 
 fn cuantas_apps(cuantas: usize) -> String {
-    if cuantas == 1 { "1 app".into() } else { format!("{cuantas} apps") }
+    if cuantas == 1 { t(T::UnaApp).into() } else { tf(T::CuantasApps, &[&cuantas.to_string()]) }
 }
 
 /// La fecha y hora de ahora en una zona horaria ("Europe/Madrid").
@@ -2144,9 +2280,13 @@ fn hora_en(zona: &str) -> String {
     let Some(ahora) = ahora_en(zona) else {
         return String::new();
     };
-    let dia = datos::DIAS[(ahora.day_of_week().clamp(1, 7) - 1) as usize];
-    let mes = datos::MESES[(ahora.month().clamp(1, 12) - 1) as usize];
-    format!("Allí son las {:02}:{:02} · {dia}, {} de {mes}", ahora.hour(), ahora.minute(), ahora.day_of_month())
+    let dia = textos::dia((ahora.day_of_week().clamp(1, 7) - 1) as usize);
+    let mes = textos::mes((ahora.month().clamp(1, 12) - 1) as usize);
+    t(T::FechaHora)
+        .replace("{h}", &format!("{:02}:{:02}", ahora.hour(), ahora.minute()))
+        .replace("{d}", dia)
+        .replace("{n}", &ahora.day_of_month().to_string())
+        .replace("{m}", mes)
 }
 
 fn lista() -> gtk::ListBox {
@@ -2233,7 +2373,7 @@ fn ficha_app(app: &'static datos::App) -> (gtk::Button, gtk::Image, gtk::Label) 
 
     let nombre = etiqueta(app.nombre);
     nombre.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    let detalle = nota(app.detalle);
+    let detalle = nota(t(app.detalle));
     detalle.set_ellipsize(gtk::pango::EllipsizeMode::End);
     let estado = gtk::Label::new(None);
     estado.add_css_class("bienvenida-insignia");
@@ -2257,6 +2397,48 @@ fn ficha_app(app: &'static datos::App) -> (gtk::Button, gtk::Image, gtk::Label) 
     let boton = gtk::Button::builder().child(&caja).build();
     boton.add_css_class("bienvenida-app");
     (boton, marca, estado)
+}
+
+/// El nombre y la explicación de un widget, en la lengua de ahora.
+fn nombre_widget(widget: Widget) -> (&'static str, &'static str) {
+    let (nombre, detalle) = match widget {
+        Widget::Reloj => (T::WReloj, T::WRelojT),
+        Widget::Tiempo => (T::WTiempo, T::WTiempoT),
+        Widget::Musica => (T::WMusica, T::WMusicaT),
+        Widget::Sistema => (T::WSistema, T::WSistemaT),
+        Widget::Calendario => (T::WCalendario, T::WCalendarioT),
+        Widget::Notas => (T::WNotas, T::WNotasT),
+    };
+    (t(nombre), t(detalle))
+}
+
+/// Una ficha de widget: su icono en un círculo del color de énfasis, nombre y qué hace.
+fn ficha_widget(widget: Widget, nombre: &str, detalle: &str) -> (gtk::Button, gtk::Image) {
+    let circulo = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    circulo.add_css_class("bienvenida-widget-icono");
+    circulo.add_css_class("icono-blanco");
+    circulo.set_valign(gtk::Align::Center);
+    let icono = kaze_ui::iconos::imagen(widget.icono(), 22);
+    icono.set_vexpand(true);
+    circulo.append(&icono);
+    let titulo = etiqueta(nombre);
+    let explicacion = nota(detalle);
+    let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    textos.set_hexpand(true);
+    textos.set_valign(gtk::Align::Center);
+    textos.append(&titulo);
+    textos.append(&explicacion);
+    let marca = kaze_ui::iconos::imagen("marca", 16);
+    marca.add_css_class("bienvenida-marca");
+    marca.set_valign(gtk::Align::Start);
+    marca.set_visible(false);
+    let caja = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    caja.append(&circulo);
+    caja.append(&textos);
+    caja.append(&marca);
+    let boton = gtk::Button::builder().child(&caja).build();
+    boton.add_css_class("bienvenida-app");
+    (boton, marca)
 }
 
 fn campo(_nombre: &str, ejemplo: &str) -> gtk::Entry {

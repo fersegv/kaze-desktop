@@ -11,6 +11,8 @@
 //! cuenta temporal de la Bienvenida sin pedir contraseña (y solo hasta que termina).
 
 use gtk::{gio, glib, prelude::*};
+
+use super::textos::{T, t};
 use serde::{Deserialize, Serialize};
 
 /// Lo que tarda como mucho cada llamada (crear la cuenta puede tardar un poco).
@@ -43,9 +45,9 @@ async fn llamar(
 fn explicar(error: &glib::Error) -> String {
     let texto = error.message().to_string();
     if texto.contains("NotAuthorized") || texto.contains("not authorized") || texto.contains("AccessDenied") {
-        "No hay permiso (falta la regla de la Bienvenida)".into()
+        t(T::ErrPermiso).into()
     } else if texto.contains("ServiceUnknown") || texto.contains("not provided by any") {
-        "El servicio del sistema no está".into()
+        t(T::ErrServicio).into()
     } else {
         let mut limpio = error.clone();
         gio::DBusError::strip_remote_error(&mut limpio);
@@ -59,7 +61,7 @@ fn explicar(error: &glib::Error) -> String {
 pub async fn crear_cuenta(usuario: &str, nombre: &str, clave: &str, idioma: &str) -> Result<(), String> {
     const CUENTAS: &str = "org.freedesktop.Accounts";
     const USUARIO: &str = "org.freedesktop.Accounts.User";
-    let cifrada = cifrar(clave).ok_or("No se ha podido cifrar la contraseña")?;
+    let cifrada = cifrar(clave).ok_or(t(T::ErrCifrar))?;
     // 1 = administrador (entra en el grupo wheel: puede instalar y cambiar ajustes)
     let ruta = match llamar(CUENTAS, "/org/freedesktop/Accounts", CUENTAS, "CreateUser", (usuario, nombre, 1i32).to_variant(), Some("(o)")).await {
         Ok(respuesta) => respuesta,
