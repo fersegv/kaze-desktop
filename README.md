@@ -2,6 +2,8 @@
 
 El escritorio de **Kaze OS**: compositor, shell, apps e instalador, hechos por nosotros.
 
+![El escritorio de Kaze](docs/capturas/escritorio.jpg)
+
 Contiene:
 - **Kaze Compositor** (`kaze-compositor/`): el corazón visual. Dibuja las ventanas, recibe teclado y ratón y hace todas las animaciones. Escrito en **Rust** sobre **Smithay**, la misma base que COSMIC y niri.
 - **Kaze Shell** (`kaze-shell/`): la barra de tareas, el menú inicio, el escritorio con su click derecho y la Configuración. Es un programa aparte (como explorer.exe en Windows): si falla, se reinicia y tus ventanas siguen ahí. Hecho en **Rust + GTK4** y con el **diseño en CSS**, como una web.
@@ -9,6 +11,24 @@ Contiene:
 - **Kaze Portal** (`kaze-portal/`): lo que Kaze ofrece a las apps de Flatpak: la ventana de elegir archivos (Abrir, Guardar como…), el modo claro/oscuro y "no apagues la pantalla".
 - **Kaze UI** (`kaze-ui/`): las piezas que comparten todas: modo claro/oscuro, nuestros iconos, el menú de click derecho, diálogos, portapapeles y operaciones con archivos.
 - **Kaze IPC** (`kaze-ipc/`): el "idioma" en que se hablan el compositor y la shell (mensajes JSON por un socket).
+
+| Instalador | Bienvenida | Menú inicio |
+|---|---|---|
+| ![Instalador de Kaze OS](docs/capturas/instalador.jpg) | ![Bienvenida del primer arranque](docs/capturas/bienvenida.jpg) | ![Menú inicio](docs/capturas/menu.jpg) |
+
+## Estado y fallos conocidos
+
+Kaze funciona y se instala en equipos reales, pero está verde. Lo que sabemos que falla o falta:
+
+- **Equipos antiguos:** en un portátil con procesador de 2 núcleos y disco mecánico, instalar y arrancar va lento. Con SSD va mucho mejor.
+- **Pantalla de inicio de sesión:** todavía es la de Plasma (con el fondo de Kaze). La propia está en camino; hasta entonces Plasma sigue en la base y la imagen ocupa más de lo que debería.
+- **Configuración incompleta:** faltan pantalla (resolución, varios monitores), ratón y touchpad, sonido avanzado, impresoras y actualizaciones.
+- **Instalador:** usa el disco entero. Instalar junto a Windows y cifrar el disco no están hechos todavía. Solo arranca en UEFI.
+- **Gráficas NVIDIA:** la imagen no trae sus drivers.
+- **Widget del tiempo:** sin ubicación o sin Internet se queda en "No se ha podido ver el tiempo".
+- **Apps de KDE** (Dolphin, Okular…): siguen el tema de Kaze, pero alguna puede verse con colores raros al cambiar de claro a oscuro con la app abierta.
+
+¿Has encontrado otro? Abre un issue con lo que pasaba y, si puedes, `~/.local/state/kaze/sesion.log`.
 
 ---
 
