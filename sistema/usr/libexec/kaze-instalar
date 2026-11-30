@@ -4,11 +4,16 @@
 #
 #   sudo -n /usr/libexec/kaze-instalar --disco /dev/sda --imagen ghcr.io/…/kaze-os:latest
 #
+# Kaze OS va dentro de la ISO (/usr/share/kaze/imagen): se instala desde el USB,
+# sin Internet. Si no está (una ISO antigua), se descarga.
+#
 # BORRA EL DISCO ENTERO. Antes comprueba que es un disco de verdad y que no es el
 # USB desde el que está arrancado Kaze. Con `--simular` no toca nada: escribe lo
 # mismo que escribiría una instalación real, para probar el instalador.
 #
 # Habla con el instalador por la salida, con líneas que empiezan por "@kaze":
+#   @kaze origen usb|red     (de dónde sale Kaze OS: de la propia ISO o de Internet)
+#   @kaze descarga 5000000000 (cuánto ocupa lo que hay que copiar o descargar)
 #   @kaze fase preparar|descargar|instalar|arranque|compactar|rematar
 #   @kaze avance 42          (solo al simular)
 #   @kaze error <qué ha pasado>
@@ -51,7 +56,19 @@ fi
 [ -n "$imagen" ] || imagen=ghcr.io/fersegv/kaze-os:latest
 [ -n "$disco" ] || fallo "No se ha dicho en qué disco instalar"
 
+# De dónde sale Kaze OS: de la ISO, si lo trae; si no, de Internet
+local=/usr/share/kaze/imagen
+if [ -f "$local/index.json" ] && [ "${KAZE_INSTALAR_RED:-}" != 1 ]; then
+    origen="oci:$local"
+    echo "@kaze origen usb"
+    echo "@kaze descarga $(du -sb "$local" 2>/dev/null | cut -f1)"
+else
+    origen="docker://$imagen"
+    echo "@kaze origen red"
+fi
+
 echo "Instalador de Kaze OS · $(date '+%Y-%m-%d %H:%M:%S')"
+echo "Origen: $origen"
 echo "Disco: $disco"
 echo "Imagen: $imagen"
 
@@ -61,8 +78,9 @@ if [ "$simular" = 1 ]; then
     echo "(simulación: no se toca ningún disco)"
     fase preparar
     echo "Desmontando $disco"; sleep "$paso"
-    echo "+ bootc install to-disk --wipe --filesystem btrfs --source-imgref docker://$imagen $disco"
-    echo "Installing image: docker://$imagen"; sleep "$paso"
+    [ "${KAZE_INSTALAR_USB:-}" = 1 ] && origen="oci:$local" && echo "@kaze origen usb" && echo "@kaze descarga 4900000000"
+    echo "+ bootc install to-disk --wipe --filesystem btrfs --source-imgref $origen $disco"
+    echo "Installing image: $origen"; sleep "$paso"
     echo "Wiping device $disco"; sleep "$paso"
     echo "Creating root filesystem (btrfs)"; sleep "$paso"
     echo "@kaze avance 4"
@@ -92,12 +110,7 @@ if [ "$simular" = 1 ]; then
     echo "Trimming root"; sleep "$paso"
     echo "Finalizing filesystem root"; sleep "$paso"
     echo "Installation complete!"
-    fase compactar
-    echo "Comprimiendo el sistema para que ocupe menos…"
-    for n in 93 95 97; do
-        echo "@kaze avance $n"; sleep "$paso"
-    done
-    echo "Kaze OS ocupa 5,2 GB en el disco (antes de comprimir: 10,4 GB)"
+    echo "Kaze OS ocupa 5,2 GB en el disco"
     fase rematar
     echo "Redes wifi guardadas: 1"; sleep "$paso"
     echo "@kaze avance 100"
@@ -138,7 +151,7 @@ done
 udevadm settle 2>/dev/null || true
 
 argumentos=(install to-disk --wipe --filesystem btrfs
-    --source-imgref "docker://$imagen" --target-imgref "$imagen"
+    --source-imgref "$origen" --target-imgref "$imagen"
     --skip-fetch-check --karg=quiet --karg=rhgb
     # Lo que se escriba en el disco (actualizaciones, apps, tus archivos) se guarda
     # comprimido: ocupa bastante menos y no se nota en la velocidad
@@ -153,9 +166,38 @@ if [ ! -e /sys/fs/selinux/enforce ]; then
     argumentos+=(--disable-selinux)
 fi
 
+# bootc escribe el sistema sin comprimir. Para que quede comprimido a la primera
+# (ocupa la mitad y se escribe menos: se nota mucho en discos lentos), en cuanto
+# bootc formatea y monta el disco le activamos la compresión desde aquí.
+comprimido=/run/kaze-instalar-comprimido
+rm -f "$comprimido"
+(
+    punto=/run/kaze-comprimir
+    for _ in $(seq 1 1200); do
+        for parte in $(lsblk -nrpo NAME "$disco" 2>/dev/null); do
+            [ "$(blkid -c /dev/null -s LABEL -o value "$parte" 2>/dev/null)" = root ] || continue
+            [ "$(blkid -c /dev/null -s TYPE -o value "$parte" 2>/dev/null)" = btrfs ] || continue
+            uuid=$(blkid -c /dev/null -s UUID -o value "$parte" 2>/dev/null)
+            # Solo cuando bootc ya lo tiene montado
+            [ -n "$uuid" ] && [ -d "/sys/fs/btrfs/$uuid" ] || continue
+            mkdir -p "$punto"
+            if mount "$parte" "$punto" 2>/dev/null; then
+                mount -o remount,compress=zstd:1 "$punto" 2>/dev/null
+                findmnt -no OPTIONS "$punto" | grep -q 'compress=zstd' && : >"$comprimido"
+                umount "$punto" 2>/dev/null
+            fi
+            [ -e "$comprimido" ] && exit 0
+        done
+        sleep 0.3
+    done
+) >/dev/null 2>&1 &
+vigia=$!
+
 echo "+ bootc ${argumentos[*]} $disco"
 bootc "${argumentos[@]}" "$disco"
 codigo=$?
+kill "$vigia" 2>/dev/null
+wait "$vigia" 2>/dev/null
 [ "$codigo" = 0 ] || fallo "bootc ha terminado con un error (código $codigo)"
 
 # A partir de aquí Kaze OS ya está instalado: si algo de lo que sigue falla, no pasa nada.
@@ -174,9 +216,12 @@ gigas() {
     awk -v b="${1:-0}" 'BEGIN { printf "%.1f GB", b / 1000000000 }'
 }
 
-# Comprimir lo recién instalado (bootc lo escribe sin comprimir): Kaze OS pasa a
-# ocupar más o menos la mitad
-if [ "$montado" = 1 ] && command -v btrfs >/dev/null && [ -d "$destino/ostree/repo/objects" ]; then
+# Si no se ha podido comprimir mientras se escribía, se comprime ahora (tarda
+# más, sobre todo en discos mecánicos)
+if [ -e "$comprimido" ]; then
+    echo "El sistema se ha escrito comprimido"
+    [ "$montado" = 1 ] && echo "Kaze OS ocupa $(gigas "$(ocupado)") en el disco"
+elif [ "$montado" = 1 ] && command -v btrfs >/dev/null && [ -d "$destino/ostree/repo/objects" ]; then
     fase compactar
     antes=$(ocupado)
     echo "Comprimiendo el sistema para que ocupe menos…"
@@ -206,6 +251,15 @@ if [ "$montado" = 1 ]; then
             done
         done
         echo "Redes wifi guardadas: $redes"
+        # El menú de arranque "Kaze OS / Windows" (solo sale si hay un Windows)
+        arranque=$(lsblk -nrpo NAME,LABEL "$disco" | awk '$2=="boot" {print $1; exit}')
+        if [ -n "$arranque" ] && [ -x /usr/libexec/kaze-menu-arranque ]; then
+            mkdir -p /run/kaze-arranque
+            if mount "$arranque" /run/kaze-arranque; then
+                /usr/libexec/kaze-menu-arranque /run/kaze-arranque/grub2 || true
+                umount /run/kaze-arranque || umount -l /run/kaze-arranque || true
+            fi
+        fi
         cp "$registro" "$destino/kaze-instalar.log" 2>/dev/null || true
     ) || true
     umount "$destino" || umount -l "$destino" || true

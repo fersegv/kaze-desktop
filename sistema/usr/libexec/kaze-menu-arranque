@@ -1,0 +1,45 @@
+#!/usr/bin/bash
+# Kaze OS: el menú de arranque "Kaze OS / Windows".
+#
+# Si en el equipo donde arranca Kaze hay un Windows (en cualquier disco), al
+# encender sale un menú durante unos segundos para elegir entre Kaze OS y
+# Windows. Si no hay Windows, Kaze arranca directamente, como siempre. Se mira en
+# cada arranque: un disco externo con Kaze ofrece el Windows del PC donde lo enchufes.
+#
+# Funciona con un trozo de configuración de GRUB (custom.cfg) que el menú de
+# arranque de Kaze OS ya sabe leer. Uso: kaze-menu-arranque [carpeta de grub2]
+# (por defecto /boot/grub2). Lo pone el instalador y lo repasa en cada arranque
+# kaze-menu-arranque.service.
+set -u
+
+carpeta="${1:-/boot/grub2}"
+archivo="$carpeta/custom.cfg"
+marca="# Kaze OS: menú de arranque (kaze-menu-arranque)"
+[ -d "$carpeta" ] || exit 0
+
+# Si has escrito tu propio custom.cfg, no se toca
+if [ -e "$archivo" ] && ! head -n 1 "$archivo" | grep -qxF "$marca"; then
+  echo "Kaze: $archivo es tuyo, no lo toco"
+  exit 0
+fi
+
+nuevo=$(mktemp "$carpeta/.custom.XXXXXX") || exit 0
+cat >"$nuevo" <<FIN
+$marca
+# Si hay un Windows en este equipo, se puede elegir al encender.
+search --no-floppy --file --set=kaze_windows /EFI/Microsoft/Boot/bootmgfw.efi
+if [ -n "\${kaze_windows}" ]; then
+  menuentry "Windows" --class windows --id kaze-windows {
+    chainloader (\${kaze_windows})/EFI/Microsoft/Boot/bootmgfw.efi
+  }
+  set timeout_style=menu
+  set timeout=6
+fi
+FIN
+if [ -e "$archivo" ] && cmp -s "$nuevo" "$archivo"; then
+  rm -f "$nuevo"
+  exit 0
+fi
+chmod 0644 "$nuevo"
+mv -f "$nuevo" "$archivo"
+echo "Kaze: menú de arranque puesto en $archivo"

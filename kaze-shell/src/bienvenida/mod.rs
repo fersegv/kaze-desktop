@@ -1874,9 +1874,9 @@ impl Bienvenida {
                     boton.remove_css_class("elegida");
                 }
                 let instalada = datos::app_instalada(app.id);
-                if instalada || app.incluida {
+                if instalada {
                     boton.set_sensitive(false);
-                    estado.set_text(if instalada { t(T::YaInstalada) } else { t(T::VieneConKaze) });
+                    estado.set_text(t(T::YaInstalada));
                     estado.set_visible(true);
                 }
             }

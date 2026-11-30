@@ -90,6 +90,11 @@ const DIAPOSITIVAS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// ¿Kaze OS va dentro de este USB? Entonces se instala sin Internet.
+fn va_en_el_usb() -> bool {
+    std::env::var_os("KAZE_INSTALAR_USB").is_some() || std::path::Path::new("/usr/share/kaze/imagen/index.json").exists()
+}
+
 /// ¿Modo demostración? (no se toca ningún disco)
 fn demostracion() -> bool {
     std::env::var_os("KAZE_INSTALAR_SIMULAR").is_some() || !crate::vivo::en_vivo()
@@ -130,7 +135,7 @@ impl Paso {
             Paso::Red => (
                 "wifi_4",
                 "Conéctate a Internet",
-                "Kaze OS se descarga mientras se instala. Elige tu wifi o enchufa un cable de red.",
+                "Elige tu wifi o enchufa un cable de red. El equipo recordará la red cuando Kaze OS esté instalado.",
             ),
             Paso::Disco => (
                 "disco",
@@ -193,7 +198,9 @@ struct Estado {
     fase: Fase,
     inicio: Instant,
     inicio_fase: Instant,
-    /// Bytes recibidos por la red al empezar la descarga
+    /// Kaze OS se copia del propio USB (no se descarga)
+    usb: bool,
+    /// Bytes escritos en el disco al empezar a copiar
     red_inicio: u64,
     red_antes: (u64, Instant),
     velocidad: f64,
@@ -227,7 +234,7 @@ struct Partes {
     lista: gtk::ListBox,
     resumen: gtk::Box,
     casilla: gtk::CheckButton,
-    fases: Vec<(gtk::Box, gtk::Stack)>,
+    fases: Vec<(gtk::Box, gtk::Stack, gtk::Label)>,
     barra: gtk::ProgressBar,
     detalle: gtk::Label,
     porcentaje: gtk::Label,
@@ -265,6 +272,7 @@ impl Instalador {
             fase: Fase::Preparar,
             inicio: ahora,
             inicio_fase: ahora,
+            usb: va_en_el_usb(),
             red_inicio: 0,
             red_antes: (0, ahora),
             velocidad: 0.0,
@@ -451,9 +459,12 @@ impl Instalador {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             fila.add_css_class("instalador-fase");
             fila.append(&estado);
-            fila.append(&etiqueta(fase.nombre(), "instalador-fase-nombre"));
+            let nombre = etiqueta(fase.nombre(va_en_el_usb()), "instalador-fase-nombre");
+            fila.append(&nombre);
+            // Comprimir aparte solo hace falta si no se ha podido hacer al escribir
+            fila.set_visible(fase != Fase::Compactar);
             caja_fases.append(&fila);
-            fases.push((fila, estado));
+            fases.push((fila, estado, nombre));
         }
         let barra = gtk::ProgressBar::new();
         barra.add_css_class("instalador-progreso");
@@ -920,7 +931,15 @@ impl Instalador {
         for (icono, que, valor) in [
             (disco.clase.icono(), "Disco", format!("{} · {} ({})", disco.modelo, discos::tamano(disco.tamano), disco.ruta)),
             ("eliminar", "Se borra", se_borra),
-            ("reloj", "Tardará", "Entre 15 y 40 minutos: se descargan unos 5 GB".to_string()),
+            ("reloj", "Tardará", if va_en_el_usb() {
+                if disco.clase == discos::Clase::Hdd {
+                    "Unos 20–30 minutos (es un disco duro mecánico; en un SSD, la mitad)".to_string()
+                } else {
+                    "Unos 10–15 minutos. No hace falta Internet".to_string()
+                }
+            } else {
+                "Entre 15 y 40 minutos: se descargan unos 5 GB".to_string()
+            }),
             ("persona", "Después", "Reinicias y la Bienvenida te ayuda a crear tu cuenta".to_string()),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -973,8 +992,9 @@ impl Instalador {
             e.fase = Fase::Preparar;
             e.inicio = ahora;
             e.inicio_fase = ahora;
-            e.red_inicio = recibido();
-            e.red_antes = (e.red_inicio, ahora);
+            e.usb = va_en_el_usb();
+            e.red_inicio = escrito(&disco.ruta);
+            e.red_antes = (0, ahora);
             e.velocidad = 0.0;
             e.descarga = 0;
             e.exacto = None;
@@ -1045,6 +1065,7 @@ impl Instalador {
                     e.descarga = *bytes;
                     nueva_fase = Some(Fase::Descargar);
                 }
+                Linea::Origen(usb) => e.usb = *usb,
                 Linea::Error(texto) => e.error = Some(texto.clone()),
                 Linea::Fin => e.terminado = true,
                 Linea::Texto => {}
@@ -1078,10 +1099,6 @@ impl Instalador {
             }
             e.fase = fase;
             e.inicio_fase = Instant::now();
-            if fase == Fase::Descargar {
-                e.red_inicio = recibido();
-                e.red_antes = (e.red_inicio, Instant::now());
-            }
         }
         self.pintar_fases(None);
     }
@@ -1089,9 +1106,16 @@ impl Instalador {
     /// Pinta la lista de fases: hechas, la que está en marcha y las que faltan
     /// (`fallida`: la que estaba en marcha ha fallado; `Some(true)`: todas hechas).
     fn pintar_fases(&self, final_: Option<bool>) {
-        let actual = self.i.e.borrow().fase;
+        let (actual, usb) = {
+            let e = self.i.e.borrow();
+            (e.fase, e.usb)
+        };
         let p = self.partes();
-        for (fase, (fila, estado)) in FASES.iter().zip(&p.fases) {
+        for (fase, (fila, estado, nombre)) in FASES.iter().zip(&p.fases) {
+            nombre.set_text(fase.nombre(usb));
+            if *fase == Fase::Compactar {
+                fila.set_visible(actual == Fase::Compactar);
+            }
             fila.remove_css_class("pendiente");
             fila.remove_css_class("actual");
             let nombre = if *fase < actual || final_ == Some(true) {
@@ -1109,6 +1133,7 @@ impl Instalador {
 
     fn latido(&self, cambiar_diapositiva: bool) {
         let ahora = Instant::now();
+        let ruta = self.elegido().map(|d| d.ruta).unwrap_or_default();
         let (fraccion, texto, diapositiva) = {
             let mut e = self.i.e.borrow_mut();
             let total = if e.descarga > 0 { e.descarga } else { DESCARGA_HABITUAL };
@@ -1119,7 +1144,8 @@ impl Instalador {
                     let dentro = ((n as f64 / 100.0 - desde) / (hasta - desde)).clamp(0.0, 1.0);
                     (total as f64 * dentro) as u64
                 }
-                None => recibido().saturating_sub(e.red_inicio),
+                // Lo que va escrito en el disco (más o menos lo que ocupa Kaze OS comprimido)
+                None => (escrito(&ruta).saturating_sub(e.red_inicio) as f64 / 1.12) as u64,
             };
             // Velocidad, suavizada
             let (antes, cuando) = e.red_antes;
@@ -1139,13 +1165,14 @@ impl Instalador {
                 Fase::Preparar => "Preparando el disco…".to_string(),
                 Fase::Descargar => {
                     let mut texto = format!(
-                        "Descargando · {} de {}",
+                        "{} · {} de {}",
+                        if e.usb { "Copiando desde el USB" } else { "Descargando e instalando" },
                         progreso::cuanto(descargado.min(total)),
                         progreso::cuanto(total)
                     );
                     if e.velocidad > 50_000.0 {
                         texto.push_str(&format!(" · {}/s", progreso::cuanto(e.velocidad as u64)));
-                        let queda = (total.saturating_sub(descargado)) as f64 / e.velocidad + 180.0;
+                        let queda = (total.saturating_sub(descargado)) as f64 / e.velocidad + 90.0;
                         texto.push_str(&format!(" · quedan unos {}", progreso::duracion(queda as u64)));
                     }
                     texto
@@ -1158,12 +1185,7 @@ impl Instalador {
             if cambiar_diapositiva {
                 e.diapositiva = (e.diapositiva + 1) % DIAPOSITIVAS.len();
             }
-            // Cuando ya está todo descargado, lo que queda es colocarlo
-            let pasar = e.exacto.is_none() && e.fase == Fase::Descargar && e.descarga > 0 && descargado >= total;
             drop(e);
-            if pasar {
-                self.poner_fase(Fase::Instalar);
-            }
             let e = self.i.e.borrow();
             (e.mostrado, texto, e.diapositiva)
         };
@@ -1321,6 +1343,9 @@ fn fila_disco(disco: &Disco) -> gtk::Box {
     textos.append(&barra_disco(disco, 440));
     let pie = match disco.pega() {
         Some(pega) => pega,
+        None if disco.clase == discos::Clase::Hdd => {
+            format!("{} · Disco mecánico: Kaze irá más lento que en un SSD", leyenda(disco))
+        }
         None => leyenda(disco),
     };
     textos.append(&etiqueta(&pie, "ajustes-nota"));
@@ -1390,10 +1415,16 @@ fn comprobaciones(internet: &str, discos: &[Disco]) -> Vec<Comprobacion> {
     let mut lista = Vec::new();
 
     // Internet: Kaze OS se descarga al instalar
-    let (nota, detalle) = match internet {
-        "full" => (Nota::Bien, "Conectado. Kaze OS se descarga durante la instalación (unos 5 GB)."),
-        "portal" => (Nota::Mal, "Esta red pide iniciar sesión en una página antes de dejarte navegar."),
-        "limited" => (Nota::Mal, "Hay red, pero no llega a Internet."),
+    let usb = va_en_el_usb();
+    let (nota, detalle) = match (internet, usb) {
+        ("full", true) => (Nota::Bien, "Conectado. No hace falta para instalar, pero el equipo ya tendrá la red guardada."),
+        ("full", false) => (Nota::Bien, "Conectado. Kaze OS se descarga durante la instalación (unos 5 GB)."),
+        (_, true) => (
+            Nota::Aviso,
+            "Sin conexión. No hace falta: Kaze OS va en este USB. Si te conectas, el equipo ya tendrá la red guardada.",
+        ),
+        ("portal", false) => (Nota::Mal, "Esta red pide iniciar sesión en una página antes de dejarte navegar."),
+        ("limited", false) => (Nota::Mal, "Hay red, pero no llega a Internet."),
         _ => (Nota::Mal, "Sin conexión. Conéctate a un wifi o enchufa un cable de red."),
     };
     lista.push(Comprobacion {
@@ -1504,13 +1535,12 @@ fn arranque_seguro() -> Option<bool> {
     datos.get(4).map(|activo| *activo == 1)
 }
 
-/// Bytes recibidos por la red desde que arrancó el equipo (todas las tarjetas).
-fn recibido() -> u64 {
-    let Ok(tarjetas) = std::fs::read_dir("/sys/class/net") else { return 0 };
-    tarjetas
-        .flatten()
-        .filter(|tarjeta| tarjeta.file_name() != "lo")
-        .filter_map(|tarjeta| std::fs::read_to_string(tarjeta.path().join("statistics/rx_bytes")).ok())
-        .filter_map(|texto| texto.trim().parse::<u64>().ok())
-        .sum()
+/// Bytes escritos en un disco ("/dev/sda") desde que arrancó el equipo.
+fn escrito(ruta: &str) -> u64 {
+    let nombre = ruta.rsplit('/').next().unwrap_or(ruta);
+    std::fs::read_to_string(format!("/sys/block/{nombre}/stat"))
+        .ok()
+        .and_then(|texto| texto.split_whitespace().nth(6).and_then(|sectores| sectores.parse::<u64>().ok()))
+        .map(|sectores| sectores * 512)
+        .unwrap_or(0)
 }

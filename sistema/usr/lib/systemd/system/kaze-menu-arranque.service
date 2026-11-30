@@ -1,0 +1,14 @@
+[Unit]
+Description=Kaze OS: menú de arranque (Kaze OS / Windows)
+Documentation=https://github.com/fersegv/kaze-desktop
+RequiresMountsFor=/boot
+ConditionPathIsDirectory=/boot/grub2
+# En Kaze OS en vivo no hay nada que tocar
+ConditionPathExists=!/usr/share/kaze/vivo
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kaze-menu-arranque
+
+[Install]
+WantedBy=multi-user.target

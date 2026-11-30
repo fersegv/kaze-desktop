@@ -5,6 +5,7 @@
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
 mod apps;
+mod apps_pendientes;
 mod apps_qt;
 mod autoarranque;
 mod avisos;
@@ -163,6 +164,8 @@ fn construir_barra(app: &gtk::Application) {
     }
     // Las apps que se abren solas al entrar (una vez por sesión)
     autoarranque::arrancar_si_toca();
+    // Las apps elegidas en la Bienvenida se instalan en segundo plano: avisar
+    apps_pendientes::vigilar(avisos.clone());
     // El instalador en modo demostración (`kaze-shell --instalar`): no toca ningún disco
     {
         let instalador = instalador::Instalador::nuevo(app, canal.clone(), false);

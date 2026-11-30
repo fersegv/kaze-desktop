@@ -2,7 +2,18 @@
 # Bienvenida de Kaze: instala desde Flathub las apps que elegiste (para todos los
 # usuarios). Si no hay Internet o algo falla, systemd lo vuelve a intentar cada
 # pocos minutos y en el siguiente arranque, hasta 20 veces.
+#
+# Va con la prioridad más baja (ver kaze-bienvenida-apps.service) para no frenar
+# el escritorio, y cuenta por dónde va en /run/kaze-apps/estado ("instalando 2 5
+# org.videolan.VLC" / "hecho 5"): el escritorio avisa al empezar y al terminar.
 set -u
+
+estado=/run/kaze-apps/estado
+mkdir -p /run/kaze-apps
+chmod 755 /run/kaze-apps
+contar() {
+  echo "$*" >"$estado.nuevo" && mv -f "$estado.nuevo" "$estado"
+}
 
 apps=/var/lib/kaze/bienvenida-apps.txt
 intentos=/var/lib/kaze/bienvenida-apps.intentos
@@ -18,13 +29,17 @@ fi
 
 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
 
+total=$(grep -cE '^[A-Za-z0-9._-]+$' "$apps")
+n_app=0
 pendientes=()
 while read -r app; do
   [[ "$app" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+  n_app=$((n_app + 1))
   if flatpak info --system "$app" >/dev/null 2>&1; then
     continue
   fi
   echo "Bienvenida de Kaze: instalando $app"
+  contar "instalando $n_app $total $app"
   if ! flatpak install --system --noninteractive -y flathub "$app"; then
     pendientes+=("$app")
   fi
@@ -32,7 +47,9 @@ done <"$apps"
 
 if [ "${#pendientes[@]}" -gt 0 ]; then
   printf '%s\n' "${pendientes[@]}" >"$apps"
+  contar "esperando ${#pendientes[@]} $total"
   exit 1
 fi
+contar "hecho $total"
 rm -f "$apps" "$intentos"
 echo "Bienvenida de Kaze: apps instaladas"

@@ -332,6 +332,7 @@ kaze-shell/src/
 ├── autoarranque/      → apps al iniciar sesión y su página de Configuración
 ├── energia/           → minutos de pantalla y suspender, batería baja, apps que piden no apagar (salvapantallas.rs) y la página de Energía
 ├── vivo.rs            → ¿estamos en la ISO de Kaze OS? (entonces solo sale el instalador)
+├── apps_pendientes.rs → avisa cuando se instalan (en segundo plano) las apps elegidas en la Bienvenida
 ├── apps_qt.rs         → las apps de Qt/KDE (Dolphin, Okular…) siguen el tema de Kaze: escribe kdeglobals y los esquemas KazeClaro/KazeOscuro y avisa a las abiertas
 ├── instalador/        → el instalador de Kaze OS (lo único que se ve al arrancar la ISO): comprobar el equipo, wifi (red.rs), elegir disco, confirmar, instalar y reiniciar
 │                        (discos.rs: los discos según lsblk; progreso.rs: entender la salida de bootc; el trabajo lo hace sistema/usr/libexec/kaze-instalar)
@@ -414,7 +415,7 @@ kaze-ui/
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, visor de fotos, editor de texto
 - [x] **8a. Bienvenida (primer arranque)**: idioma, región y hora, teclado, red, tu cuenta, privacidad, tema, color, fondo y apps (`kaze-shell/src/bienvenida/`)
 - [x] **8b. ISO de Kaze OS**: arranca desde un USB sin tocar el disco y abre el instalador (la ISO se hace en `fersegv/kaze-os`, carpeta `vivo/`)
-- [x] **8c. Instalador propio**: la ISO arranca directamente en el instalador (sin escritorio): comprueba el equipo, conecta al wifi, deja elegir el disco y lo instala con `bootc install to-disk`, comprimido (`kaze-shell/src/instalador/`, `sistema/usr/libexec/kaze-instalar`). Al terminar la Bienvenida se entra directamente en Kaze. Fuera de la ISO, `kaze-shell --instalar` es una demostración que no toca nada
+- [x] **8c. Instalador propio**: la ISO arranca directamente en el instalador (sin escritorio) y lleva Kaze OS dentro: instala sin Internet (`bootc install to-disk` desde `/usr/share/kaze/imagen`), ya comprimido, y deja puesto el menú de arranque "Kaze OS / Windows" (`sistema/usr/libexec/kaze-menu-arranque`). Código: `kaze-shell/src/instalador/`, `sistema/usr/libexec/kaze-instalar`. Al terminar la Bienvenida se entra directamente en Kaze; las apps que elijas en ella se instalan en segundo plano (no hay apps obligatorias). Fuera de la ISO, `kaze-shell --instalar` es una demostración que no toca nada
 
 ---
 

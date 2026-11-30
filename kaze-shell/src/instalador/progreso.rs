@@ -16,9 +16,11 @@ pub const FASES: [Fase; 6] =
     [Fase::Preparar, Fase::Descargar, Fase::Instalar, Fase::Arranque, Fase::Compactar, Fase::Rematar];
 
 impl Fase {
-    pub fn nombre(self) -> &'static str {
+    /// `usb`: Kaze OS se copia del propio USB (no se descarga).
+    pub fn nombre(self, usb: bool) -> &'static str {
         match self {
             Fase::Preparar => "Preparar el disco",
+            Fase::Descargar if usb => "Copiar Kaze OS desde el USB",
             Fase::Descargar => "Descargar Kaze OS",
             Fase::Instalar => "Instalar el sistema",
             Fase::Arranque => "Preparar el arranque",
@@ -31,11 +33,11 @@ impl Fase {
     pub fn tramo(self) -> (f64, f64) {
         match self {
             Fase::Preparar => (0.0, 0.03),
-            Fase::Descargar => (0.03, 0.72),
-            Fase::Instalar => (0.72, 0.84),
-            Fase::Arranque => (0.84, 0.88),
-            Fase::Compactar => (0.88, 0.98),
-            Fase::Rematar => (0.98, 1.0),
+            Fase::Descargar => (0.03, 0.86),
+            Fase::Instalar => (0.86, 0.92),
+            Fase::Arranque => (0.92, 0.96),
+            Fase::Compactar => (0.96, 0.985),
+            Fase::Rematar => (0.985, 1.0),
         }
     }
 }
@@ -46,8 +48,10 @@ pub enum Linea {
     Fase(Fase),
     /// Avance exacto (0–100): solo lo da la simulación
     Avance(u8),
-    /// Cuánto hay que descargar, en bytes
+    /// Cuánto hay que descargar (o copiar del USB), en bytes
     Descarga(u64),
+    /// Kaze OS sale del propio USB (`true`) o se descarga de Internet
+    Origen(bool),
     Error(String),
     Fin,
     /// Una línea más del registro
@@ -69,6 +73,8 @@ pub fn leer(linea: &str) -> Linea {
                 _ => Linea::Texto,
             },
             "avance" => resto.parse::<u8>().map(|n| Linea::Avance(n.min(100))).unwrap_or(Linea::Texto),
+            "origen" => Linea::Origen(resto == "usb"),
+            "descarga" => resto.parse::<u64>().map(Linea::Descarga).unwrap_or(Linea::Texto),
             "error" => Linea::Error(resto.to_string()),
             "fin" => Linea::Fin,
             _ => Linea::Texto,
@@ -127,7 +133,9 @@ pub fn avance(fase: Fase, descargado: u64, total: u64, segundos_en_fase: f64) ->
 pub fn pista(registro: &str) -> &'static str {
     let texto = registro.to_lowercase();
     let hay = |trozos: &[&str]| trozos.iter().any(|t| texto.contains(t));
-    if hay(&["no space left"]) {
+    if hay(&["origen: oci:"]) && hay(&["input/output error", "i/o error", "unexpected eof", "corrupt", "checksum", "digest"]) {
+        "No se ha podido leer bien el USB de Kaze OS: puede que se grabara mal o que el pendrive esté fallando. Vuelve a grabar la ISO (mejor en otro pendrive) e inténtalo otra vez."
+    } else if hay(&["no space left"]) {
         "El disco se ha quedado sin sitio. Elige un disco más grande."
     } else if hay(&["error sending request", "connection reset", "timed out", "dns error", "network is unreachable", "failed to lookup", "tls", "pulling"]) {
         "Se ha cortado la conexión a Internet mientras se descargaba Kaze OS. Comprueba la red y vuelve a intentarlo: no se ha perdido nada más que lo que ya se había borrado del disco."
@@ -175,6 +183,9 @@ mod pruebas {
         assert_eq!(leer("@kaze error bootc ha terminado con un error (código 1)"), Linea::Error("bootc ha terminado con un error (código 1)".into()));
         assert_eq!(leer("@kaze fin"), Linea::Fin);
         assert_eq!(leer("@kaze fase inventada"), Linea::Texto);
+        assert_eq!(leer("@kaze origen usb"), Linea::Origen(true));
+        assert_eq!(leer("@kaze origen red"), Linea::Origen(false));
+        assert_eq!(leer("@kaze descarga 4900000000"), Linea::Descarga(4_900_000_000));
     }
 
     #[test]
@@ -192,8 +203,8 @@ mod pruebas {
     fn la_barra_no_retrocede_ni_se_pasa() {
         assert_eq!(avance(Fase::Preparar, 0, 0, 0.0), 0.0);
         let mitad = avance(Fase::Descargar, 2_000, 4_000, 0.0);
-        assert!((mitad - 0.375).abs() < 0.001);
-        assert!((avance(Fase::Descargar, 9_000, 4_000, 0.0) - 0.72).abs() < 0.001);
+        assert!((mitad - 0.445).abs() < 0.001);
+        assert!((avance(Fase::Descargar, 9_000, 4_000, 0.0) - 0.86).abs() < 0.001);
         let mut antes = 0.0;
         for fase in FASES {
             for segundos in [0.0, 5.0, 60.0, 600.0] {
@@ -207,6 +218,7 @@ mod pruebas {
     #[test]
     fn pistas_y_textos() {
         assert!(pista("error: Pulling: error sending request").contains("Internet"));
+        assert!(pista("Origen: oci:/usr/share/kaze/imagen\nerror: Pulling: unexpected EOF").contains("USB"));
         assert!(pista("mkfs: /dev/sda1: Device or resource busy").contains("ocupado"));
         assert!(pista("otra cosa").contains("registro"));
         assert_eq!(duracion(40), "menos de 1 min");

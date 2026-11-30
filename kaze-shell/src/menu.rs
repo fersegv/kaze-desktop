@@ -252,7 +252,13 @@ fn pie(canal: &Canal) -> gtk::Box {
     let pie = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     pie.add_css_class("menu-pie");
 
-    let usuario = std::env::var("USER").unwrap_or_else(|_| "usuario".into());
+    // Tu nombre (el que pusiste en la Bienvenida); si no hay, el de usuario
+    let completo = glib::real_name().to_string_lossy().trim().trim_end_matches(',').to_string();
+    let usuario = if completo.is_empty() || completo == "Unknown" {
+        std::env::var("USER").unwrap_or_else(|_| "usuario".into())
+    } else {
+        completo
+    };
     let inicial = usuario.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     let avatar = gtk::Label::new(Some(&inicial));
     avatar.add_css_class("menu-avatar");
