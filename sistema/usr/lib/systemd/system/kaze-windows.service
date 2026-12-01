@@ -1,0 +1,7 @@
+[Unit]
+Description=Kaze OS: reiniciar en Windows
+Documentation=https://github.com/fersegv/kaze-desktop
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kaze-reiniciar-en-windows

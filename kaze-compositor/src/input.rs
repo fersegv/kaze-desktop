@@ -41,6 +41,7 @@ impl Kaze {
                 let puntero = self.seat.get_pointer().unwrap();
                 let antes = puntero.current_location();
                 let pos = self.dentro_de_pantallas(antes + event.delta());
+                let pos = self.frenar_en_borde(antes, pos, event.delta());
                 let serial = SERIAL_COUNTER.next_serial();
                 let under = self.surface_under(pos);
                 puntero.motion(

@@ -96,6 +96,8 @@ pub fn numeros(monitores: &[InfoMonitor]) -> Vec<usize> {
 struct Estado {
     monitores: Vec<InfoMonitor>,
     elegida: Option<String>,
+    /// Todas enseñan lo mismo: se dibujan como una sola
+    duplicar: bool,
     /// La pantalla que se arrastra y cuánto se ha movido (en píxeles del dibujo)
     arrastre: Option<(usize, f64, f64)>,
 }
@@ -159,7 +161,16 @@ impl Monitores {
             let (rojo, verde, azul) = apariencia.acento.rgb(apariencia.tema);
             let acento = gtk::gdk::RGBA::new(rojo as f32 / 255.0, verde as f32 / 255.0, azul as f32 / 255.0, 1.0);
             let numeros = numeros(&estado.monitores);
-            let encendidas = estado.encendidas();
+            let mut encendidas = estado.encendidas();
+            // Duplicando son una sola pantalla con los números de todas
+            let juntas = estado.duplicar.then(|| {
+                let mut todos: Vec<usize> = encendidas.iter().map(|(i, _)| numeros[*i]).collect();
+                todos.sort_unstable();
+                todos.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" | ")
+            });
+            if juntas.is_some() {
+                encendidas.truncate(1);
+            }
             // La que se arrastra, la última: queda por encima
             let mut orden: Vec<&(usize, Zona)> = encendidas.iter().collect();
             orden.sort_by_key(|(i, _)| estado.arrastre.is_some_and(|(a, _, _)| a == *i));
@@ -173,7 +184,7 @@ impl Monitores {
                     py += my;
                 }
                 let (pw, ph) = (*w as f64 * escala, *h as f64 * escala);
-                let elegida = estado.elegida.as_deref() == Some(monitor.nombre.as_str());
+                let elegida = juntas.is_some() || estado.elegida.as_deref() == Some(monitor.nombre.as_str());
                 let radio = 6.0;
                 cr.new_sub_path();
                 cr.arc(px + pw - radio - 1.5, py + radio + 1.5, radio, -std::f64::consts::FRAC_PI_2, 0.0);
@@ -199,13 +210,13 @@ impl Monitores {
                 let _ = cr.stroke();
 
                 cr.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, 0.95);
-                let numero = numeros[*indice].to_string();
+                let numero = juntas.clone().unwrap_or_else(|| numeros[*indice].to_string());
                 cr.set_font_size((ph * 0.34).clamp(14.0, 34.0));
                 if let Ok(medida) = cr.text_extents(&numero) {
                     cr.move_to(px + (pw - medida.width()) / 2.0 - medida.x_bearing(), py + ph / 2.0 + medida.height() / 2.0);
                     let _ = cr.show_text(&numero);
                 }
-                if monitor.principal {
+                if monitor.principal && juntas.is_none() {
                     cr.set_font_size(10.5);
                     cr.set_source_rgba(color.red() as f64, color.green() as f64, color.blue() as f64, 0.7);
                     cr.move_to(px + 8.0, py + ph - 8.0);
@@ -221,6 +232,9 @@ impl Monitores {
         let elegir = al_elegir.clone();
         arrastrar.connect_drag_begin(move |_, x, y| {
             let Some(lienzo) = lienzo.upgrade() else { return };
+            if para_empezar.borrow().duplicar {
+                return;
+            }
             let pulsada = {
                 let estado = para_empezar.borrow();
                 let (dx, dy, escala) = estado.encaje(lienzo.width() as f64, lienzo.height() as f64);
@@ -336,6 +350,7 @@ impl Monitores {
             if estado.arrastre.is_none() {
                 estado.monitores = lista.to_vec();
             }
+            estado.duplicar = *modo == ModoPantallas::Duplicar;
         }
         let elegida = self.elegida();
         self.estado.borrow_mut().elegida = elegida.clone();

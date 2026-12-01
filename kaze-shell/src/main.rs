@@ -4,6 +4,7 @@
 //! se reinicia y tus ventanas siguen ahí. Se pega abajo de la pantalla gracias al
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
+mod actualizaciones;
 mod apps;
 mod apps_pendientes;
 mod apps_qt;

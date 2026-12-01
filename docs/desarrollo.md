@@ -333,6 +333,7 @@ kaze-shell/src/
 ├── iconos_apps.rs     → el icono de cada app, esté en el tema que esté
 ├── cuenta.rs          → Configuración → Tu cuenta: nombre, foto y contraseña o PIN (la cambia `sistema/usr/libexec/kaze-clave`)
 ├── monitores.rs       → Configuración → Pantalla con varias pantallas: el dibujo donde se colocan arrastrándolas
+├── actualizaciones.rs → Configuración → Actualizaciones: versión, buscar y descargar, novedades y volver a la anterior (`sistema/usr/libexec/kaze-actualizar`)
 ├── grafica.rs         → Configuración → Gráfica: qué tarjeta hay, con qué driver va, cómo rinde, y los drivers de NVIDIA (los instala `sistema/usr/libexec/kaze-grafica`)
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
 ├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas, ventanas, widgets, notificaciones y bloqueo

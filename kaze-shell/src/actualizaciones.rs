@@ -1,0 +1,523 @@
+//! Configuración → Actualizaciones: qué versión de Kaze OS hay puesta, si hay una
+//! nueva, qué trae, y volver a la anterior.
+//!
+//! Kaze OS se actualiza entero, como una sola pieza: la versión nueva se descarga
+//! mientras sigues usando el equipo y se activa al reiniciar; la que tenías se
+//! queda guardada por si hay que volver. El trabajo lo hace
+//! `sistema/usr/libexec/kaze-actualizar`; aquí se le pide y se enseña cómo va.
+
+use std::{path::PathBuf, time::Duration};
+
+use gtk::{glib, prelude::*};
+
+use crate::widgets::pagina::{izquierda, nota, subtitulo, titulo};
+
+const CARPETA: &str = "/run/kaze-actualizar";
+/// De dónde salen las novedades: los cambios de los dos proyectos de Kaze.
+const PROYECTOS: [&str; 2] = ["fersegv/kaze-desktop", "fersegv/kaze-os"];
+
+/// Una versión de Kaze OS (la puesta, la descargada, la anterior…).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Version {
+    pub version: String,
+    /// Cuándo se hizo (ISO 8601, en UTC)
+    pub fecha: String,
+    pub huella: String,
+    /// Lleva los drivers de NVIDIA dentro
+    pub nvidia: bool,
+}
+
+/// Cómo está el sistema, según `bootc status --format=json`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sistema {
+    pub puesta: Option<Version>,
+    /// La que hay publicada, si se ha mirado y es distinta de la puesta
+    pub nueva: Option<Version>,
+    /// Descargada: se activa al reiniciar
+    pub preparada: Option<Version>,
+    pub anterior: Option<Version>,
+}
+
+fn version_de(imagen: &serde_json::Value) -> Option<Version> {
+    let texto = |clave: &str| imagen.get(clave).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let huella = texto("imageDigest");
+    if huella.is_empty() {
+        return None;
+    }
+    let nombre = imagen.pointer("/image/image").and_then(|v| v.as_str()).unwrap_or_default();
+    Some(Version { version: texto("version"), fecha: texto("timestamp"), huella, nvidia: nombre.contains("-nvidia") })
+}
+
+pub fn leer_sistema(json: &str) -> Option<Sistema> {
+    let datos: serde_json::Value = serde_json::from_str(json).ok()?;
+    let estado = datos.get("status")?;
+    let puesta = estado.pointer("/booted/image").and_then(version_de);
+    let nueva = estado
+        .pointer("/booted/cachedUpdate")
+        .and_then(version_de)
+        .filter(|nueva| puesta.as_ref().is_some_and(|p| p.huella != nueva.huella));
+    Some(Sistema {
+        nueva,
+        preparada: estado.pointer("/staged/image").and_then(version_de),
+        anterior: estado.pointer("/rollback/image").and_then(version_de),
+        puesta,
+    })
+}
+
+/// Lo que cuenta `kaze-actualizar` de lo que está haciendo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paso {
+    Comprobando,
+    Comprobado,
+    Descargando,
+    Lista,
+    Volviendo,
+    ListaAnterior,
+    Fallo(Que),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Que {
+    Comprobar,
+    Aplicar,
+    Volver,
+}
+
+pub fn leer_paso(texto: &str) -> Option<Paso> {
+    let mut palabras = texto.split_whitespace();
+    Some(match (palabras.next()?, palabras.next()) {
+        ("comprobando", _) => Paso::Comprobando,
+        ("comprobado", _) => Paso::Comprobado,
+        ("descargando", _) => Paso::Descargando,
+        ("listo", Some("anterior")) => Paso::ListaAnterior,
+        ("listo", _) => Paso::Lista,
+        ("volviendo", _) => Paso::Volviendo,
+        ("fallo", Some("aplicar")) => Paso::Fallo(Que::Aplicar),
+        ("fallo", Some("volver")) => Paso::Fallo(Que::Volver),
+        ("fallo", _) => Paso::Fallo(Que::Comprobar),
+        _ => return None,
+    })
+}
+
+/// Un cambio de los proyectos de Kaze: qué se hizo y cuándo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Novedad {
+    pub texto: String,
+    pub fecha: String,
+}
+
+/// Los cambios de un proyecto, tal como los da GitHub (del más nuevo al más viejo).
+pub fn leer_novedades(json: &str) -> Vec<Novedad> {
+    let Ok(serde_json::Value::Array(cambios)) = serde_json::from_str(json) else { return Vec::new() };
+    cambios
+        .iter()
+        .filter_map(|cambio| {
+            let mensaje = cambio.pointer("/commit/message")?.as_str()?;
+            let fecha = cambio.pointer("/commit/committer/date")?.as_str()?;
+            let texto = mensaje.lines().next()?.trim();
+            (!texto.is_empty()).then(|| Novedad { texto: texto.to_string(), fecha: fecha.to_string() })
+        })
+        .collect()
+}
+
+/// "2026-12-01T12:06:59Z" → "1 dic 2026, 13:06" (en tu hora).
+fn fecha_legible(iso: &str) -> String {
+    glib::DateTime::from_iso8601(iso, None)
+        .and_then(|fecha| fecha.to_local())
+        .and_then(|fecha| fecha.format("%-d %b %Y, %H:%M"))
+        .map(|texto| texto.to_string())
+        .unwrap_or_else(|_| iso.to_string())
+}
+
+/// Para probar la página sin tocar el sistema: `KAZE_ACTUALIZAR_PRUEBA=carpeta`,
+/// con `sistema.json`, `estado` y `novedades.json` dentro.
+fn de_prueba() -> Option<PathBuf> {
+    std::env::var_os("KAZE_ACTUALIZAR_PRUEBA").map(PathBuf::from)
+}
+
+fn carpeta() -> PathBuf {
+    de_prueba().unwrap_or_else(|| PathBuf::from(CARPETA))
+}
+
+fn pedir(que: &'static str) {
+    if de_prueba().is_some() {
+        return;
+    }
+    let _ = std::process::Command::new("systemctl")
+        .args(["start", "--no-block", &format!("kaze-actualizar@{que}.service")])
+        .spawn()
+        .map(|mut hijo| std::thread::spawn(move || hijo.wait()));
+}
+
+async fn bajar_novedades() -> Vec<Novedad> {
+    if let Some(prueba) = de_prueba() {
+        return std::fs::read_to_string(prueba.join("novedades.json")).map(|t| leer_novedades(&t)).unwrap_or_default();
+    }
+    let mut todas = Vec::new();
+    for proyecto in PROYECTOS {
+        let url = format!("https://api.github.com/repos/{proyecto}/commits?per_page=8");
+        let orden = ["curl", "-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", url.as_str()];
+        if let Ok(texto) = crate::centro::servicios::ejecutar_con_tiempo(&orden, 10).await {
+            todas.extend(leer_novedades(&texto));
+        }
+    }
+    todas.sort_by(|a, b| b.fecha.cmp(&a.fecha));
+    todas.dedup_by(|a, b| a.texto == b.texto);
+    todas.truncate(10);
+    todas
+}
+
+/// La función que vuelve a pintar la página (se la pasan los botones a sí mismos).
+type Repintar = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>>>;
+
+/// Algo que se acaba de pedir desde la página y aún no ha contestado.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pedido {
+    /// Cuándo se había tocado el archivo de estado al pedirlo: en cuanto cambia, ya está en marcha
+    estado: Option<std::time::SystemTime>,
+    cuando: std::time::Instant,
+}
+
+/// Si lo pedido no da señales en este tiempo, se deja de esperar.
+const ESPERA_PEDIDO: Duration = Duration::from_secs(20);
+
+fn tocado() -> Option<std::time::SystemTime> {
+    std::fs::metadata(carpeta().join("estado")).and_then(|datos| datos.modified()).ok()
+}
+
+fn tarjeta(nombre: &str, detalle: &str, boton: Option<gtk::Widget>) -> gtk::Box {
+    let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    fila.add_css_class("ajustes-tarjeta");
+    let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    textos.set_hexpand(true);
+    textos.set_valign(gtk::Align::Center);
+    textos.append(&izquierda(gtk::Label::new(Some(nombre))));
+    if !detalle.is_empty() {
+        textos.append(&nota(detalle));
+    }
+    fila.append(&textos);
+    if let Some(boton) = boton {
+        boton.set_valign(gtk::Align::Center);
+        fila.append(&boton);
+    }
+    fila
+}
+
+fn boton(texto: &str, principal: bool, al_pulsar: impl Fn() + 'static) -> gtk::Widget {
+    let boton = gtk::Button::with_label(texto);
+    boton.add_css_class("ajustes-opcion");
+    if principal {
+        boton.add_css_class("elegida");
+    }
+    boton.connect_clicked(move |boton| {
+        boton.set_sensitive(false);
+        al_pulsar();
+    });
+    boton.upcast()
+}
+
+fn girando() -> gtk::Widget {
+    let rueda = gtk::Spinner::new();
+    rueda.start();
+    rueda.upcast()
+}
+
+fn reiniciar() {
+    let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
+}
+
+/// La página "Actualizaciones" de Configuración.
+pub fn pagina() -> gtk::Box {
+    let pagina = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    pagina.add_css_class("ajustes-pagina");
+    pagina.append(&titulo("Actualizaciones"));
+    let contenido = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    pagina.append(&contenido);
+
+    let novedades: std::rc::Rc<std::cell::RefCell<Vec<Novedad>>> = Default::default();
+    // Lo último que se ha pedido desde aquí (para enseñar "un momento…" hasta que conteste)
+    let pedido: std::rc::Rc<std::cell::Cell<Option<Pedido>>> = Default::default();
+    let confirmar_volver = std::rc::Rc::new(std::cell::Cell::new(false));
+    let pintado: std::rc::Rc<std::cell::RefCell<String>> = Default::default();
+    let repintar: Repintar = Default::default();
+
+    let pintar: std::rc::Rc<dyn Fn()> = {
+        let (contenido, novedades, pedido, confirmar_volver, pintado, repintar) = (
+            contenido.clone(),
+            novedades.clone(),
+            pedido.clone(),
+            confirmar_volver.clone(),
+            pintado.clone(),
+            repintar.clone(),
+        );
+        std::rc::Rc::new(move || {
+            let sistema = std::fs::read_to_string(carpeta().join("sistema.json")).ok().and_then(|t| leer_sistema(&t));
+            let paso = std::fs::read_to_string(carpeta().join("estado")).ok().and_then(|t| leer_paso(&t));
+            // Lo pedido ya está en marcha (o ha terminado): deja de estar "pedido"
+            if pedido.get().is_some_and(|p| p.estado != tocado() || p.cuando.elapsed() > ESPERA_PEDIDO) {
+                pedido.set(None);
+            }
+            let huella = format!(
+                "{sistema:?}{paso:?}{:?}{}{}",
+                pedido.get(),
+                confirmar_volver.get(),
+                novedades.borrow().len()
+            );
+            if *pintado.borrow() == huella {
+                return;
+            }
+            pintado.replace(huella);
+            while let Some(hijo) = contenido.first_child() {
+                contenido.remove(&hijo);
+            }
+            let de_nuevo = move |repintar: &Repintar| {
+                let pintar = repintar.borrow().clone();
+                if let Some(pintar) = pintar {
+                    pintar();
+                }
+            };
+            let pedir_y_pintar = |que: &'static str| {
+                let (pedido, repintar) = (pedido.clone(), repintar.clone());
+                move || {
+                    pedido.set(Some(Pedido { estado: tocado(), cuando: std::time::Instant::now() }));
+                    pedir(que);
+                    de_nuevo(&repintar);
+                }
+            };
+
+            let Some(sistema) = sistema else {
+                contenido.append(&tarjeta(
+                    "Mirando qué versión tienes…",
+                    "Si esto no cambia, es que este equipo no se actualiza por aquí (pasa al probar Kaze en otro sistema).",
+                    None,
+                ));
+                return;
+            };
+
+            // La versión puesta
+            if let Some(puesta) = &sistema.puesta {
+                let caja = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+                caja.add_css_class("ajustes-tarjeta");
+                caja.append(&kaze_ui::iconos::envuelto("actualizar", 24));
+                let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                let nombre = izquierda(gtk::Label::new(Some(&format!("Kaze OS {}", puesta.version))));
+                nombre.add_css_class("grafica-nombre");
+                textos.append(&nombre);
+                let variante = if puesta.nvidia { " · con los drivers de NVIDIA" } else { "" };
+                textos.append(&nota(&format!("Versión del {}{variante}", fecha_legible(&puesta.fecha))));
+                caja.append(&textos);
+                contenido.append(&caja);
+            }
+
+            // Qué toca
+            let ocupado = pedido.get().is_some();
+            let fila = match (paso, &sistema.preparada, &sistema.nueva) {
+                (Some(Paso::ListaAnterior), _, _) => tarjeta(
+                    "Al reiniciar volverás a la versión anterior",
+                    "Tus archivos, tus apps y tus ajustes no cambian.",
+                    Some(boton("Reiniciar ahora", true, reiniciar)),
+                ),
+                (Some(Paso::Descargando), _, _) => tarjeta(
+                    "Descargando la versión nueva…",
+                    "Puedes seguir usando el equipo y cerrar esta ventana. Tarda según tu conexión.",
+                    Some(girando()),
+                ),
+                (Some(Paso::Volviendo), _, _) => tarjeta("Preparando la versión anterior…", "", Some(girando())),
+                (_, Some(preparada), _) => tarjeta(
+                    "La versión nueva está lista",
+                    &format!(
+                        "Kaze OS {} ({}). Se activa al reiniciar; la de ahora se queda guardada por si hay que volver.",
+                        preparada.version,
+                        fecha_legible(&preparada.fecha)
+                    ),
+                    Some(boton("Reiniciar ahora", true, reiniciar)),
+                ),
+                (Some(Paso::Comprobando), _, _) => tarjeta("Buscando actualizaciones…", "", Some(girando())),
+                _ if ocupado => tarjeta("Un momento…", "", Some(girando())),
+                (Some(Paso::Fallo(que)), _, _) => {
+                    let (texto, accion): (&str, &'static str) = match que {
+                        Que::Comprobar => ("No se ha podido mirar si hay actualizaciones", "comprobar"),
+                        Que::Aplicar => ("La descarga no ha terminado bien", "aplicar"),
+                        Que::Volver => ("No se ha podido preparar la versión anterior", "volver"),
+                    };
+                    tarjeta(
+                        texto,
+                        "Comprueba que hay Internet y vuelve a intentarlo.",
+                        Some(boton("Reintentar", false, pedir_y_pintar(accion))),
+                    )
+                }
+                (_, _, Some(nueva)) => tarjeta(
+                    "Hay una versión nueva",
+                    &format!(
+                        "Kaze OS {} ({}). Se descarga mientras usas el equipo y se activa al reiniciar.",
+                        nueva.version,
+                        fecha_legible(&nueva.fecha)
+                    ),
+                    Some(boton("Descargar e instalar", true, pedir_y_pintar("aplicar"))),
+                ),
+                (Some(Paso::Comprobado), _, _) => tarjeta(
+                    "Kaze OS está al día",
+                    "Tienes la última versión.",
+                    Some(boton("Buscar otra vez", false, pedir_y_pintar("comprobar"))),
+                ),
+                _ => tarjeta(
+                    "Buscar actualizaciones",
+                    "Mira si hay una versión nueva de Kaze OS.",
+                    Some(boton("Buscar", true, pedir_y_pintar("comprobar"))),
+                ),
+            };
+            contenido.append(&fila);
+
+            // Novedades
+            let lista = novedades.borrow();
+            if !lista.is_empty() {
+                contenido.append(&subtitulo("Lo último que ha cambiado en Kaze"));
+                let caja = gtk::Box::new(gtk::Orientation::Vertical, 8);
+                caja.add_css_class("ajustes-tarjeta");
+                let desde = sistema.puesta.as_ref().map(|p| p.fecha.clone()).unwrap_or_default();
+                for novedad in lista.iter() {
+                    let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                    let texto = izquierda(gtk::Label::new(Some(&novedad.texto)));
+                    texto.set_wrap(true);
+                    texto.set_xalign(0.0);
+                    texto.set_hexpand(true);
+                    fila.append(&texto);
+                    // Lo que es posterior a tu versión llega con la siguiente
+                    if !desde.is_empty() && novedad.fecha.as_str() > desde.as_str() {
+                        let nueva = gtk::Label::new(Some("Nuevo"));
+                        nueva.add_css_class("actualizar-nuevo");
+                        nueva.set_valign(gtk::Align::Center);
+                        fila.append(&nueva);
+                    }
+                    let fecha = gtk::Label::new(Some(&fecha_legible(&novedad.fecha)));
+                    fecha.add_css_class("ajustes-nota");
+                    fecha.set_valign(gtk::Align::Center);
+                    fila.append(&fecha);
+                    caja.append(&fila);
+                }
+                contenido.append(&caja);
+            }
+
+            // Volver atrás
+            if let Some(anterior) = &sistema.anterior
+                && !matches!(paso, Some(Paso::ListaAnterior | Paso::Volviendo))
+            {
+                contenido.append(&subtitulo("Versión anterior"));
+                let detalle = format!(
+                    "Kaze OS {} ({}). Si algo va peor desde la última actualización, puedes volver a ella: \
+                     tus archivos, tus apps y tus ajustes no cambian.",
+                    anterior.version,
+                    fecha_legible(&anterior.fecha)
+                );
+                let fila = if confirmar_volver.get() {
+                    let botones = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                    let (cancelar_estado, cancelar_pintar) = (confirmar_volver.clone(), repintar.clone());
+                    botones.append(&boton("Cancelar", false, move || {
+                        cancelar_estado.set(false);
+                        de_nuevo(&cancelar_pintar);
+                    }));
+                    let (volver_estado, volver) = (confirmar_volver.clone(), pedir_y_pintar("volver"));
+                    botones.append(&boton("Sí, volver", true, move || {
+                        volver_estado.set(false);
+                        volver();
+                    }));
+                    tarjeta("¿Volver a la versión anterior?", "Se cambia al reiniciar el equipo.", Some(botones.upcast()))
+                } else {
+                    let (estado, pintar) = (confirmar_volver.clone(), repintar.clone());
+                    tarjeta(
+                        "Volver a la versión anterior",
+                        &detalle,
+                        Some(boton("Volver…", false, move || {
+                            estado.set(true);
+                            de_nuevo(&pintar);
+                        })),
+                    )
+                };
+                contenido.append(&fila);
+            }
+        })
+    };
+    repintar.replace(Some(pintar.clone()));
+
+    // Mientras la página se ve: se pregunta qué versión hay y se sigue lo que pase
+    let viva = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (al_ver, viva_al_ver, novedades_al_ver) = (pintar.clone(), viva.clone(), novedades.clone());
+    pagina.connect_map(move |_| {
+        if viva_al_ver.replace(true) {
+            return;
+        }
+        pedir("info");
+        al_ver();
+        let (pintar, viva) = (al_ver.clone(), viva_al_ver.clone());
+        glib::spawn_future_local(async move {
+            while viva.get() {
+                glib::timeout_future(Duration::from_millis(1500)).await;
+                pintar();
+            }
+        });
+        let (pintar, novedades) = (al_ver.clone(), novedades_al_ver.clone());
+        glib::spawn_future_local(async move {
+            let bajadas = bajar_novedades().await;
+            if !bajadas.is_empty() {
+                novedades.replace(bajadas);
+                pintar();
+            }
+        });
+    });
+    pagina.connect_unmap(move |_| viva.set(false));
+    pagina
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    const SISTEMA: &str = r#"{"apiVersion":"org.containers.bootc/v1","kind":"BootcHost","spec":{"image":{"image":"ghcr.io/fersegv/kaze-os-nvidia:latest","transport":"registry"}},
+      "status":{"staged":null,
+        "booted":{"image":{"image":{"image":"ghcr.io/fersegv/kaze-os-nvidia:latest","transport":"registry"},"version":"45.20261201","timestamp":"2026-12-01T12:06:59Z","imageDigest":"sha256:e77c"},
+                  "cachedUpdate":{"image":{"image":"ghcr.io/fersegv/kaze-os-nvidia:latest","transport":"registry"},"version":"45.20261201","timestamp":"2026-12-01T14:01:56Z","imageDigest":"sha256:025b"}},
+        "rollback":{"image":{"image":{"image":"ghcr.io/fersegv/kaze-os:latest","transport":"registry"},"version":"45.20261130","timestamp":"2026-11-30T21:50:10Z","imageDigest":"sha256:7128"}}}}"#;
+
+    #[test]
+    fn se_entiende_lo_que_cuenta_bootc() {
+        let sistema = leer_sistema(SISTEMA).unwrap();
+        let puesta = sistema.puesta.unwrap();
+        assert_eq!(puesta.version, "45.20261201");
+        assert!(puesta.nvidia);
+        assert_eq!(sistema.nueva.unwrap().fecha, "2026-12-01T14:01:56Z");
+        assert_eq!(sistema.preparada, None);
+        let anterior = sistema.anterior.unwrap();
+        assert_eq!(anterior.version, "45.20261130");
+        assert!(!anterior.nvidia);
+        // Si lo publicado es lo que ya hay puesto, no hay nada nuevo
+        let al_dia = SISTEMA.replace("sha256:025b", "sha256:e77c");
+        assert_eq!(leer_sistema(&al_dia).unwrap().nueva, None);
+        assert_eq!(leer_sistema("no es json"), None);
+        assert_eq!(leer_sistema("{}"), None);
+    }
+
+    #[test]
+    fn pasos() {
+        assert_eq!(leer_paso("comprobando\n"), Some(Paso::Comprobando));
+        assert_eq!(leer_paso("comprobado"), Some(Paso::Comprobado));
+        assert_eq!(leer_paso("descargando"), Some(Paso::Descargando));
+        assert_eq!(leer_paso("listo"), Some(Paso::Lista));
+        assert_eq!(leer_paso("listo anterior"), Some(Paso::ListaAnterior));
+        assert_eq!(leer_paso("fallo aplicar"), Some(Paso::Fallo(Que::Aplicar)));
+        assert_eq!(leer_paso("fallo volver"), Some(Paso::Fallo(Que::Volver)));
+        assert_eq!(leer_paso("fallo comprobar"), Some(Paso::Fallo(Que::Comprobar)));
+        assert_eq!(leer_paso(""), None);
+    }
+
+    #[test]
+    fn novedades_de_github() {
+        let json = r#"[{"sha":"a","commit":{"message":"Varias pantallas\n\nDetalles","committer":{"date":"2026-12-01T16:22:00Z"}}},
+                       {"sha":"b","commit":{"message":"Hz y PIN","committer":{"date":"2026-12-01T14:01:00Z"}}},
+                       {"sha":"c","commit":{"message":"","committer":{"date":"2026-12-01T10:00:00Z"}}}]"#;
+        let lista = leer_novedades(json);
+        assert_eq!(lista.len(), 2);
+        assert_eq!(lista[0].texto, "Varias pantallas");
+        assert_eq!(lista[1].fecha, "2026-12-01T14:01:00Z");
+        assert!(leer_novedades("{\"message\":\"rate limit\"}").is_empty());
+    }
+}

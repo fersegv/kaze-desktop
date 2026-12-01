@@ -33,6 +33,37 @@ pub struct Arrastre {
     tamano: Option<Size<i32, Logical>>,
 }
 
+/// Cuánto hay que empujar contra el borde (en píxeles de movimiento del ratón)
+/// para pasar a la pantalla de al lado mientras se arrastra una ventana.
+const FRENO: f64 = 140.0;
+
+/// El ratón está en `pantalla` y quiere ir a `pos`: si se sale, se queda en el
+/// borde hasta que lo empujado contra él (`empuje`) pasa de `FRENO`.
+pub fn frenar(
+    pantalla: Rectangle<f64, Logical>,
+    pos: Point<f64, Logical>,
+    movido: Point<f64, Logical>,
+    empuje: &mut f64,
+) -> Point<f64, Logical> {
+    let (derecha, abajo) = (pantalla.loc.x + pantalla.size.w - 1.0, pantalla.loc.y + pantalla.size.h - 1.0);
+    let fuera_x = pos.x < pantalla.loc.x || pos.x > derecha;
+    let fuera_y = pos.y < pantalla.loc.y || pos.y > abajo;
+    if !fuera_x && !fuera_y {
+        // Lejos del borde se olvida lo empujado
+        let lejos = pos.x > pantalla.loc.x + 2.0 && pos.x < derecha - 2.0 && pos.y > pantalla.loc.y + 2.0 && pos.y < abajo - 2.0;
+        if lejos {
+            *empuje = 0.0;
+        }
+        return pos;
+    }
+    *empuje += if fuera_x { movido.x.abs() } else { 0.0 } + if fuera_y { movido.y.abs() } else { 0.0 };
+    if *empuje >= FRENO {
+        *empuje = 0.0;
+        return pos;
+    }
+    Point::from((pos.x.clamp(pantalla.loc.x, derecha), pos.y.clamp(pantalla.loc.y, abajo)))
+}
+
 /// Curva suave: empieza rápido y frena al final.
 fn frenada(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
@@ -52,24 +83,19 @@ impl Kaze {
         });
     }
 
-    /// El ratón se ha movido durante el arrastre: ¿estamos en un borde? Cuenta la
-    /// pantalla donde está el ratón; un lado que da a otra pantalla no es un borde
-    /// (por ahí se pasa a la otra).
+    /// El ratón se ha movido durante el arrastre: ¿estamos en un borde de la
+    /// pantalla donde está? También vale el lado que da a otra pantalla: ahí el
+    /// ratón se frena un momento (`frenar_en_borde`) para que dé tiempo a encajar.
     pub fn mover_arrastre(&mut self, puntero: Point<f64, Logical>) {
         let Some(pantalla) = self.salida_en(puntero).and_then(|s| self.space.output_geometry(&s)) else {
             return;
         };
         let pantalla = pantalla.to_f64();
-        let hay_otra = |x: f64| {
-            let fuera = Point::from((x, puntero.y));
-            self.space.outputs().filter_map(|s| self.space.output_geometry(s)).any(|z| z.to_f64().contains(fuera))
-        };
-        let (izquierda, derecha) = (pantalla.loc.x, pantalla.loc.x + pantalla.size.w);
         let zona = if puntero.y <= pantalla.loc.y + DISTANCIA_BORDE {
             Some(Colocacion::Maximizada)
-        } else if puntero.x <= izquierda + DISTANCIA_BORDE && !hay_otra(izquierda - 2.0) {
+        } else if puntero.x <= pantalla.loc.x + DISTANCIA_BORDE {
             Some(Colocacion::Izquierda)
-        } else if puntero.x >= derecha - DISTANCIA_BORDE && !hay_otra(derecha + 1.0) {
+        } else if puntero.x >= pantalla.loc.x + pantalla.size.w - DISTANCIA_BORDE {
             Some(Colocacion::Derecha)
         } else {
             None
@@ -80,6 +106,26 @@ impl Kaze {
             arrastre.zona = zona;
             arrastre.zona_desde = Instant::now();
         }
+    }
+
+    /// Arrastrando una ventana, el ratón no salta a la pantalla de al lado a la
+    /// primera: se queda en el borde hasta que sigues empujando un poco. Así se
+    /// puede encajar una ventana en el lado que da a otra pantalla (como en
+    /// Windows) y, si lo que quieres es pasarla, basta con no parar.
+    pub fn frenar_en_borde(
+        &mut self,
+        antes: Point<f64, Logical>,
+        pos: Point<f64, Logical>,
+        movido: Point<f64, Logical>,
+    ) -> Point<f64, Logical> {
+        if self.arrastre.is_none() {
+            self.empuje = 0.0;
+            return pos;
+        }
+        let Some(pantalla) = self.salida_en(antes).and_then(|s| self.space.output_geometry(&s)) else {
+            return pos;
+        };
+        frenar(pantalla.to_f64(), pos, movido, &mut self.empuje)
     }
 
     /// Se ha soltado la ventana: encaja si estaba en un borde y "aterriza".
@@ -164,5 +210,33 @@ impl Kaze {
             Size::from((ancho, alto)),
         );
         Some((rect, aparicion))
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn el_borde_entre_pantallas_frena() {
+        let pantalla = Rectangle::new(Point::from((1536.0, 0.0)), Size::from((1920.0, 1080.0)));
+        let mut empuje = 0.0;
+        // Dentro: no se toca
+        let dentro = Point::from((2000.0, 500.0));
+        assert_eq!(frenar(pantalla, dentro, Point::from((-10.0, 0.0)), &mut empuje), dentro);
+        // Contra el borde izquierdo: se queda en él…
+        let fuera = Point::from((1500.0, 500.0));
+        let frenado = frenar(pantalla, fuera, Point::from((-40.0, 0.0)), &mut empuje);
+        assert_eq!(frenado, Point::from((1536.0, 500.0)));
+        // …hasta que se empuja lo bastante
+        assert_eq!(frenar(pantalla, fuera, Point::from((-40.0, 0.0)), &mut empuje), frenado);
+        assert_eq!(frenar(pantalla, fuera, Point::from((-40.0, 0.0)), &mut empuje), frenado);
+        assert_eq!(frenar(pantalla, fuera, Point::from((-40.0, 0.0)), &mut empuje), fuera);
+        assert_eq!(empuje, 0.0);
+        // Si te apartas del borde, lo empujado se olvida
+        let _ = frenar(pantalla, fuera, Point::from((-40.0, 0.0)), &mut empuje);
+        assert!(empuje > 0.0);
+        let _ = frenar(pantalla, dentro, Point::from((400.0, 0.0)), &mut empuje);
+        assert_eq!(empuje, 0.0);
     }
 }

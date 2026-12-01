@@ -31,6 +31,15 @@ pub struct Energia {
     suspendido: bool,
     /// Cuándo se bloqueó (el minuto de la pantalla bloqueada cuenta desde ahí)
     pub bloqueado_en: Option<Instant>,
+    /// La hora en la última revisión, por los dos relojes: el del sistema sigue
+    /// corriendo mientras el equipo duerme y el otro no, así se nota que ha despertado
+    relojes: Option<(Instant, std::time::SystemTime)>,
+}
+
+/// ¿Ha estado el equipo suspendido entre dos revisiones? (el reloj del sistema ha
+/// avanzado bastante más que el tiempo que hemos estado despiertos)
+pub fn ha_dormido(despierto: Duration, pasado: Duration) -> bool {
+    pasado > despierto + Duration::from_secs(4)
 }
 
 fn minutos(m: u32) -> Duration {
@@ -48,6 +57,16 @@ impl Kaze {
 
     /// Mira cuánto llevas sin tocar nada y bloquea, apaga o suspende si toca.
     pub fn revisar_inactividad(&mut self) {
+        let ahora = (Instant::now(), std::time::SystemTime::now());
+        if let Some((antes, hora)) = self.energia.relojes.replace(ahora)
+            && let Ok(pasado) = ahora.1.duration_since(hora)
+            && ha_dormido(ahora.0.duration_since(antes), pasado)
+        {
+            // El equipo acaba de despertar: cuenta como actividad y se repinta todo
+            self.energia.suspendido = false;
+            crate::sesion::recuperar(self, "el equipo ha despertado");
+            return;
+        }
         let bloqueada = self.bloqueo.activo;
         if self.inactividad_inhibida() && !bloqueada {
             // Mientras dure (el vídeo, el juego…), es como si estuvieras usándolo
@@ -125,5 +144,21 @@ impl Kaze {
             println!("Kaze: (en ventana) aquí se encendería la pantalla");
         }
         self.pedir_fotograma();
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn se_nota_que_el_equipo_ha_dormido() {
+        let s = Duration::from_secs;
+        assert!(!ha_dormido(s(5), s(5)));
+        assert!(!ha_dormido(s(5), s(7)));
+        assert!(ha_dormido(s(5), s(60)));
+        assert!(ha_dormido(Duration::from_millis(200), s(3600)));
+        // Un cambio de hora hacia atrás no cuenta
+        assert!(!ha_dormido(s(5), s(0)));
     }
 }

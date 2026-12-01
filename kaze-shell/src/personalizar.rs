@@ -84,6 +84,7 @@ pub enum Pagina {
     Bloqueo,
     Energia,
     Autoarranque,
+    Actualizaciones,
 }
 
 #[derive(Clone)]
@@ -200,6 +201,7 @@ impl Personalizar {
             Pagina::Bloqueo => "bloqueo",
             Pagina::Energia => "energia",
             Pagina::Autoarranque => "autoarranque",
+            Pagina::Actualizaciones => "actualizaciones",
         });
         for (cual, boton) in &partes.lateral {
             if *cual == pagina {
@@ -429,6 +431,7 @@ impl Personalizar {
         pila.add_named(&desplazable(&crate::autoarranque::pagina::crear()), Some("autoarranque"));
         pila.add_named(&desplazable(&crate::cuenta::crear(&ventana)), Some("cuenta"));
         pila.add_named(&desplazable(&crate::grafica::pagina()), Some("grafica"));
+        pila.add_named(&desplazable(&crate::actualizaciones::pagina()), Some("actualizaciones"));
 
         // Barra lateral
         let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -448,6 +451,7 @@ impl Personalizar {
             (Pagina::Bloqueo, "Pantalla de bloqueo", "candado"),
             (Pagina::Energia, "Energía", "enchufe"),
             (Pagina::Autoarranque, "Apps al iniciar sesión", "cohete"),
+            (Pagina::Actualizaciones, "Actualizaciones", "actualizar"),
         ] {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             fila.append(&kaze_ui::iconos::imagen(icono, 16));

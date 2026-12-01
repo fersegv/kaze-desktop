@@ -133,6 +133,27 @@ pub fn colocar(
         .collect()
 }
 
+/// Las pantallas han cambiado de sitio (o alguna se ha apagado): dónde va ahora
+/// lo que estaba en `punto`. Lo que estaba en una pantalla sigue en ella, en el
+/// mismo sitio de la pantalla; si esa pantalla ya no está, pasa a la principal.
+pub fn trasladar(
+    punto: Point<i32, Logical>,
+    antes: &[(String, Rectangle<i32, Logical>)],
+    despues: &[(String, Rectangle<i32, Logical>)],
+    principal: Option<&str>,
+) -> Point<i32, Logical> {
+    let Some((nombre, vieja)) = antes.iter().find(|(_, zona)| zona.contains(punto)) else { return punto };
+    let nueva = despues
+        .iter()
+        .find(|(n, _)| n == nombre)
+        .or_else(|| despues.iter().find(|(n, _)| Some(n.as_str()) == principal))
+        .or_else(|| despues.first());
+    match nueva {
+        Some((_, nueva)) => nueva.loc + (punto - vieja.loc),
+        None => punto,
+    }
+}
+
 fn archivo() -> Option<std::path::PathBuf> {
     crate::fondo::carpeta_config().map(|c| c.join("pantallas.json"))
 }
@@ -241,6 +262,25 @@ mod pruebas {
         // Solo por la esquina: tampoco (el ratón no pasaría)
         let esquina = BTreeMap::from([("HDMI-A-1".to_string(), (0, 0)), ("eDP-1".to_string(), (1920, 1080))]);
         assert_eq!(colocar(&pantallas, &esquina)[0].0, "eDP-1");
+    }
+
+    #[test]
+    fn las_ventanas_siguen_en_su_pantalla() {
+        let z = |x, y, w, h| Rectangle::new(Point::from((x, y)), Size::from((w, h)));
+        let ampliado = vec![("eDP-1".to_string(), z(0, 0, 1536, 864)), ("HDMI-A-1".to_string(), z(1536, 0, 1920, 1080))];
+        let solo_monitor = vec![("HDMI-A-1".to_string(), z(0, 0, 1920, 1080))];
+        let principal = Some("HDMI-A-1");
+        // Estaba en el monitor: sigue en el mismo sitio del monitor
+        assert_eq!(trasladar(Point::from((1636, 200)), &ampliado, &solo_monitor, principal), Point::from((100, 200)));
+        // Estaba en el portátil, que se apaga: pasa al monitor
+        assert_eq!(trasladar(Point::from((300, 200)), &ampliado, &solo_monitor, principal), Point::from((300, 200)));
+        // Y al volver a ampliar, lo del monitor vuelve con él
+        assert_eq!(trasladar(Point::from((100, 200)), &solo_monitor, &ampliado, principal), Point::from((1636, 200)));
+        // Las pantallas cambian de lado
+        let al_reves = vec![("HDMI-A-1".to_string(), z(0, 0, 1920, 1080)), ("eDP-1".to_string(), z(1920, 0, 1536, 864))];
+        assert_eq!(trasladar(Point::from((10, 10)), &ampliado, &al_reves, principal), Point::from((1930, 10)));
+        // Lo que no estaba en ninguna pantalla no se toca
+        assert_eq!(trasladar(Point::from((9000, 10)), &ampliado, &al_reves, principal), Point::from((9000, 10)));
     }
 
     #[test]

@@ -1,0 +1,18 @@
+#!/bin/bash
+# Kaze OS: reiniciar directamente en Windows (Inicio/Apagado → Reiniciar en Windows).
+#
+# Le dice al equipo "el próximo arranque, Windows" y reinicia. Así Windows lo
+# arranca el propio equipo, como si se hubiera elegido en su menú (F12), y no
+# pasa por el menú de Kaze OS. Solo vale para ese arranque: el siguiente vuelve
+# a ser el de siempre.
+set -u
+
+[ -d /sys/firmware/efi ] || { echo "Kaze: este equipo no arranca por UEFI"; exit 1; }
+command -v efibootmgr >/dev/null || { echo "Kaze: falta efibootmgr"; exit 1; }
+
+numero=$(efibootmgr 2>/dev/null | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\} *Windows Boot Manager.*/\1/p' | head -n 1)
+[ -n "$numero" ] || { echo "Kaze: no hay ningún Windows en el orden de arranque del equipo"; exit 1; }
+
+efibootmgr -n "$numero" >/dev/null || { echo "Kaze: no se ha podido elegir Windows para el próximo arranque"; exit 1; }
+echo "Kaze: el próximo arranque es Windows (Boot$numero)"
+systemctl reboot

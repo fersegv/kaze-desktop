@@ -79,6 +79,8 @@ pub struct Kaze {
     pub dmabuf: Option<(smithay::wayland::dmabuf::DmabufState, smithay::wayland::dmabuf::DmabufGlobal)>,
     /// Las capas de la shell que no han pedido una pantalla concreta (van en la principal)
     pub capas_libres: Vec<WlSurface>,
+    /// Arrastrando una ventana: lo que se lleva empujado contra el borde de la pantalla
+    pub empuje: f64,
     /// La pantalla de la última captura (ahí sale el recorte)
     pub captura_en: Option<smithay::output::Output>,
     /// Sincronización explícita con las apps (la necesitan los drivers de NVIDIA)
@@ -241,6 +243,7 @@ impl Kaze {
             dmabuf: None,
             sincronia: None,
             capas_libres: Vec::new(),
+            empuje: 0.0,
             captura_en: None,
             viewporter_state,
             escalas_state,

@@ -246,13 +246,18 @@ impl Centro {
 
         // ── Página de apagar ──
         let opciones = lista();
-        for (clave, icono, nombre) in [
+        let mut acciones = vec![
             ("bloquear", "candado", "Bloquear"),
             ("suspend", "luna", "Suspender"),
             ("reboot", "reiniciar", "Reiniciar"),
             ("poweroff", "apagar", "Apagar"),
             ("salir", "cerrar_sesion", "Cerrar sesión"),
-        ] {
+        ];
+        // Con un Windows en el equipo: reiniciar directamente en él
+        if hay_windows() {
+            acciones.insert(3, ("windows", "ventana", "Reiniciar en Windows"));
+        }
+        for (clave, icono, nombre) in acciones {
             let fila = gtk::Box::new(gtk::Orientation::Horizontal, 14);
             fila.add_css_class("centro-fila-cabeza");
             fila.append(&iconos::imagen(icono, 18));
@@ -665,6 +670,15 @@ impl Centro {
             if clave == "bloquear" {
                 yo.cerrar();
                 yo.i.canal.enviar(&Orden::Bloquear);
+                return;
+            }
+            if clave == "windows" {
+                // El próximo arranque, Windows (lo hace kaze-windows.service) y a reiniciar
+                let _ = std::process::Command::new("systemctl")
+                    .args(["start", "--no-block", "kaze-windows.service"])
+                    .spawn()
+                    .map(|mut hijo| std::thread::spawn(move || hijo.wait()));
+                yo.cerrar();
                 return;
             }
             let yo = yo.clone();
@@ -1536,4 +1550,14 @@ impl<T: Copy + 'static> Envio<T> {
             yo.enviando.set(false);
         });
     }
+}
+
+/// ¿Hay un Windows en el orden de arranque del equipo? (se mira una vez)
+fn hay_windows() -> bool {
+    if !std::path::Path::new("/usr/libexec/kaze-reiniciar-en-windows").exists() {
+        return false;
+    }
+    std::process::Command::new("efibootmgr")
+        .output()
+        .is_ok_and(|salida| String::from_utf8_lossy(&salida.stdout).contains("Windows Boot Manager"))
 }

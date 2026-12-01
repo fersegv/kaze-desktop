@@ -1,0 +1,74 @@
+#!/bin/bash
+# Kaze OS: las actualizaciones del sistema (Configuración → Actualizaciones).
+#
+#   kaze-actualizar info        Apuntar qué versión hay puesta (y la anterior)
+#   kaze-actualizar comprobar   Mirar si hay una versión nueva
+#   kaze-actualizar aplicar     Descargarla: se activa al reiniciar
+#   kaze-actualizar volver      Dejar elegida la versión anterior para el próximo arranque
+#
+# Lo arranca Configuración (kaze-actualizar@….service). Lo que va pasando queda
+# en /run/kaze-actualizar/estado y la situación del sistema, tal como la cuenta
+# bootc, en /run/kaze-actualizar/sistema.json.
+set -u
+
+carpeta=/run/kaze-actualizar
+estado=$carpeta/estado
+
+decir() {
+    echo "$*" >"$estado.nuevo"
+    chmod 644 "$estado.nuevo"
+    mv -f "$estado.nuevo" "$estado"
+    echo "Kaze: actualizaciones: $*"
+}
+
+apuntar() {
+    bootc status --format=json >"$carpeta/sistema.nuevo" 2>/dev/null || return 1
+    chmod 644 "$carpeta/sistema.nuevo"
+    mv -f "$carpeta/sistema.nuevo" "$carpeta/sistema.json"
+}
+
+command -v bootc >/dev/null || exit 0
+mkdir -p "$carpeta"
+chmod 755 "$carpeta"
+# De una en una
+exec 9>"$carpeta/candado"
+flock -n 9 || exit 0
+
+case "${1:-}" in
+    info)
+        apuntar
+        ;;
+    comprobar)
+        decir comprobando
+        if bootc upgrade --check >/dev/null 2>&1 && apuntar; then
+            decir comprobado
+        else
+            decir "fallo comprobar"
+        fi
+        ;;
+    aplicar)
+        decir descargando
+        if bootc upgrade; then
+            apuntar
+            decir listo
+        else
+            apuntar
+            decir "fallo aplicar"
+        fi
+        ;;
+    volver)
+        decir volviendo
+        if bootc rollback; then
+            apuntar
+            decir "listo anterior"
+        else
+            apuntar
+            decir "fallo volver"
+        fi
+        ;;
+    *)
+        echo "Uso: kaze-actualizar info | comprobar | aplicar | volver" >&2
+        exit 2
+        ;;
+esac
+exit 0

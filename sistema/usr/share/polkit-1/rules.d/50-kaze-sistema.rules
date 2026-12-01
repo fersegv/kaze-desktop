@@ -1,0 +1,26 @@
+// Kaze OS: lo que puede hacer quien está sentado delante del equipo desde
+// Configuración y el menú de apagado sin escribir la contraseña. Solo arrancar
+// estos servicios de Kaze, que hacen una cosa concreta cada uno:
+//   kaze-grafica-ahora        descargar la versión de Kaze OS con drivers de NVIDIA
+//   kaze-windows              reiniciar en Windows
+//   kaze-actualizar@…         mirar si hay actualización, descargarla o volver a la anterior
+polkit.addRule(function (accion, sujeto) {
+  if (accion.id !== "org.freedesktop.systemd1.manage-units" || accion.lookup("verb") !== "start") {
+    return polkit.Result.NOT_HANDLED;
+  }
+  if (!sujeto.local || !sujeto.active) {
+    return polkit.Result.NOT_HANDLED;
+  }
+  var permitidos = [
+    "kaze-grafica-ahora.service",
+    "kaze-windows.service",
+    "kaze-actualizar@info.service",
+    "kaze-actualizar@comprobar.service",
+    "kaze-actualizar@aplicar.service",
+    "kaze-actualizar@volver.service"
+  ];
+  if (permitidos.indexOf(accion.lookup("unit")) >= 0) {
+    return polkit.Result.YES;
+  }
+  return polkit.Result.NOT_HANDLED;
+});

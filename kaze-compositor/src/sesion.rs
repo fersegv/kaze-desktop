@@ -11,7 +11,10 @@
 //!
 //! De momento se usa solo la tarjeta gráfica principal (la de los monitores).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Si un monitor tarda más que esto en avisar de un fotograma, ya no va a avisar.
+const FOTOGRAMA_PERDIDO: Duration = Duration::from_millis(1500);
 
 use kaze_ipc::{Entrada, InfoMonitor, Modo, ModoPantallas};
 use smithay::{
@@ -81,6 +84,8 @@ struct Pantalla {
     drm: SalidaDrm,
     /// Hay un fotograma camino del monitor (esperamos a su vblank)
     en_vuelo: bool,
+    /// Cuándo se mandó el último fotograma (si el aviso del monitor no llega, se da por perdido)
+    enviado: Instant,
     /// Hay un pintado programado
     programado: Option<RegistrationToken>,
     /// Modo seguro: una capa invisible que "cambia" en cada fotograma, para que
@@ -276,8 +281,11 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
                 // Al volver a nuestra terminal se enciende todo (y cuenta como actividad)
                 s.apagadas = false;
                 kaze.energia.apagada = false;
-                kaze.bloqueo.ultima_actividad = std::time::Instant::now();
+                kaze.bloqueo.ultima_actividad = Instant::now();
                 let Some(s) = kaze.sesion.as_mut() else { return };
+                for pantalla in &mut s.pantallas {
+                    pantalla.drm.reset_buffers();
+                }
                 if s.libinput.resume().is_err() {
                     eprintln!("Kaze: no se pudo recuperar el teclado y el ratón");
                 }
@@ -436,6 +444,7 @@ fn resolucion_comun(conectores: &[&connector::Info]) -> Option<(u16, u16)> {
 /// resolución, las coloca en el escritorio y decide cuál es la principal. Se
 /// llama cada vez que cambia algo: un monitor que se enchufa, la tapa, un ajuste.
 pub fn ajustar_pantallas(kaze: &mut Kaze) {
+    let antes = zonas_de_salidas(kaze);
     let Some(s) = kaze.sesion.as_mut() else { return };
     let conectadas: Vec<Conectada> = s
         .conectadas
@@ -508,10 +517,42 @@ pub fn ajustar_pantallas(kaze: &mut Kaze) {
     }
 
     colocar_salidas(kaze);
+    mudar_ventanas(kaze, &antes);
     kaze.meter_ventanas_en_pantalla();
     kaze.actualizar_modos();
     kaze.llevar_puntero_dentro();
     kaze.pedir_fotograma();
+}
+
+/// Dónde está cada pantalla encendida en el escritorio.
+fn zonas_de_salidas(kaze: &Kaze) -> Vec<(String, Rectangle<i32, Logical>)> {
+    kaze.space.outputs().filter_map(|s| Some((s.name(), kaze.space.output_geometry(s)?))).collect()
+}
+
+/// Tras mover, encender o apagar pantallas: cada ventana sigue en la suya, en el
+/// mismo sitio; las de una pantalla que ya no está pasan a la principal. También
+/// el sitio al que vuelven las maximizadas cuando se restauren.
+fn mudar_ventanas(kaze: &mut Kaze, antes: &[(String, Rectangle<i32, Logical>)]) {
+    let despues = zonas_de_salidas(kaze);
+    if antes == despues.as_slice() || antes.is_empty() {
+        return;
+    }
+    let principal = kaze.pantalla.principal.clone();
+    let mudar = |zona: Rectangle<i32, Logical>| {
+        let centro = zona.loc + Point::from((zona.size.w / 2, zona.size.h / 2));
+        zona.loc + (disposicion::trasladar(centro, antes, &despues, principal.as_deref()) - centro)
+    };
+    let ventanas: Vec<_> = kaze.space.elements().cloned().collect();
+    for ventana in ventanas {
+        let Some(donde) = kaze.space.element_location(&ventana) else { continue };
+        let nueva = mudar(Rectangle::new(donde, ventana.geometry().size));
+        if nueva != donde {
+            kaze.space.map_element(ventana, nueva, false);
+        }
+    }
+    for (_, zona) in kaze.atajos.antes.iter_mut().chain(kaze.antes_completa.iter_mut()) {
+        zona.loc = mudar(*zona);
+    }
 }
 
 /// Enciende un monitor, con la resolución elegida para él (o la suya preferida).
@@ -570,6 +611,7 @@ fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
         global: Some(global),
         drm,
         en_vuelo: false,
+        enviado: Instant::now(),
         programado: None,
         repintar: (Id::new(), CommitCounter::default()),
     });
@@ -791,6 +833,13 @@ pub fn despertar(kaze: &mut Kaze) {
     if !s.activa || s.apagadas {
         return;
     }
+    // Un monitor que no ha avisado de su último fotograma en mucho rato ya no va a
+    // avisar (pasa al suspender el equipo justo entonces): sin esto, la pantalla
+    // se quedaría congelada o en negro para siempre
+    if s.pantallas.iter().any(|p| p.en_vuelo && p.enviado.elapsed() > FOTOGRAMA_PERDIDO) {
+        recuperar(kaze, "un fotograma no llegó al monitor");
+        return;
+    }
     for pantalla in &mut s.pantallas {
         if pantalla.en_vuelo || pantalla.programado.is_some() {
             continue;
@@ -803,6 +852,42 @@ pub fn despertar(kaze: &mut Kaze) {
             })
             .ok();
     }
+}
+
+/// Deja las pantallas listas para volver a pintar desde cero: al despertar el
+/// equipo de la suspensión, o si un monitor se ha quedado sin contestar. La
+/// tarjeta puede haber perdido lo que tenía puesto, así que se le vuelve a dar
+/// todo y el siguiente fotograma se pinta entero.
+pub fn recuperar(kaze: &mut Kaze, motivo: &str) {
+    let manejador = kaze.handle.clone();
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    if !s.activa {
+        return;
+    }
+    println!("Kaze: recuperando la pantalla ({motivo})");
+    for pantalla in &mut s.pantallas {
+        if let Some(token) = pantalla.programado.take() {
+            manejador.remove(token);
+        }
+        if pantalla.en_vuelo {
+            let _ = pantalla.drm.frame_submitted();
+            pantalla.en_vuelo = false;
+        }
+    }
+    let reactivada = s.gestor.lock().activate(false);
+    if let Err(error) = reactivada {
+        eprintln!("Kaze: no se pudo reactivar la pantalla: {error:?}");
+        if let Err(error) = s.gestor.device_mut().reset_state() {
+            eprintln!("Kaze: no se pudo reiniciar la tarjeta gráfica: {error:?}");
+        }
+    }
+    for pantalla in &mut s.pantallas {
+        pantalla.drm.reset_buffers();
+    }
+    s.apagadas = false;
+    kaze.energia.apagada = false;
+    kaze.bloqueo.ultima_actividad = Instant::now();
+    kaze.pedir_fotograma();
 }
 
 /// Apaga los monitores (sin señal, como al suspender la pantalla en Windows).
@@ -916,7 +1001,10 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     }
     if hay_cambios {
         match pantalla.drm.queue_frame(()) {
-            Ok(()) => pantalla.en_vuelo = true,
+            Ok(()) => {
+                pantalla.en_vuelo = true;
+                pantalla.enviado = Instant::now();
+            }
             Err(error) => eprintln!("Kaze: no se pudo mandar el fotograma a {}: {error:?}", salida.name()),
         }
     }
