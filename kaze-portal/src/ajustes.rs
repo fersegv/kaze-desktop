@@ -29,6 +29,7 @@ const INTERFAZ: &str = r#"
 </node>"#;
 
 const APARIENCIA: &str = "org.freedesktop.appearance";
+const VENTANAS: &str = "org.gnome.desktop.wm.preferences";
 
 pub fn registrar(conexion: &gio::DBusConnection) {
     let Ok(nodo) = gio::DBusNodeInfo::for_xml(INTERFAZ) else { return };
@@ -44,18 +45,21 @@ pub fn registrar(conexion: &gio::DBusConnection) {
     }
     // Cuando cambias el tema o el color en Configuración, se lo contamos a las apps
     let conexion = conexion.clone();
-    let antes = std::cell::RefCell::new(valores(&kaze_ui::tema::apariencia_actual()));
+    let todos = |apariencia: &Apariencia| [(APARIENCIA, valores(apariencia)), (VENTANAS, ventanas(apariencia))];
+    let antes = std::cell::RefCell::new(todos(&kaze_ui::tema::apariencia_actual()));
     kaze_ui::tema::al_cambiar_apariencia(move |apariencia| {
-        let ahora = valores(apariencia);
-        for (clave, valor) in &ahora {
-            if antes.borrow().get(clave).map(|v| v.to_string()) != Some(valor.to_string()) {
-                let _ = conexion.emit_signal(
-                    None,
-                    crate::RUTA,
-                    "org.freedesktop.impl.portal.Settings",
-                    "SettingChanged",
-                    Some(&(APARIENCIA, clave.as_str(), valor.to_variant()).to_variant()),
-                );
+        let ahora = todos(apariencia);
+        for ((espacio, nuevos), (_, viejos)) in ahora.iter().zip(antes.borrow().iter()) {
+            for (clave, valor) in nuevos {
+                if viejos.get(clave).map(|v| v.to_string()) != Some(valor.to_string()) {
+                    let _ = conexion.emit_signal(
+                        None,
+                        crate::RUTA,
+                        "org.freedesktop.impl.portal.Settings",
+                        "SettingChanged",
+                        Some(&(*espacio, clave.as_str(), valor.to_variant()).to_variant()),
+                    );
+                }
             }
         }
         antes.replace(ahora);
@@ -64,12 +68,15 @@ pub fn registrar(conexion: &gio::DBusConnection) {
 
 fn atender(metodo: &str, parametros: &glib::Variant, invocacion: gio::DBusMethodInvocation) {
     let apariencia = kaze_ui::tema::apariencia_actual();
+    let mut todo: HashMap<String, HashMap<String, glib::Variant>> = HashMap::from([
+        (APARIENCIA.to_string(), valores(&apariencia)),
+        (VENTANAS.to_string(), ventanas(&apariencia)),
+    ]);
     match metodo {
         "ReadAll" => {
             let espacios = parametros.get::<(Vec<String>,)>().map(|(e,)| e).unwrap_or_default();
-            let mut todo: HashMap<String, HashMap<String, glib::Variant>> = HashMap::new();
-            if espacios.is_empty() || espacios.iter().any(|e| coincide(e, APARIENCIA)) {
-                todo.insert(APARIENCIA.into(), valores(&apariencia));
+            if !espacios.is_empty() {
+                todo.retain(|espacio, _| espacios.iter().any(|e| coincide(e, espacio)));
             }
             invocacion.return_value(Some(&(todo,).to_variant()));
         }
@@ -78,13 +85,22 @@ fn atender(metodo: &str, parametros: &glib::Variant, invocacion: gio::DBusMethod
                 invocacion.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "Parámetros no válidos");
                 return;
             };
-            match (espacio == APARIENCIA).then(|| valores(&apariencia).remove(&clave)).flatten() {
+            match todo.get_mut(&espacio).and_then(|valores| valores.remove(&clave)) {
                 Some(valor) => invocacion.return_value(Some(&(valor.to_variant(),).to_variant())),
                 None => invocacion.return_dbus_error("org.freedesktop.portal.Error.NotFound", "Ese ajuste no existe"),
             }
         }
         _ => invocacion.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "No existe ese método"),
     }
+}
+
+/// Los botones de las ventanas que se dibujan su propia barra (Chrome, las apps de
+/// GNOME…): los tres, en el lado que hayas elegido en Configuración → Ventanas.
+fn ventanas(apariencia: &Apariencia) -> HashMap<String, glib::Variant> {
+    HashMap::from([
+        ("button-layout".to_string(), kaze_ui::tema::botones_gtk(apariencia).to_variant()),
+        ("action-double-click-titlebar".to_string(), "toggle-maximize".to_variant()),
+    ])
 }
 
 /// Los valores de org.freedesktop.appearance según la apariencia de Kaze.

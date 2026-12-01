@@ -88,6 +88,8 @@ pub struct Atajos {
     /// contenido: si la zona cambia (le llega su barra de título, cambia el tamaño
     /// de la barra de tareas…), se recoloca
     encajes: Vec<(Window, Colocacion, Rectangle<i32, Logical>)>,
+    /// Clic a medias en la esquina de cerrar de una ventana maximizada
+    pub esquina: Option<Window>,
     /// Shader de rectángulos con esquinas redondeadas (se compila una vez)
     pub forma_redondeada: Option<GlesPixelProgram>,
 }
@@ -404,7 +406,7 @@ impl Kaze {
             self.atajos.antes.push((ventana.clone(), antes));
         }
 
-        ventana.pedir_zona(destino, colocacion == Colocacion::Maximizada);
+        ventana.pedir_encaje(destino, colocacion);
         self.space.map_element(ventana.clone(), destino.loc, true);
         self.atajos.encajes.retain(|(v, _, _)| v != ventana);
         self.atajos.encajes.push((ventana.clone(), colocacion, destino));
@@ -426,12 +428,30 @@ impl Kaze {
             let Some(zona) = self.zona_de(colocacion) else { continue };
             let destino = self.zona_contenido(&ventana, zona);
             if destino != puesta {
-                ventana.pedir_zona(destino, colocacion == Colocacion::Maximizada);
+                ventana.pedir_encaje(destino, colocacion);
                 self.space.map_element(ventana, destino.loc, false);
                 self.atajos.encajes[i].2 = destino;
                 self.pedir_fotograma();
             }
         }
+    }
+
+    /// La esquina de arriba a la derecha de la pantalla, con una ventana maximizada
+    /// debajo: ahí se cierra sin apuntar, dibuje quien dibuje la barra de título.
+    pub fn ventana_en_esquina(&self, punto: Point<f64, Logical>) -> Option<Window> {
+        let salida = self.salida_en(punto)?;
+        let pantalla = self.space.output_geometry(&salida)?.to_f64();
+        let derecha = pantalla.loc.x + pantalla.size.w;
+        if punto.x < derecha - 2.0 || punto.y > pantalla.loc.y + 1.0 {
+            return None;
+        }
+        let ventana = self.space.element_under(punto).map(|(v, _)| v.clone())?;
+        let encajada = self
+            .atajos
+            .encajes
+            .iter()
+            .any(|(v, colocacion, _)| v == &ventana && *colocacion == Colocacion::Maximizada);
+        (encajada && !ventana.es_suelta() && !ventana.a_pantalla_completa()).then_some(ventana)
     }
 
     fn restaurar(&mut self) {

@@ -3,8 +3,8 @@
 //!
 //! El nombre y la foto se guardan con AccountsService (`org.freedesktop.Accounts`),
 //! que es de donde los leen también la pantalla de inicio de sesión y las apps. La
-//! contraseña se cambia con `passwd`, el programa del sistema: así el llavero de
-//! contraseñas se actualiza a la vez y valen las mismas reglas que al crearla.
+//! contraseña (o un PIN de números) la cambia `kaze-clave`, que comprueba antes la
+//! actual; después se le pone la misma al llavero de contraseñas.
 
 use std::{
     io::Write,
@@ -209,8 +209,94 @@ pub fn explicar_passwd(salida: &str) -> String {
     "No se ha podido cambiar la contraseña.".into()
 }
 
-/// Cambia tu contraseña con `passwd` (tarda un momento: se llama desde otro hilo).
+/// Qué quieres escribir al entrar: una contraseña de texto o un PIN de números.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Tipo {
+    Texto,
+    Pin,
+}
+
+/// Lo mínimo que se le pide a una contraseña nueva. `None` si vale.
+pub fn pega_de(tipo: Tipo, nueva: &str) -> Option<&'static str> {
+    let largo = nueva.chars().count();
+    match tipo {
+        Tipo::Pin if !nueva.chars().all(|c| c.is_ascii_digit()) => Some("El PIN solo puede llevar números."),
+        Tipo::Pin if largo < 4 => Some("El PIN tiene que tener al menos 4 números."),
+        Tipo::Texto if largo < 6 => Some("La contraseña tiene que tener al menos 6 caracteres."),
+        _ => None,
+    }
+}
+
+const AYUDANTE: &str = "/usr/libexec/kaze-clave";
+
+/// Cambia tu contraseña (tarda un momento: se llama desde otro hilo).
 fn cambiar_clave(actual: &str, nueva: &str) -> Result<(), String> {
+    let cifrada = crate::bienvenida::sistema::cifrar(nueva).filter(|_| Path::new(AYUDANTE).exists());
+    if let Some(cifrada) = cifrada
+        && let Ok(mut proceso) = Command::new("pkexec")
+            .arg(AYUDANTE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    {
+        if let Some(mut entrada) = proceso.stdin.take() {
+            let _ = entrada.write_all(format!("{actual}\n{cifrada}\n").as_bytes());
+        }
+        match proceso.wait().ok().and_then(|estado| estado.code()) {
+            Some(0) => {
+                cambiar_llavero(actual, nueva);
+                return Ok(());
+            }
+            Some(1) => return Err("La contraseña actual no es correcta.".into()),
+            // 126 y 127: pkexec no ha podido lanzarlo; se intenta con `passwd`
+            Some(126 | 127) | None => {}
+            Some(_) => return Err("No se ha podido cambiar la contraseña.".into()),
+        }
+    }
+    cambiar_con_passwd(actual, nueva)
+}
+
+/// El llavero donde se guardan tus contraseñas (wifi, navegador…) se abre con la
+/// de tu cuenta: se le pone también la nueva, para que siga abriéndose solo.
+fn cambiar_llavero(actual: &str, nueva: &str) {
+    const SECRETOS: &str = "org.freedesktop.secrets";
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
+    let llamar = |interfaz: &str, metodo: &str, argumentos: glib::Variant| {
+        bus.call_sync(
+            Some(SECRETOS),
+            "/org/freedesktop/secrets",
+            interfaz,
+            metodo,
+            Some(&argumentos),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            5000,
+            gio::Cancellable::NONE,
+        )
+    };
+    let Ok(respuesta) = llamar("org.freedesktop.Secret.Service", "OpenSession", ("plain", "".to_variant()).to_variant())
+    else {
+        return;
+    };
+    let Some(sesion) = respuesta.child_value(1).get::<glib::variant::ObjectPath>() else { return };
+    let secreto = |clave: &str| (sesion.clone(), Vec::<u8>::new(), clave.as_bytes().to_vec(), "text/plain");
+    let Ok(llavero) = glib::variant::ObjectPath::try_from("/org/freedesktop/secrets/collection/login".to_string())
+    else {
+        return;
+    };
+    if let Err(error) = llamar(
+        "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface",
+        "ChangeWithMasterPassword",
+        (llavero, secreto(actual), secreto(nueva)).to_variant(),
+    ) {
+        eprintln!("Kaze: el llavero de contraseñas se queda con la contraseña anterior: {error}");
+    }
+}
+
+/// Sin `kaze-clave` (en desarrollo, o en otro sistema): con `passwd`, que tiene sus
+/// propias reglas (al menos 8 caracteres y que no sea fácil de adivinar).
+fn cambiar_con_passwd(actual: &str, nueva: &str) -> Result<(), String> {
     let mut proceso = Command::new("passwd")
         .env("LC_ALL", "C")
         .env("LANG", "C")
@@ -302,10 +388,22 @@ pub fn crear(ventana: &gtk::Window) -> gtk::Box {
     // La contraseña
     let tarjeta_clave = tarjeta(
         "Contraseña",
-        "La que escribes al iniciar sesión y al desbloquear la pantalla. Tus contraseñas guardadas \
-         (wifi, navegador…) siguen abriéndose con la nueva.",
+        "Lo que escribes al iniciar sesión y al desbloquear la pantalla: una contraseña o, si \
+         prefieres algo rápido, un PIN de números. Tus contraseñas guardadas (wifi, navegador…) \
+         siguen abriéndose con lo nuevo.",
     );
-    let clave_actual = campo_clave("Contraseña actual");
+    let tipo = std::rc::Rc::new(std::cell::Cell::new(Tipo::Texto));
+    let tipos = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    tipos.add_css_class("ajustes-opciones");
+    let de_texto = gtk::Button::with_label("Contraseña");
+    let de_numeros = gtk::Button::with_label("PIN de números");
+    for boton in [&de_texto, &de_numeros] {
+        boton.add_css_class("ajustes-opcion");
+        tipos.append(boton);
+    }
+    de_texto.add_css_class("elegida");
+    tarjeta_clave.append(&tipos);
+    let clave_actual = campo_clave("Contraseña o PIN actual");
     let clave_nueva = campo_clave("Contraseña nueva");
     let clave_repetida = campo_clave("Repite la nueva");
     for campo in [&clave_actual, &clave_nueva, &clave_repetida] {
@@ -403,21 +501,48 @@ pub fn crear(ventana: &gtk::Window) -> gtk::Box {
     // Contraseña: el botón se enciende cuando las tres están escritas y las dos
     // nuevas coinciden
     let revisar = {
-        let (actual, nueva, repetida, aviso, boton) =
-            (clave_actual.clone(), clave_nueva.clone(), clave_repetida.clone(), aviso_clave.clone(), cambiar_clave_boton.clone());
+        let (actual, nueva, repetida, aviso, boton, tipo) = (
+            clave_actual.clone(),
+            clave_nueva.clone(),
+            clave_repetida.clone(),
+            aviso_clave.clone(),
+            cambiar_clave_boton.clone(),
+            tipo.clone(),
+        );
         std::rc::Rc::new(move || {
             let (a, n, r) = (actual.text(), nueva.text(), repetida.text());
-            aviso.remove_css_class("cuenta-error");
-            let mensaje = if !r.is_empty() && n != r {
-                aviso.add_css_class("cuenta-error");
-                "Las dos contraseñas nuevas no coinciden."
-            } else {
-                ""
+            let pega = if n.is_empty() { None } else { pega_de(tipo.get(), &n) };
+            let mensaje = match pega {
+                Some(pega) => pega,
+                None if !r.is_empty() && n != r => "No coinciden: escribe lo mismo las dos veces.",
+                None => "",
             };
+            if mensaje.is_empty() {
+                aviso.remove_css_class("cuenta-error");
+            } else {
+                aviso.add_css_class("cuenta-error");
+            }
             aviso.set_text(mensaje);
-            boton.set_sensitive(!a.is_empty() && !n.is_empty() && n == r);
+            boton.set_sensitive(!a.is_empty() && !n.is_empty() && pega.is_none() && n == r);
         })
     };
+    for (boton, otro, elegido) in [(&de_texto, &de_numeros, Tipo::Texto), (&de_numeros, &de_texto, Tipo::Pin)] {
+        let (tipo, otro, nueva, repetida, cambiar, revisar) =
+            (tipo.clone(), otro.clone(), clave_nueva.clone(), clave_repetida.clone(), cambiar_clave_boton.clone(), revisar.clone());
+        boton.connect_clicked(move |boton| {
+            tipo.set(elegido);
+            boton.add_css_class("elegida");
+            otro.remove_css_class("elegida");
+            let (que, repite, accion) = match elegido {
+                Tipo::Texto => ("Contraseña nueva", "Repite la nueva", "Cambiar contraseña"),
+                Tipo::Pin => ("PIN nuevo (4 números o más)", "Repite el PIN", "Poner PIN"),
+            };
+            nueva.set_placeholder_text(Some(que));
+            repetida.set_placeholder_text(Some(repite));
+            cambiar.set_label(accion);
+            revisar();
+        });
+    }
     for campo in [&clave_actual, &clave_nueva, &clave_repetida] {
         let revisar = revisar.clone();
         campo.connect_changed(move |_| revisar());
@@ -427,7 +552,7 @@ pub fn crear(ventana: &gtk::Window) -> gtk::Box {
         let (actual, nueva) = (campos[0].text().to_string(), campos[1].text().to_string());
         boton.set_sensitive(false);
         aviso.remove_css_class("cuenta-error");
-        aviso.set_text("Cambiando la contraseña…");
+        aviso.set_text("Un momento…");
         let (enviar, recibir) = async_channel::bounded(1);
         std::thread::spawn(move || {
             let _ = enviar.send_blocking(cambiar_clave(&actual, &nueva));
@@ -439,7 +564,7 @@ pub fn crear(ventana: &gtk::Window) -> gtk::Box {
                     for campo in &campos {
                         campo.set_text("");
                     }
-                    aviso.set_text("Contraseña cambiada.");
+                    aviso.set_text("Hecho. La próxima vez que entres, con lo nuevo.");
                 }
                 Ok(Err(error)) => {
                     aviso.add_css_class("cuenta-error");
@@ -471,6 +596,16 @@ mod pruebas {
         cuenta.nombre = "Álex".into();
         assert_eq!(cuenta.nombre_visible(), "Álex");
         assert_eq!(cuenta.inicial(), "Á");
+    }
+
+    #[test]
+    fn lo_minimo_de_una_clave() {
+        assert_eq!(pega_de(Tipo::Pin, "1234"), None);
+        assert_eq!(pega_de(Tipo::Pin, "0000000"), None);
+        assert!(pega_de(Tipo::Pin, "123").is_some());
+        assert!(pega_de(Tipo::Pin, "12a4").is_some());
+        assert_eq!(pega_de(Tipo::Texto, "secreta"), None);
+        assert!(pega_de(Tipo::Texto, "corta").is_some());
     }
 
     #[test]

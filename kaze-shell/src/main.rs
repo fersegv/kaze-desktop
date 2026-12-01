@@ -170,8 +170,9 @@ fn construir_barra(app: &gtk::Application) {
     autoarranque::arrancar_si_toca();
     // Las apps elegidas en la Bienvenida se instalan en segundo plano: avisar
     apps_pendientes::vigilar(avisos.clone());
-    // Los drivers de la gráfica NVIDIA se instalan solos: avisar de cómo va
-    grafica::vigilar(avisos.clone());
+    // Los drivers de la gráfica NVIDIA: avisar de cómo va (y enseñar Configuración → Gráfica)
+    let para_grafica = personalizar.clone();
+    grafica::vigilar(avisos.clone(), move || para_grafica.mostrar(personalizar::Pagina::Grafica));
     // El instalador en modo demostración (`kaze-shell --instalar`): no toca ningún disco
     {
         let instalador = instalador::Instalador::nuevo(app, canal.clone(), false);
@@ -223,6 +224,8 @@ fn construir_barra(app: &gtk::Application) {
     // Las apps de GTK y de GNOME (y las de Flatpak, a través del portal) también
     avisar_apps_gtk(kaze_ui::tema::actual());
     kaze_ui::tema::al_cambiar(avisar_apps_gtk);
+    botones_apps_gtk(&kaze_ui::tema::apariencia_actual());
+    kaze_ui::tema::al_cambiar_apariencia(botones_apps_gtk);
     // …y para las de Qt y KDE (Dolphin, Okular…), con tu color de énfasis
     apps_qt::avisar(&kaze_ui::tema::apariencia_actual());
     kaze_ui::tema::al_cambiar_apariencia(apps_qt::avisar);
@@ -342,6 +345,26 @@ fn avisar_apps_gtk(tema: kaze_ipc::Tema) {
     }
     for orden in ordenes {
         let _ = std::process::Command::new("gsettings").args(orden).spawn().map(|mut h| std::thread::spawn(move || h.wait()));
+    }
+}
+
+/// Las apps que se dibujan su barra de título (Chrome, las de GNOME…) miran en
+/// gsettings qué botones poner: los tres, en el lado elegido en Configuración.
+fn botones_apps_gtk(apariencia: &kaze_ipc::Apariencia) {
+    let en_kaze = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').next() == Some("Kaze"));
+    if !en_kaze {
+        return;
+    }
+    thread_local! { static PUESTOS: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") }; }
+    let botones = kaze_ui::tema::botones_gtk(apariencia);
+    if PUESTOS.replace(botones) == botones {
+        return;
+    }
+    for (clave, valor) in [("button-layout", botones), ("action-double-click-titlebar", "toggle-maximize")] {
+        let _ = std::process::Command::new("gsettings")
+            .args(["set", "org.gnome.desktop.wm.preferences", clave, valor])
+            .spawn()
+            .map(|mut h| std::thread::spawn(move || h.wait()));
     }
 }
 

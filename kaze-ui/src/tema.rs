@@ -85,6 +85,14 @@ pub fn apariencia_actual() -> Apariencia {
     ESTADO.with(|e| e.borrow().as_ref().map(|e| e.apariencia.clone())).unwrap_or_else(leer_apariencia)
 }
 
+/// Los botones de ventana, como los entienden GTK y Chrome (`button-layout`).
+pub fn botones_gtk(apariencia: &Apariencia) -> &'static str {
+    match apariencia.ventanas.botones {
+        kaze_ipc::BotonesVentana::Mac => "close,minimize,maximize:",
+        _ => ":minimize,maximize,close",
+    }
+}
+
 /// El tema que se está usando ahora.
 pub fn actual() -> Tema {
     apariencia_actual().tema

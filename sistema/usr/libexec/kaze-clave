@@ -1,0 +1,31 @@
+#!/bin/bash
+# Kaze OS: cambia la contraseña de quien lo llama (Configuración → Tu cuenta).
+#
+# Se llama con pkexec y lee dos líneas: la contraseña actual y la nueva ya cifrada.
+# Solo cambia la de tu propia cuenta, y solo si la actual es correcta. A diferencia
+# de `passwd`, deja poner un PIN corto: qué vale lo decide Configuración.
+#
+# Sale con 0 si la cambia, 1 si la actual no es correcta y 2 o más si algo falla.
+set -u
+
+[ "$(id -u)" -eq 0 ] || exit 2
+uid=${PKEXEC_UID:-}
+[[ "$uid" =~ ^[0-9]+$ ]] || exit 2
+[ "$uid" -ge 1000 ] || exit 2
+usuario=$(getent passwd "$uid" | cut -d: -f1)
+[ -n "$usuario" ] || exit 2
+
+IFS= read -r actual || exit 2
+IFS= read -r cifrada || exit 2
+[[ "$cifrada" =~ ^\$[A-Za-z0-9./\$=,-]{20,250}$ ]] || exit 2
+
+comprobar=$(command -v unix_chkpwd || echo /usr/sbin/unix_chkpwd)
+[ -x "$comprobar" ] || exit 3
+if ! printf '%s\0' "$actual" | "$comprobar" "$usuario" nullok; then
+  # Sin prisa: que nadie lo use para probar contraseñas a toda velocidad
+  sleep 2
+  exit 1
+fi
+
+usermod -p "$cifrada" "$usuario" || exit 4
+exit 0

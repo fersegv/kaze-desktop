@@ -13,7 +13,7 @@ use crate::iconos;
 pub fn controles(ventana: &impl IsA<gtk::Window>) -> gtk::Box {
     let caja = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     caja.add_css_class("kaze-controles");
-    caja.set_valign(gtk::Align::Center);
+    caja.set_valign(gtk::Align::Fill);
     // Solo con el estilo Windows (con el de Mac van los círculos de la izquierda)
     seguir_estilo(&caja, BotonesVentana::Windows);
     let ventana = ventana.clone().upcast::<gtk::Window>();

@@ -88,8 +88,11 @@ impl Kaze {
             .next()
             .map(|s| s.current_scale().fractional_scale())
             .unwrap_or(1.0);
+        let (frecuencia, frecuencias) = crate::sesion::frecuencias(self);
         InfoPantalla {
             escala,
+            frecuencia,
+            frecuencias,
             actual: self.modo_actual().unwrap_or(Modo { ancho: 0, alto: 0 }),
             modos: self.pantalla.modos.clone(),
             fondo: self.fondos.eleccion.clone(),
@@ -168,8 +171,19 @@ impl Kaze {
         }
         self.meter_ventanas_en_pantalla();
         self.actualizar_escalas();
-        guardar_escala(escala);
+        guardar(AjustesPantalla { escala, ..guardados() });
         self.pedir_fotograma();
+    }
+
+    /// Cambia la frecuencia del monitor principal y la recuerda (0: la más alta).
+    pub fn cambiar_frecuencia(&mut self, hz: i32) {
+        if !(0..=1000).contains(&hz) {
+            return;
+        }
+        guardar(AjustesPantalla { hz, ..guardados() });
+        if let Some(modo) = self.modo_actual() {
+            crate::sesion::cambiar_modo(self, modo);
+        }
     }
 
     pub fn poner_pantalla_completa(&mut self, activar: bool) {
@@ -193,21 +207,32 @@ fn limpiar_escala(escala: f64) -> f64 {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct AjustesPantalla {
     escala: f64,
+    /// La frecuencia elegida, en Hz (0: la más alta que admita el monitor)
+    #[serde(default)]
+    hz: i32,
 }
 
-/// La escala guardada (en `~/.config/kaze/pantalla.json`); 100 % si no hay.
-pub fn escala_guardada() -> f64 {
+/// Lo guardado en `~/.config/kaze/pantalla.json` (100 % y la frecuencia más alta, si no hay).
+fn guardados() -> AjustesPantalla {
     crate::fondo::carpeta_config()
         .and_then(|c| std::fs::read_to_string(c.join("pantalla.json")).ok())
         .and_then(|texto| serde_json::from_str::<AjustesPantalla>(&texto).ok())
-        .map(|a| limpiar_escala(a.escala))
-        .unwrap_or(1.0)
+        .map(|a| AjustesPantalla { escala: limpiar_escala(a.escala), hz: a.hz.clamp(0, 1000) })
+        .unwrap_or(AjustesPantalla { escala: 1.0, hz: 0 })
 }
 
-fn guardar_escala(escala: f64) {
+pub fn escala_guardada() -> f64 {
+    guardados().escala
+}
+
+pub fn frecuencia_guardada() -> i32 {
+    guardados().hz
+}
+
+fn guardar(ajustes: AjustesPantalla) {
     let Some(carpeta) = crate::fondo::carpeta_config() else { return };
     let _ = std::fs::create_dir_all(&carpeta);
-    if let Ok(texto) = serde_json::to_string_pretty(&AjustesPantalla { escala }) {
+    if let Ok(texto) = serde_json::to_string_pretty(&ajustes) {
         let _ = std::fs::write(carpeta.join("pantalla.json"), texto);
     }
 }

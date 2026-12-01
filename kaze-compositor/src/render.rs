@@ -140,6 +140,18 @@ impl Kaze {
         let Some(libre) = libre else { return };
 
         let mut zona = meter_en(libre, zona);
+        // Una ventana que llena toda la pantalla es una ventana maximizada: así la
+        // app lo sabe (sus botones llegan a la esquina y no deja bordes para estirarla)
+        if padre.is_none() && zona.size.w >= libre.size.w && zona.size.h >= libre.size.h && !ventana.es_suelta() {
+            let comoda = smithay::utils::Size::from((libre.size.w * 2 / 3, libre.size.h * 3 / 4));
+            let donde = libre.loc + Point::from(((libre.size.w - comoda.w) / 2, (libre.size.h - comoda.h) / 2));
+            self.atajos.antes.retain(|(v, _)| v != ventana);
+            self.atajos.antes.push((ventana.clone(), self.zona_contenido(ventana, Rectangle::new(donde, comoda))));
+            self.space.map_element(ventana.clone(), libre.loc, true);
+            self.colocar_ventana(ventana, crate::atajos::Colocacion::Maximizada);
+            self.enfocar(ventana);
+            return;
+        }
         if padre.is_none() {
             // Que no caiga justo encima de otra ventana (se taparían del todo)
             let ocupadas: Vec<Point<i32, Logical>> = self

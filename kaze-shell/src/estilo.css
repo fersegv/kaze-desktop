@@ -2294,3 +2294,52 @@ window.bienvenida {
   background-color: alpha(@kaze_acento, 0.18);
   box-shadow: inset 3px 0 @kaze_acento;
 }
+
+/* Configuración → Gráfica */
+.grafica-nombre {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.grafica-bien {
+  color: #5fbf7f;
+  font-size: 13px;
+}
+
+.grafica-regular {
+  color: #d9a23c;
+  font-size: 13px;
+}
+
+.grafica-medidas {
+  margin-top: 4px;
+}
+
+.grafica-dato {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.grafica-paso {
+  font-weight: 600;
+}
+
+/* La pantalla azul del arranque seguro, como se ve al reiniciar */
+.llave-pantalla {
+  background-color: #1a3fb0;
+  border-radius: 6px;
+  padding: 10px 12px;
+  min-width: 210px;
+}
+
+.llave-opcion {
+  color: #e8ecff;
+  font-family: monospace;
+  font-size: 12px;
+  padding: 1px 6px;
+}
+
+.llave-opcion.elegida {
+  background-color: #e8ecff;
+  color: #1a3fb0;
+}

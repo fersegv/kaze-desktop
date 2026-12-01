@@ -252,6 +252,12 @@ pub struct InfoPantalla {
     /// Escala de la pantalla: 1.0 = 100 %, 1.25 = 125 %…
     #[serde(default = "escala_normal")]
     pub escala: f64,
+    /// Frecuencia actual, en Hz (0 si no se sabe)
+    #[serde(default)]
+    pub frecuencia: i32,
+    /// Frecuencias que admite el monitor con esta resolución, de mayor a menor
+    #[serde(default)]
+    pub frecuencias: Vec<i32>,
 }
 
 fn escala_normal() -> f64 {
@@ -380,6 +386,8 @@ pub enum Orden {
     CambiarApariencia { apariencia: Apariencia },
     /// Cambiar la escala de la pantalla (1.0, 1.25, 1.5…)
     CambiarEscala { escala: f64 },
+    /// Cambiar la frecuencia de la pantalla (60, 144, 240… Hz)
+    CambiarFrecuencia { hz: i32 },
     /// Se han cambiado los ajustes del ratón y el touchpad (están en entrada.json)
     CambiarEntrada { entrada: Entrada },
     /// Bloquear la pantalla ahora (desde el menú inicio, antes de suspender…)

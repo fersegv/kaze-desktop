@@ -75,6 +75,7 @@ pub enum Pagina {
     Fondo,
     Colores,
     Pantalla,
+    Grafica,
     Raton,
     Barra,
     Ventanas,
@@ -124,6 +125,9 @@ struct Partes {
     completa: gtk::Switch,
     nota_ventana: gtk::Label,
     escalas: Vec<(f64, gtk::Button)>,
+    /// Los botones de frecuencia (60 Hz, 144 Hz…) y su título; se ocultan si solo hay una
+    frecuencias: gtk::Box,
+    titulo_frecuencias: gtk::Label,
     nota_raton: gtk::Label,
 }
 
@@ -185,6 +189,7 @@ impl Personalizar {
             Pagina::Fondo => "fondo",
             Pagina::Colores => "colores",
             Pagina::Pantalla => "pantalla",
+            Pagina::Grafica => "grafica",
             Pagina::Raton => "raton",
             Pagina::Barra => "barra",
             Pagina::Ventanas => "ventanas",
@@ -375,6 +380,11 @@ impl Personalizar {
         pagina_pantalla.append(&nota_escala);
         pagina_pantalla.append(&subtitulo("Resolución"));
         pagina_pantalla.append(&fila_resolucion);
+        let titulo_frecuencias = subtitulo("Frecuencia");
+        let frecuencias = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        frecuencias.add_css_class("ajustes-opciones");
+        pagina_pantalla.append(&titulo_frecuencias);
+        pagina_pantalla.append(&frecuencias);
         pagina_pantalla.append(&subtitulo("Elige una resolución"));
         pagina_pantalla.append(&modos);
         pagina_pantalla.append(&subtitulo("Modo desarrollo"));
@@ -399,6 +409,7 @@ impl Personalizar {
         pila.add_named(&desplazable(&crate::energia::pagina::crear()), Some("energia"));
         pila.add_named(&desplazable(&crate::autoarranque::pagina::crear()), Some("autoarranque"));
         pila.add_named(&desplazable(&crate::cuenta::crear(&ventana)), Some("cuenta"));
+        pila.add_named(&desplazable(&crate::grafica::pagina()), Some("grafica"));
 
         // Barra lateral
         let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -409,6 +420,7 @@ impl Personalizar {
             (Pagina::Fondo, "Fondo de pantalla", "fondo"),
             (Pagina::Colores, "Colores", "tema"),
             (Pagina::Pantalla, "Pantalla", "pantalla"),
+            (Pagina::Grafica, "Gráfica", "chip"),
             (Pagina::Raton, "Ratón y touchpad", "raton"),
             (Pagina::Barra, "Barra de tareas", "barra_tareas"),
             (Pagina::Ventanas, "Ventanas", "ventana"),
@@ -497,6 +509,8 @@ impl Personalizar {
             completa,
             nota_ventana,
             escalas,
+            frecuencias,
+            titulo_frecuencias,
             nota_raton,
         }
     }
@@ -926,6 +940,24 @@ impl Personalizar {
             let fila = gtk::ListBoxRow::builder().child(&caja).build();
             fila.set_widget_name(&format!("{}x{}", modo.ancho, modo.alto));
             partes.modos.append(&fila);
+        }
+
+        // Frecuencia: las que admite el monitor con esta resolución
+        while let Some(boton) = partes.frecuencias.first_child() {
+            partes.frecuencias.remove(&boton);
+        }
+        let varias = info.frecuencias.len() > 1;
+        partes.frecuencias.set_visible(varias);
+        partes.titulo_frecuencias.set_visible(varias);
+        for hz in info.frecuencias.iter().copied().filter(|_| varias) {
+            let boton = gtk::Button::with_label(&format!("{hz} Hz"));
+            boton.add_css_class("ajustes-opcion");
+            if hz == info.frecuencia {
+                boton.add_css_class("elegida");
+            }
+            let canal = self.i.canal.clone();
+            boton.connect_clicked(move |_| canal.enviar(&Orden::CambiarFrecuencia { hz }));
+            partes.frecuencias.append(&boton);
         }
 
         // Escala

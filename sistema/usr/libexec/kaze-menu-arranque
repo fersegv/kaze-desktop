@@ -6,11 +6,31 @@
 # Windows. Si no hay Windows, Kaze arranca directamente, como siempre. Se mira en
 # cada arranque: un disco externo con Kaze ofrece el Windows del PC donde lo enchufes.
 #
+# Además, Kaze OS se pone el primero en el orden de arranque del equipo, para que
+# al encender salga este menú sin tener que pulsar F12 ni entrar en la BIOS. Si
+# prefieres que el equipo siga arrancando lo de antes, crea el archivo
+# /etc/kaze/arranque-como-estaba.
+#
 # Funciona con un trozo de configuración de GRUB (custom.cfg) que el menú de
 # arranque de Kaze OS ya sabe leer. Uso: kaze-menu-arranque [carpeta de grub2]
 # (por defecto /boot/grub2). Lo pone el instalador y lo repasa en cada arranque
 # kaze-menu-arranque.service.
 set -u
+
+# Al arrancar el sistema instalado (sin argumentos): Kaze OS, el primero de la lista
+if [ $# -eq 0 ] && [ -z "${KAZE_ARRANQUE_ABIERTO:-}" ] && [ -d /sys/firmware/efi ] \
+  && [ ! -e /etc/kaze/arranque-como-estaba ] && command -v efibootmgr >/dev/null; then
+  datos=$(efibootmgr 2>/dev/null)
+  actual=$(printf '%s\n' "$datos" | sed -n 's/^BootCurrent: *//p' | head -n 1)
+  orden=$(printf '%s\n' "$datos" | sed -n 's/^BootOrder: *//p' | head -n 1)
+  if [ -n "$actual" ] && [ -n "$orden" ] && [ "${orden%%,*}" != "$actual" ] \
+    && printf '%s\n' "$datos" | grep -q "^Boot$actual"; then
+    resto=$(printf '%s\n' "$orden" | tr ',' '\n' | grep -vix "$actual" | paste -sd, -)
+    if efibootmgr -o "$actual${resto:+,$resto}" >/dev/null 2>&1; then
+      echo "Kaze: Kaze OS queda el primero en el orden de arranque del equipo"
+    fi
+  fi
+fi
 
 carpeta="${1:-/boot/grub2}"
 archivo="$carpeta/custom.cfg"

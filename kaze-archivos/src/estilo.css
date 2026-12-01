@@ -8,6 +8,10 @@
   min-height: 40px;
 }
 
+.archivos-cabecera > .kaze-controles {
+  margin: -6px -4px -6px 4px;
+}
+
 .archivos-ruta {
   background-color: alpha(@kaze_texto, 0.05);
   border: 1px solid alpha(@kaze_texto, 0.08);

@@ -330,8 +330,8 @@ kaze-shell/src/
 ├── tareas.rs          → las apps de la barra de tareas: fijadas y abiertas, clic derecho
 ├── ventanas.rs        → qué ventana es de qué app (iconos, y traer al frente la que ya está abierta)
 ├── iconos_apps.rs     → el icono de cada app, esté en el tema que esté
-├── cuenta.rs          → Configuración → Tu cuenta: nombre, foto y contraseña
-├── grafica.rs         → avisos de los drivers de NVIDIA (los instala `sistema/usr/libexec/kaze-grafica`)
+├── cuenta.rs          → Configuración → Tu cuenta: nombre, foto y contraseña o PIN (la cambia `sistema/usr/libexec/kaze-clave`)
+├── grafica.rs         → Configuración → Gráfica: qué tarjeta hay, con qué driver va, cómo rinde, y los drivers de NVIDIA (los instala `sistema/usr/libexec/kaze-grafica`)
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
 ├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas, ventanas, widgets, notificaciones y bloqueo
 ├── avisos/            → notificaciones: el servicio de D-Bus (servidor.rs), los avisos, el centro y sus ajustes

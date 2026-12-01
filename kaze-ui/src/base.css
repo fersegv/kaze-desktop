@@ -9,7 +9,7 @@ window.kaze-app {
 
 .kaze-titulo {
   min-height: 40px;
-  padding: 0 4px 0 14px;
+  padding: 0 0 0 14px;
   background-color: @kaze_lateral;
 }
 
@@ -22,9 +22,9 @@ window.kaze-app {
   background: transparent;
   border: none;
   box-shadow: none;
-  min-width: 44px;
+  min-width: 46px;
   min-height: 32px;
-  border-radius: 6px;
+  border-radius: 0;
   color: @kaze_texto;
   padding: 0;
 }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Kaze OS: instalar los drivers de NVIDIA (pedido desde Configuración)
+Documentation=https://github.com/fersegv/kaze-desktop
+ConditionPathExists=!/usr/share/kaze/nvidia
+ConditionPathExists=!/usr/share/kaze/vivo
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/kaze-grafica cambiar ahora

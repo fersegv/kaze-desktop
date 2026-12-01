@@ -194,6 +194,25 @@ impl Kaze {
                     return;
                 }
 
+                // La esquina de cerrar de una ventana maximizada que se dibuja su barra
+                if button == BTN_IZQUIERDO {
+                    if button_state == ButtonState::Pressed {
+                        if !pointer.is_grabbed()
+                            && !self.sobre_capa_superior(pointer.current_location())
+                            && let Some(ventana) = self.ventana_en_esquina(pointer.current_location())
+                        {
+                            self.enfocar(&ventana);
+                            self.atajos.esquina = Some(ventana);
+                            return;
+                        }
+                    } else if let Some(ventana) = self.atajos.esquina.take() {
+                        if self.ventana_en_esquina(pointer.current_location()).as_ref() == Some(&ventana) {
+                            crate::ventana::Ventana::cerrar(&ventana);
+                        }
+                        return;
+                    }
+                }
+
                 if ButtonState::Pressed == button_state && !pointer.is_grabbed() {
                     let sobre_capa = self.sobre_capa_superior(pointer.current_location());
                     // Clic fuera de un menú que tenía el teclado: le decimos que se cierre
@@ -278,6 +297,27 @@ impl Kaze {
 }
 
 impl Kaze {
+    /// Si el puntero se ha quedado donde ya no hay pantalla, a la más cercana.
+    pub fn llevar_puntero_dentro(&mut self) {
+        let Some(puntero) = self.seat.get_pointer() else { return };
+        let actual = puntero.current_location();
+        let dentro = self.dentro_de_pantallas(actual);
+        if dentro == actual {
+            return;
+        }
+        let debajo = self.surface_under(dentro);
+        puntero.motion(
+            self,
+            debajo,
+            &smithay::input::pointer::MotionEvent {
+                location: dentro,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: smithay::backend::input::InputTime::now(),
+            },
+        );
+        puntero.frame(self);
+    }
+
     /// Que el puntero no se salga de las pantallas: se queda en el último píxel de
     /// la más cercana (así, en un borde o en una esquina, su punta sigue dentro y
     /// lo que hay ahí se puede pulsar sin apuntar).

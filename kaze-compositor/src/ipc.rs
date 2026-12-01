@@ -167,6 +167,7 @@ impl Kaze {
             Orden::CambiarResolucion { modo } => self.cambiar_resolucion(modo),
             Orden::PantallaCompleta { activar } => self.poner_pantalla_completa(activar),
             Orden::CambiarEscala { escala } => self.cambiar_escala(escala),
+            Orden::CambiarFrecuencia { hz } => self.cambiar_frecuencia(hz),
             Orden::CambiarEntrada { entrada } => self.cambiar_entrada(entrada),
             Orden::CambiarTema { tema } => self.cambiar_tema(tema),
             Orden::CambiarApariencia { apariencia } => {

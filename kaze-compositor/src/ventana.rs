@@ -13,6 +13,7 @@ use smithay::{
 
 use smithay::wayland::seat::WaylandFocus;
 
+use crate::atajos::Colocacion;
 use crate::foco::Foco;
 
 pub trait Ventana {
@@ -36,6 +37,8 @@ pub trait Ventana {
     fn titulo_y_app(&self) -> (String, String);
     /// Le pide un tamaño (y en X11 también la posición, que es parte de su geometría).
     fn pedir_zona(&self, zona: Rectangle<i32, Logical>, maximizada: bool);
+    /// Como `pedir_zona`, diciéndole a la app si queda maximizada o pegada a un lado.
+    fn pedir_encaje(&self, zona: Rectangle<i32, Logical>, colocacion: Colocacion);
     /// Manda a la app los cambios pendientes (activa, tamaño…). En X11 no hace falta.
     fn enviar_pendiente(&self);
     /// ¿Está a pantalla completa?
@@ -126,13 +129,17 @@ impl Ventana for Window {
     }
 
     fn pedir_zona(&self, zona: Rectangle<i32, Logical>, maximizada: bool) {
+        use xdg_toplevel::State;
         if let Some(toplevel) = self.toplevel() {
             toplevel.with_pending_state(|estado| {
                 estado.size = Some(zona.size);
+                for borde in [State::TiledLeft, State::TiledRight, State::TiledTop, State::TiledBottom] {
+                    estado.states.unset(borde);
+                }
                 if maximizada {
-                    estado.states.set(xdg_toplevel::State::Maximized);
+                    estado.states.set(State::Maximized);
                 } else {
-                    estado.states.unset(xdg_toplevel::State::Maximized);
+                    estado.states.unset(State::Maximized);
                 }
             });
             toplevel.send_configure();
@@ -140,6 +147,29 @@ impl Ventana for Window {
             let _ = x11.set_maximized(maximizada);
             let _ = x11.configure(zona);
         }
+    }
+
+    fn pedir_encaje(&self, zona: Rectangle<i32, Logical>, colocacion: Colocacion) {
+        use xdg_toplevel::State;
+        if colocacion == Colocacion::Maximizada {
+            return self.pedir_zona(zona, true);
+        }
+        let Some(toplevel) = self.toplevel() else { return self.pedir_zona(zona, false) };
+        // Pegada a un lado: la app quita la sombra y las esquinas redondas de los
+        // bordes que tocan la pantalla
+        let suelto = if colocacion == Colocacion::Izquierda { State::TiledRight } else { State::TiledLeft };
+        toplevel.with_pending_state(|estado| {
+            estado.size = Some(zona.size);
+            estado.states.unset(State::Maximized);
+            for borde in [State::TiledLeft, State::TiledRight, State::TiledTop, State::TiledBottom] {
+                if borde == suelto {
+                    estado.states.unset(borde);
+                } else {
+                    estado.states.set(borde);
+                }
+            }
+        });
+        toplevel.send_configure();
     }
 
     fn enviar_pendiente(&self) {

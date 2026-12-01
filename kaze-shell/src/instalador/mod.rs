@@ -1491,7 +1491,7 @@ fn comprobaciones(internet: &str, discos: &[Disco]) -> Vec<Comprobacion> {
         lista.push(Comprobacion {
             icono: "chip",
             titulo: "Gráfica NVIDIA",
-            detalle: "Kaze instalará sus drivers por su cuenta la primera vez que arranque con Internet.".into(),
+            detalle: "Funciona desde el primer momento. Sus drivers de NVIDIA se descargan solos la primera vez que haya Internet (o cuando quieras, en Configuración → Gráfica).".into(),
             nota: Nota::Bien,
             imprescindible: false,
         });
