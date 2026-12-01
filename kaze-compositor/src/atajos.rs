@@ -64,6 +64,8 @@ pub enum Accion {
     Bloquear,
     /// Windows+N: el centro de notificaciones
     AlternarAvisos,
+    /// Windows+P: qué hacer con varias pantallas (ampliar, duplicar, solo una)
+    ElegirPantallas,
     /// Impr Pant y compañía: captura de pantalla
     Capturar(kaze_ipc::ModoCaptura),
 }
@@ -183,6 +185,8 @@ impl Kaze {
             Some(Accion::Bloquear)
         } else if sym == Keysym::n {
             Some(Accion::AlternarAvisos)
+        } else if sym == Keysym::p {
+            Some(Accion::ElegirPantallas)
         } else if sym == Keysym::s && mods.shift {
             Some(Accion::Capturar(kaze_ipc::ModoCaptura::Recorte))
         } else if sym == Keysym::d {
@@ -251,6 +255,7 @@ impl Kaze {
             Accion::MitadDerecha => self.colocar(Colocacion::Derecha),
             Accion::Bloquear => self.bloquear(),
             Accion::AlternarAvisos => self.enviar_evento(&kaze_ipc::Evento::AlternarAvisos),
+            Accion::ElegirPantallas => self.enviar_evento(&kaze_ipc::Evento::ElegirPantallas),
             Accion::Capturar(modo) => self.capturar(modo),
         }
     }
@@ -342,14 +347,22 @@ impl Kaze {
         self.pedir_fotograma();
     }
 
-    /// Zona útil de la pantalla.
-    fn zona_pantalla(&self) -> Option<Rectangle<i32, Logical>> {
-        let salida = self.space.outputs().next()?;
-        let pantalla = self.space.output_geometry(salida)?;
-        // Sin contar lo que ocupan las barras (la barra de tareas, por ejemplo)
-        let mut libre = smithay::desktop::layer_map_for_output(salida).non_exclusive_zone();
-        libre.loc += pantalla.loc;
-        Some(libre)
+    /// La pantalla que le toca a una ventana: donde está su centro (mientras se
+    /// arrastra, o si aún no está en ninguna, donde está el ratón).
+    pub fn salida_de(&self, ventana: &Window) -> Option<smithay::output::Output> {
+        let raton = || self.seat.get_pointer().map(|p| p.current_location());
+        let arrastrada = self.arrastre.as_ref().is_some_and(|a| &a.ventana == ventana);
+        let punto = match self.space.element_location(ventana) {
+            Some(donde) if !arrastrada && !ventana.geometry().size.is_empty() => {
+                let tamano = ventana.geometry().size;
+                Some((donde + Point::from((tamano.w / 2, tamano.h / 2))).to_f64())
+            }
+            _ => raton(),
+        };
+        match punto {
+            Some(punto) => self.salida_en(punto),
+            None => self.principal(),
+        }
     }
 
     fn colocar(&mut self, colocacion: Colocacion) {
@@ -358,9 +371,11 @@ impl Kaze {
         }
     }
 
-    /// El rectángulo de pantalla que corresponde a cada colocación.
-    pub fn zona_de(&self, colocacion: Colocacion) -> Option<Rectangle<i32, Logical>> {
-        let pantalla = self.zona_pantalla()?;
+    /// El rectángulo de una pantalla que corresponde a cada colocación (sin
+    /// contar lo que ocupan las barras: la barra de tareas, por ejemplo).
+    pub fn zona_de(&self, colocacion: Colocacion, salida: &smithay::output::Output) -> Option<Rectangle<i32, Logical>> {
+        let mut pantalla = smithay::desktop::layer_map_for_output(salida).non_exclusive_zone();
+        pantalla.loc += self.space.output_geometry(salida)?.loc;
         let mitad = pantalla.size.w / 2;
         Some(match colocacion {
             Colocacion::Maximizada => pantalla,
@@ -372,9 +387,16 @@ impl Kaze {
         })
     }
 
-    /// Maximiza una ventana o la pega a media pantalla.
+    /// Maximiza una ventana o la pega a media pantalla, en la pantalla donde está.
     pub fn colocar_ventana(&mut self, ventana: &Window, colocacion: Colocacion) {
-        let Some(destino) = self.zona_de(colocacion) else { return };
+        if let Some(salida) = self.salida_de(ventana) {
+            self.colocar_ventana_en(ventana, colocacion, &salida);
+        }
+    }
+
+    /// Maximiza una ventana o la pega a media pantalla, en la pantalla que se diga.
+    pub fn colocar_ventana_en(&mut self, ventana: &Window, colocacion: Colocacion, salida: &smithay::output::Output) {
+        let Some(destino) = self.zona_de(colocacion, salida) else { return };
         // Si Kaze le pone barra de título, la barra también tiene que caber
         let destino = self.zona_contenido(ventana, destino);
         if ventana.es_suelta() {
@@ -393,7 +415,7 @@ impl Kaze {
                     .and_then(|clave| self.memoria.de(&clave))
                     .map(|recuerdo| recuerdo.zona())
                     .or_else(|| {
-                        let libre = self.zona_de(Colocacion::Maximizada)?;
+                        let libre = self.zona_de(Colocacion::Maximizada, salida)?;
                         let tamano = Size::from((libre.size.w * 2 / 3, libre.size.h * 3 / 4));
                         let donde = libre.loc
                             + Point::from(((libre.size.w - tamano.w) / 2, (libre.size.h - tamano.h) / 2));
@@ -425,7 +447,7 @@ impl Kaze {
             if self.space.element_location(&ventana).is_none() || ventana.a_pantalla_completa() {
                 continue;
             }
-            let Some(zona) = self.zona_de(colocacion) else { continue };
+            let Some(zona) = self.salida_de(&ventana).and_then(|s| self.zona_de(colocacion, &s)) else { continue };
             let destino = self.zona_contenido(&ventana, zona);
             if destino != puesta {
                 ventana.pedir_encaje(destino, colocacion);

@@ -93,6 +93,87 @@ pub fn botones_gtk(apariencia: &Apariencia) -> &'static str {
     }
 }
 
+/// Un color de Kaze por su nombre ("kaze_lateral"), tal como está en el CSS del tema.
+fn color_de(tema: Tema, nombre: &str) -> Option<&'static str> {
+    let css = if tema == Tema::Oscuro { OSCURO } else { CLARO };
+    let marca = format!("@define-color {nombre} ");
+    css.lines().find_map(|linea| linea.strip_prefix(marca.as_str())).map(|valor| valor.trim_end_matches(';').trim())
+}
+
+/// La primera línea del CSS que Kaze escribe para las demás apps (así se sabe que
+/// el archivo es suyo y no uno que hayas escrito tú).
+pub const MARCA_CSS_APPS: &str = "/* Kaze: la barra de título de las apps, como las de Kaze. Se reescribe solo. */";
+
+/// El estilo que se les da a las apps de GTK (Chrome, Firefox, las de GNOME…)
+/// para que su barra de título y sus botones de ventana sean como los de Kaze:
+/// mismo color, botones anchos hasta el borde y cerrar en rojo.
+pub fn css_apps_gtk(apariencia: &Apariencia) -> String {
+    let tema = apariencia.tema;
+    let color = |nombre: &str, si_no: &'static str| color_de(tema, nombre).unwrap_or(si_no);
+    let barra = color("kaze_lateral", "#161619");
+    let texto = color("kaze_texto", "#ececf0");
+    let peligro = color("kaze_peligro", "#c42b1c");
+    let mut css = format!(
+        "{MARCA_CSS_APPS}
+headerbar, .titlebar:not(headerbar) {{
+  background: {barra};
+  color: {texto};
+  border: none;
+  box-shadow: none;
+}}
+headerbar:backdrop {{
+  background: {barra};
+}}
+"
+    );
+    // Con los círculos de Mac, cada app pone los suyos; los botones anchos son los de Windows
+    if apariencia.ventanas.botones != kaze_ipc::BotonesVentana::Mac {
+        css.push_str(&format!(
+            "headerbar {{
+  padding-right: 0;
+}}
+headerbar button.titlebutton,
+headerbar windowcontrols > button {{
+  min-width: 46px;
+  min-height: 32px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  color: {texto};
+  -gtk-icon-shadow: none;
+}}
+headerbar windowcontrols {{
+  border-spacing: 0;
+  margin: 0;
+}}
+headerbar windowcontrols > button > image {{
+  background: none;
+  border-radius: 0;
+  padding: 0;
+  transition: none;
+}}
+headerbar button.titlebutton:hover,
+headerbar windowcontrols > button:hover {{
+  background: alpha({texto}, 0.08);
+}}
+headerbar button.titlebutton.close:hover,
+headerbar windowcontrols > button.close:hover {{
+  background: {peligro};
+  color: #ffffff;
+}}
+headerbar windowcontrols > button:hover > image,
+headerbar windowcontrols > button:active > image {{
+  background: none;
+}}
+"
+        ));
+    }
+    css
+}
+
 /// El tema que se está usando ahora.
 pub fn actual() -> Tema {
     apariencia_actual().tema
@@ -266,4 +347,37 @@ fn poner_esquema(ajustes: &gtk::Settings, tema: Tema) {
         }
     }
     ajustes.set_gtk_application_prefer_dark_theme(tema == Tema::Oscuro);
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn estilo_para_las_apps_de_gtk() {
+        let mut apariencia = Apariencia::default();
+        apariencia.tema = Tema::Oscuro;
+        let css = css_apps_gtk(&apariencia);
+        assert!(css.starts_with(MARCA_CSS_APPS));
+        assert!(css.contains("background: #161619;"));
+        assert!(css.contains("min-width: 46px;"));
+        assert!(css.contains("background: #c42b1c;"));
+        if let Ok(destino) = std::env::var("KAZE_CSS_PRUEBA") {
+            std::fs::write(destino, &css).unwrap();
+        }
+        apariencia.tema = Tema::Claro;
+        assert!(css_apps_gtk(&apariencia).contains("background: #eeeef2;"));
+        // Con los círculos de Mac, las apps se quedan con sus botones
+        apariencia.ventanas.botones = kaze_ipc::BotonesVentana::Mac;
+        assert!(!css_apps_gtk(&apariencia).contains("min-width: 46px;"));
+    }
+
+    #[test]
+    fn botones_como_los_entiende_gtk() {
+        let mut apariencia = Apariencia::default();
+        apariencia.ventanas.botones = kaze_ipc::BotonesVentana::Windows;
+        assert_eq!(botones_gtk(&apariencia), ":minimize,maximize,close");
+        apariencia.ventanas.botones = kaze_ipc::BotonesVentana::Mac;
+        assert_eq!(botones_gtk(&apariencia), "close,minimize,maximize:");
+    }
 }

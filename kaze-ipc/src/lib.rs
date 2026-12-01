@@ -206,6 +206,9 @@ pub struct Ventanas {
     pub titulo_centrado: bool,
     /// Sombra suave alrededor de las ventanas
     pub sombras: bool,
+    /// Una raya del color de énfasis encima de la ventana activa
+    #[serde(default)]
+    pub raya_activa: bool,
 }
 
 impl Default for Ventanas {
@@ -215,6 +218,7 @@ impl Default for Ventanas {
             alto: AltoTitulo::default(),
             titulo_centrado: false,
             sombras: true,
+            raya_activa: false,
         }
     }
 }
@@ -234,6 +238,43 @@ pub struct Apariencia {
 pub struct Modo {
     pub ancho: i32,
     pub alto: i32,
+}
+
+/// Qué se hace con varias pantallas conectadas (como Windows+P en Windows).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "tipo", rename_all = "snake_case")]
+pub enum ModoPantallas {
+    /// Cada pantalla enseña una parte del escritorio
+    #[default]
+    Ampliar,
+    /// Todas enseñan lo mismo
+    Duplicar,
+    /// Solo se usa una; las demás se apagan
+    Solo { pantalla: String },
+}
+
+/// Una pantalla conectada al equipo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InfoMonitor {
+    /// El nombre de su conexión ("eDP-1", "HDMI-A-1"…): con él se le dan órdenes
+    pub nombre: String,
+    /// La del propio portátil
+    pub interna: bool,
+    /// Se está usando (apagada: por el modo elegido o por tener la tapa cerrada)
+    pub encendida: bool,
+    /// La principal: donde están la barra de tareas y el menú
+    pub principal: bool,
+    /// Dónde está en el escritorio y lo que ocupa, en píxeles lógicos
+    pub x: i32,
+    pub y: i32,
+    pub ancho: i32,
+    pub alto: i32,
+    /// Su resolución y las que admite
+    pub actual: Modo,
+    pub modos: Vec<Modo>,
+    /// Su frecuencia (Hz) y las que admite con esa resolución, de mayor a menor
+    pub frecuencia: i32,
+    pub frecuencias: Vec<i32>,
 }
 
 /// Cómo está la pantalla ahora mismo.
@@ -258,6 +299,12 @@ pub struct InfoPantalla {
     /// Frecuencias que admite el monitor con esta resolución, de mayor a menor
     #[serde(default)]
     pub frecuencias: Vec<i32>,
+    /// Todas las pantallas conectadas (vacío en modo desarrollo)
+    #[serde(default)]
+    pub monitores: Vec<InfoMonitor>,
+    /// Qué se hace cuando hay varias
+    #[serde(default)]
+    pub modo_pantallas: ModoPantallas,
 }
 
 fn escala_normal() -> f64 {
@@ -345,6 +392,8 @@ pub enum Evento {
     Bloquear,
     /// Windows+N: abrir o cerrar el centro de notificaciones
     AlternarAvisos,
+    /// Windows+P: elegir qué hacer con varias pantallas
+    ElegirPantallas,
     /// Se ha hecho una captura de pantalla. `ruta` es la imagen de la pantalla entera
     /// (PNG, en píxeles de verdad); `escala` pasa de píxeles lógicos a reales.
     /// `ventanas`: las ventanas visibles, de la de arriba a la de abajo (para elegir
@@ -377,7 +426,12 @@ pub enum Orden {
     /// Poner otro fondo de pantalla (se guarda para la próxima vez)
     CambiarFondo { fondo: Fondo },
     /// Cambiar la resolución de la pantalla
-    CambiarResolucion { modo: Modo },
+    CambiarResolucion {
+        modo: Modo,
+        /// La pantalla (su nombre de conexión); sin decirla, la principal
+        #[serde(default)]
+        pantalla: Option<String>,
+    },
     /// Modo desarrollo: que la ventana de Kaze ocupe (o no) toda la pantalla
     PantallaCompleta { activar: bool },
     /// Se ha cambiado entre modo claro y oscuro
@@ -387,7 +441,19 @@ pub enum Orden {
     /// Cambiar la escala de la pantalla (1.0, 1.25, 1.5…)
     CambiarEscala { escala: f64 },
     /// Cambiar la frecuencia de la pantalla (60, 144, 240… Hz)
-    CambiarFrecuencia { hz: i32 },
+    CambiarFrecuencia {
+        hz: i32,
+        #[serde(default)]
+        pantalla: Option<String>,
+    },
+    /// Qué hacer con varias pantallas: ampliar, duplicar o usar solo una
+    ModoPantallas { modo: ModoPantallas },
+    /// Colocar las pantallas en el escritorio (nombre, x, y en píxeles lógicos) y
+    /// decir cuál es la principal
+    ColocarPantallas {
+        posiciones: Vec<(String, i32, i32)>,
+        principal: Option<String>,
+    },
     /// Se han cambiado los ajustes del ratón y el touchpad (están en entrada.json)
     CambiarEntrada { entrada: Entrada },
     /// Bloquear la pantalla ahora (desde el menú inicio, antes de suspender…)

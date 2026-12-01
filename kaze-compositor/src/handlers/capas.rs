@@ -17,19 +17,27 @@ use smithay::{
 
 use crate::Kaze;
 
+/// La capa donde se elige el trozo de una captura de pantalla.
+const CAPA_RECORTE: &str = "kaze-recorte";
+
 impl WlrLayerShellHandler for Kaze {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.capas_state
     }
 
     fn new_layer_surface(&mut self, superficie: SuperficieCapa, salida: Option<WlOutput>, _capa: Layer, nombre: String) {
-        let Some(salida) = salida
-            .as_ref()
-            .and_then(Output::from_resource)
-            .or_else(|| self.space.outputs().next().cloned())
-        else {
-            return;
+        // Sin pedir pantalla: a la principal (la barra, el menú, el escritorio…). El
+        // recorte de capturas sale en la pantalla que se acaba de fotografiar.
+        let pedida = salida.as_ref().and_then(Output::from_resource);
+        let elegida = match &pedida {
+            Some(pedida) => Some(pedida.clone()),
+            None if nombre == CAPA_RECORTE => self.captura_en.clone().filter(|s| self.space.outputs().any(|o| o == s)),
+            None => None,
         };
+        let Some(salida) = elegida.or_else(|| self.principal()) else { return };
+        if pedida.is_none() && nombre != CAPA_RECORTE {
+            self.capas_libres.push(superficie.wl_surface().clone());
+        }
         let mut mapa = layer_map_for_output(&salida);
         if let Err(error) = mapa.map_layer(&LayerSurface::new(superficie, nombre)) {
             eprintln!("Kaze: no se pudo colocar la capa: {error:?}");
@@ -48,6 +56,7 @@ impl WlrLayerShellHandler for Kaze {
         self.pedir_fotograma();
         // Si el menú tenía el teclado, vuelve a la ventana de arriba
         self.devolver_teclado_si_lo_tiene(superficie.wl_surface());
+        self.capas_libres.retain(|s| s != superficie.wl_surface());
 
         for salida in self.space.outputs() {
             let mut mapa = layer_map_for_output(salida);
@@ -143,6 +152,36 @@ impl Kaze {
 }
 
 impl Kaze {
+    /// La barra de tareas, el menú, el escritorio… van en la pantalla principal:
+    /// si esta cambia (se elige otra, se apaga, se desenchufa), se mudan a la nueva.
+    pub fn recolocar_capas(&mut self) {
+        let Some(principal) = self.principal() else { return };
+        self.capas_libres.retain(smithay::utils::IsAlive::alive);
+        let otras: Vec<Output> = self.space.outputs().filter(|s| **s != principal).cloned().collect();
+        let mut mudadas = Vec::new();
+        for salida in &otras {
+            let mut mapa = layer_map_for_output(salida);
+            let suyas: Vec<LayerSurface> =
+                mapa.layers().filter(|c| self.capas_libres.contains(c.wl_surface())).cloned().collect();
+            for capa in suyas {
+                mapa.unmap_layer(&capa);
+                mudadas.push(capa);
+            }
+        }
+        if mudadas.is_empty() {
+            return;
+        }
+        let mut mapa = layer_map_for_output(&principal);
+        for capa in mudadas {
+            if let Err(error) = mapa.map_layer(&capa) {
+                eprintln!("Kaze: no se pudo mudar una capa de pantalla: {error:?}");
+            }
+        }
+        mapa.arrange();
+        drop(mapa);
+        self.pedir_fotograma();
+    }
+
     /// Si `superficie` tiene el teclado, se lo devolvemos a quien lo tenía antes
     /// (la ventana o el escritorio) o, si ya no existe, a la ventana de arriba.
     fn devolver_teclado_si_lo_tiene(&mut self, superficie: &WlSurface) {

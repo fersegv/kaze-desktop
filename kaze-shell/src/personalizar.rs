@@ -96,8 +96,8 @@ struct Interior {
     canal: Canal,
     partes: RefCell<Option<Partes>>,
     info: RefCell<Option<InfoPantalla>>,
-    /// Confirmando una resolución: la anterior y el reloj de la cuenta atrás
-    confirmando: RefCell<Option<(Modo, glib::SourceId)>>,
+    /// Confirmando un cambio de pantalla: la orden que lo deshace y el reloj de la cuenta atrás
+    confirmando: RefCell<Option<(Orden, glib::SourceId)>>,
     quedan: Cell<u32>,
     /// Mientras pintamos lo que nos cuenta el compositor, los interruptores no mandan órdenes
     pintando: Cell<bool>,
@@ -128,6 +128,8 @@ struct Partes {
     /// Los botones de frecuencia (60 Hz, 144 Hz…) y su título; se ocultan si solo hay una
     frecuencias: gtk::Box,
     titulo_frecuencias: gtk::Label,
+    /// Con varias pantallas: el dibujo para colocarlas y elegir qué hacer con ellas
+    monitores: crate::monitores::Monitores,
     nota_raton: gtk::Label,
 }
 
@@ -371,10 +373,27 @@ impl Personalizar {
         nota_escala.set_xalign(0.0);
         nota_escala.set_margin_top(8);
 
+        let (al_elegir, al_colocar, al_cambiar) = (self.clone(), self.clone(), self.clone());
+        let monitores = crate::monitores::Monitores::nuevos(
+            move |_| al_elegir.pintar_info(),
+            move |posiciones, principal| al_colocar.i.canal.enviar(&Orden::ColocarPantallas { posiciones, principal }),
+            move |modo| al_cambiar.elegir_modo_pantallas(modo),
+        );
+        let nota_monitores = gtk::Label::new(Some(
+            "Arrastra las pantallas para ponerlas como las tienes en la mesa: por donde se tocan pasa el ratón.              Pulsa una para cambiar su resolución y su frecuencia. También con Windows+P.",
+        ));
+        nota_monitores.add_css_class("ajustes-nota");
+        nota_monitores.set_wrap(true);
+        nota_monitores.set_xalign(0.0);
+        nota_monitores.set_margin_bottom(4);
+        monitores.caja.prepend(&nota_monitores);
+        monitores.caja.prepend(&subtitulo("Varias pantallas"));
+
         let pagina_pantalla = gtk::Box::new(gtk::Orientation::Vertical, 0);
         pagina_pantalla.add_css_class("ajustes-pagina");
         pagina_pantalla.append(&titulo("Pantalla"));
         pagina_pantalla.append(&confirmar);
+        pagina_pantalla.append(&monitores.caja);
         pagina_pantalla.append(&subtitulo("Escala"));
         pagina_pantalla.append(&fila_escalas);
         pagina_pantalla.append(&nota_escala);
@@ -511,6 +530,7 @@ impl Personalizar {
             escalas,
             frecuencias,
             titulo_frecuencias,
+            monitores,
             nota_raton,
         }
     }
@@ -815,44 +835,79 @@ impl Personalizar {
 
     // ───────────── Pantalla ─────────────
 
+    /// La pantalla sobre la que se está trabajando (la elegida en el dibujo) y sus datos.
+    fn monitor_elegido(&self) -> Option<kaze_ipc::InfoMonitor> {
+        let partes = self.i.partes.borrow();
+        let elegida = partes.as_ref()?.monitores.elegida()?;
+        self.i.info.borrow().as_ref()?.monitores.iter().find(|m| m.nombre == elegida).cloned()
+    }
+
     fn elegir_modo(&self, modo: Modo) {
-        let Some(actual) = self.i.info.borrow().as_ref().map(|i| i.actual) else { return };
+        let elegido = self.monitor_elegido();
+        let pantalla = elegido.as_ref().map(|m| m.nombre.clone());
+        let actual = match &elegido {
+            Some(monitor) => monitor.actual,
+            None => match self.i.info.borrow().as_ref() {
+                Some(info) => info.actual,
+                None => return,
+            },
+        };
         if modo == actual {
             return;
         }
-        // Si ya estábamos confirmando otra, la "anterior" sigue siendo la de antes
-        let anterior = match self.i.confirmando.take() {
+        self.cambiar_con_confirmacion(
+            Orden::CambiarResolucion { modo, pantalla: pantalla.clone() },
+            Orden::CambiarResolucion { modo: actual, pantalla },
+        );
+    }
+
+    /// Ampliar, duplicar o usar solo una pantalla (si no se confirma, se deshace:
+    /// por si la pantalla elegida no se ve).
+    fn elegir_modo_pantallas(&self, modo: kaze_ipc::ModoPantallas) {
+        let Some(actual) = self.i.info.borrow().as_ref().map(|i| i.modo_pantallas.clone()) else { return };
+        if modo == actual {
+            return;
+        }
+        self.cambiar_con_confirmacion(Orden::ModoPantallas { modo }, Orden::ModoPantallas { modo: actual });
+    }
+
+    /// Manda un cambio de pantalla y empieza la cuenta atrás para confirmarlo; si
+    /// se acaba el tiempo, se manda `deshacer`.
+    fn cambiar_con_confirmacion(&self, cambio: Orden, deshacer: Orden) {
+        // Si ya estábamos confirmando otro cambio, se vuelve al punto de partida de aquel
+        let deshacer = match self.i.confirmando.take() {
             Some((anterior, reloj)) => {
                 reloj.remove();
-                anterior
+                if std::mem::discriminant(&anterior) == std::mem::discriminant(&deshacer) { anterior } else { deshacer }
             }
-            None => actual,
+            None => deshacer,
         };
-        self.i.canal.enviar(&Orden::CambiarResolucion { modo });
+        self.i.canal.enviar(&cambio);
         self.i.quedan.set(SEGUNDOS_CONFIRMAR);
         let yo = self.clone();
         let reloj = glib::timeout_add_seconds_local(1, move || {
             let quedan = yo.i.quedan.get().saturating_sub(1);
             yo.i.quedan.set(quedan);
             if quedan == 0 {
-                // Se acabó el tiempo: volvemos a la anterior
-                yo.i.confirmando.take();
-                yo.i.canal.enviar(&Orden::CambiarResolucion { modo: anterior });
+                // Se acabó el tiempo: volvemos a como estaba
+                if let Some((deshacer, _)) = yo.i.confirmando.take() {
+                    yo.i.canal.enviar(&deshacer);
+                }
                 yo.pintar_confirmacion();
                 return glib::ControlFlow::Break;
             }
             yo.pintar_confirmacion();
             glib::ControlFlow::Continue
         });
-        self.i.confirmando.replace(Some((anterior, reloj)));
+        self.i.confirmando.replace(Some((deshacer, reloj)));
         self.pintar_confirmacion();
     }
 
     fn terminar_confirmacion(&self, revertir: bool) {
-        if let Some((anterior, reloj)) = self.i.confirmando.take() {
+        if let Some((deshacer, reloj)) = self.i.confirmando.take() {
             reloj.remove();
             if revertir {
-                self.i.canal.enviar(&Orden::CambiarResolucion { modo: anterior });
+                self.i.canal.enviar(&deshacer);
             }
         }
         self.pintar_confirmacion();
@@ -865,7 +920,7 @@ impl Personalizar {
         partes.confirmar.set_reveal_child(confirmando);
         if confirmando {
             partes.texto_confirmar.set_text(&format!(
-                "¿Mantener esta resolución? Se volverá a la anterior en {} s.",
+                "¿Se ve bien? Si no confirmas, en {} s vuelve a como estaba.",
                 self.i.quedan.get()
             ));
         }
@@ -911,15 +966,22 @@ impl Personalizar {
             }
         }
 
+        // Varias pantallas: el dibujo, y a partir de aquí todo es de la elegida en él
+        partes.monitores.pintar(&info.monitores, &info.modo_pantallas);
+        let elegido = partes.monitores.elegida().and_then(|n| info.monitores.iter().find(|m| m.nombre == n).cloned());
+        let pantalla = elegido.as_ref().map(|m| m.nombre.clone());
+        let (actual, modos, frecuencia, frecuencias) = match &elegido {
+            Some(m) => (m.actual, m.modos.clone(), m.frecuencia, m.frecuencias.clone()),
+            None => (info.actual, info.modos.clone(), info.frecuencia, info.frecuencias.clone()),
+        };
+
         // Resoluciones
-        partes
-            .resolucion
-            .set_text(&format!("{} × {}", info.actual.ancho, info.actual.alto));
+        partes.resolucion.set_text(&format!("{} × {}", actual.ancho, actual.alto));
         while let Some(fila) = partes.modos.first_child() {
             partes.modos.remove(&fila);
         }
-        let recomendada = info.modos.first().copied();
-        for modo in &info.modos {
+        let recomendada = modos.first().copied();
+        for modo in &modos {
             let caja = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             let texto = gtk::Label::new(Some(&format!("{} × {}", modo.ancho, modo.alto)));
             caja.append(&texto);
@@ -931,7 +993,7 @@ impl Personalizar {
             let hueco = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             hueco.set_hexpand(true);
             caja.append(&hueco);
-            if *modo == info.actual {
+            if *modo == actual {
                 texto.add_css_class("modo-elegido");
                 let check = gtk::Label::new(Some("✓"));
                 check.add_css_class("modo-elegido");
@@ -946,17 +1008,17 @@ impl Personalizar {
         while let Some(boton) = partes.frecuencias.first_child() {
             partes.frecuencias.remove(&boton);
         }
-        let varias = info.frecuencias.len() > 1;
+        let varias = frecuencias.len() > 1;
         partes.frecuencias.set_visible(varias);
         partes.titulo_frecuencias.set_visible(varias);
-        for hz in info.frecuencias.iter().copied().filter(|_| varias) {
+        for hz in frecuencias.iter().copied().filter(|_| varias) {
             let boton = gtk::Button::with_label(&format!("{hz} Hz"));
             boton.add_css_class("ajustes-opcion");
-            if hz == info.frecuencia {
+            if hz == frecuencia {
                 boton.add_css_class("elegida");
             }
-            let canal = self.i.canal.clone();
-            boton.connect_clicked(move |_| canal.enviar(&Orden::CambiarFrecuencia { hz }));
+            let (canal, pantalla) = (self.i.canal.clone(), pantalla.clone());
+            boton.connect_clicked(move |_| canal.enviar(&Orden::CambiarFrecuencia { hz, pantalla: pantalla.clone() }));
             partes.frecuencias.append(&boton);
         }
 
@@ -1058,6 +1120,12 @@ fn pagina_ventanas() -> gtk::Box {
         |a, v| a.ventanas.titulo_centrado = v,
     ));
     pagina.append(&subtitulo("Efectos"));
+    pagina.append(&fila_interruptor_apariencia(
+        "Marcar la ventana activa",
+        "Una raya fina de tu color de énfasis encima de la ventana que estás usando.",
+        |a| a.ventanas.raya_activa,
+        |a, v| a.ventanas.raya_activa = v,
+    ));
     pagina.append(&fila_interruptor_apariencia(
         "Sombras",
         "Una sombra suave alrededor de las ventanas, para distinguirlas mejor.",

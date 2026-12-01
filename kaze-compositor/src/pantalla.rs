@@ -35,6 +35,8 @@ pub struct Pantalla {
     pub modos: Vec<Modo>,
     /// La ventana de desarrollo está a pantalla completa
     pub completa: bool,
+    /// La pantalla principal (su nombre de conexión): la de la barra de tareas
+    pub principal: Option<String>,
 }
 
 impl Kaze {
@@ -71,8 +73,18 @@ impl Kaze {
         self.pantalla.modos = modos;
     }
 
+    /// La pantalla principal: la de la barra de tareas, el menú y las ventanas nuevas.
+    pub fn principal(&self) -> Option<smithay::output::Output> {
+        self.pantalla
+            .principal
+            .as_ref()
+            .and_then(|nombre| self.space.outputs().find(|s| &s.name() == nombre))
+            .or_else(|| self.space.outputs().next())
+            .cloned()
+    }
+
     fn modo_actual(&self) -> Option<Modo> {
-        let salida = self.space.outputs().next()?;
+        let salida = self.principal()?;
         let tamano = salida.current_mode()?.size;
         Some(Modo {
             ancho: tamano.w,
@@ -82,17 +94,15 @@ impl Kaze {
 
     /// Lo que la shell necesita saber de la pantalla y el fondo.
     pub fn info_pantalla(&self) -> InfoPantalla {
-        let escala = self
-            .space
-            .outputs()
-            .next()
-            .map(|s| s.current_scale().fractional_scale())
-            .unwrap_or(1.0);
+        let escala = self.principal().map(|s| s.current_scale().fractional_scale()).unwrap_or(1.0);
         let (frecuencia, frecuencias) = crate::sesion::frecuencias(self);
+        let (monitores, modo_pantallas) = crate::sesion::monitores(self);
         InfoPantalla {
             escala,
             frecuencia,
             frecuencias,
+            monitores,
+            modo_pantallas,
             actual: self.modo_actual().unwrap_or(Modo { ancho: 0, alto: 0 }),
             modos: self.pantalla.modos.clone(),
             fondo: self.fondos.eleccion.clone(),
@@ -104,7 +114,7 @@ impl Kaze {
     /// La pantalla tiene otro tamaño: se ajusta todo (barras, iconos, ventanas…).
     pub fn pantalla_cambia(&mut self, tamano: Size<i32, Physical>) {
         self.pedir_fotograma();
-        let Some(salida) = self.space.outputs().next().cloned() else { return };
+        let Some(salida) = self.principal() else { return };
         if tamano.w <= 0 || tamano.h <= 0 {
             return;
         }
@@ -125,13 +135,13 @@ impl Kaze {
         self.meter_ventanas_en_pantalla();
     }
 
-    pub fn cambiar_resolucion(&mut self, modo: Modo) {
+    pub fn cambiar_resolucion(&mut self, modo: Modo, pantalla: Option<String>) {
         if modo.ancho < 640 || modo.alto < 480 {
             return;
         }
         // En la sesión real se cambia el modo de la pantalla de verdad
         if self.sesion.is_some() {
-            crate::sesion::cambiar_modo(self, modo);
+            crate::sesion::cambiar_modo(self, pantalla.as_deref(), modo, None);
             return;
         }
         if self.pantalla.completa {
@@ -175,14 +185,21 @@ impl Kaze {
         self.pedir_fotograma();
     }
 
-    /// Cambia la frecuencia del monitor principal y la recuerda (0: la más alta).
-    pub fn cambiar_frecuencia(&mut self, hz: i32) {
-        if !(0..=1000).contains(&hz) {
+    /// Cambia la frecuencia de un monitor (sin nombre, el principal) y la recuerda.
+    pub fn cambiar_frecuencia(&mut self, hz: i32, pantalla: Option<String>) {
+        if !(1..=1000).contains(&hz) {
             return;
         }
-        guardar(AjustesPantalla { hz, ..guardados() });
-        if let Some(modo) = self.modo_actual() {
-            crate::sesion::cambiar_modo(self, modo);
+        let (monitores, _) = crate::sesion::monitores(self);
+        let actual = monitores
+            .iter()
+            .find(|m| match &pantalla {
+                Some(nombre) => &m.nombre == nombre,
+                None => m.principal,
+            })
+            .map(|m| m.actual);
+        if let Some(modo) = actual {
+            crate::sesion::cambiar_modo(self, pantalla.as_deref(), modo, Some(hz));
         }
     }
 

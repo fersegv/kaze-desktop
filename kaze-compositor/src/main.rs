@@ -15,6 +15,7 @@ mod captura;
 mod cierre;
 mod cursor;
 mod decoracion;
+mod disposicion;
 mod energia;
 mod foco;
 mod fondo;

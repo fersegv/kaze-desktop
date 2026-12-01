@@ -143,9 +143,9 @@ impl Kaze {
 
     /// Con la pantalla bloqueada, lo único que hay debajo del ratón es la capa de bloqueo.
     pub fn superficie_bloqueo_en(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let salida = self.space.outputs().next()?;
-        let pantalla = self.space.output_geometry(salida)?;
-        let mapa = layer_map_for_output(salida);
+        let salida = self.salida_en(pos)?;
+        let pantalla = self.space.output_geometry(&salida)?;
+        let mapa = layer_map_for_output(&salida);
         let local = pos - pantalla.loc.to_f64();
         let capa = mapa.layers().find(|c| c.namespace() == CAPA_BLOQUEO)?;
         let geometria = mapa.layer_geometry(capa)?;

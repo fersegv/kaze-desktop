@@ -302,6 +302,7 @@ kaze-compositor/src/
 ├── atajos.rs      → atajos de teclado y colocar ventanas (maximizar, media pantalla, mostrar escritorio)
 ├── selector.rs    → el selector de Alt+Tab: icono, título y miniatura de cada ventana (también las minimizadas)
 ├── memoria.rs     → cada app se abre donde la dejaste, y ninguna ventana se queda fuera de la pantalla
+├── disposicion.rs → varias pantallas: cuáles se usan (ampliar, duplicar, solo una), dónde va cada una y cuál es la principal
 ├── fondo.rs       → el fondo de pantalla: imagen o color, fundido al cambiar y se guarda en ~/.config/kaze/fondo.json
 ├── pantalla.rs    → resoluciones, escala (100 %, 125 %…) y pantalla completa
 ├── render.rs      → qué se pinta en cada pantalla y cuándo (solo cuando algo cambia)
@@ -331,6 +332,7 @@ kaze-shell/src/
 ├── ventanas.rs        → qué ventana es de qué app (iconos, y traer al frente la que ya está abierta)
 ├── iconos_apps.rs     → el icono de cada app, esté en el tema que esté
 ├── cuenta.rs          → Configuración → Tu cuenta: nombre, foto y contraseña o PIN (la cambia `sistema/usr/libexec/kaze-clave`)
+├── monitores.rs       → Configuración → Pantalla con varias pantallas: el dibujo donde se colocan arrastrándolas
 ├── grafica.rs         → Configuración → Gráfica: qué tarjeta hay, con qué driver va, cómo rinde, y los drivers de NVIDIA (los instala `sistema/usr/libexec/kaze-grafica`)
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
 ├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas, ventanas, widgets, notificaciones y bloqueo

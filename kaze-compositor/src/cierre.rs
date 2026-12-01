@@ -45,6 +45,8 @@ pub struct Cierre {
     /// Centro de la ventana: se encoge hacia aquí
     centro: Point<i32, Physical>,
     inicio: Instant,
+    /// La pantalla donde estaba (la foto se pinta solo en ella)
+    pub salida: Option<smithay::output::Output>,
 }
 
 impl Cierre {
@@ -91,6 +93,7 @@ impl Cierre {
             posicion: esquina.to_physical_precise_round::<f64, i32>(escala).to_f64(),
             centro: centro.to_physical_precise_round(escala),
             inicio: Instant::now(),
+            salida: None,
         })
     }
 
@@ -137,18 +140,19 @@ impl Kaze {
         let Some(posicion) = self.space.element_location(&ventana) else {
             return;
         };
-        let escala = self
-            .space
-            .outputs()
-            .next()
-            .map(|salida| salida.current_scale().fractional_scale())
-            .unwrap_or(1.0);
+        // En la pantalla donde está (su centro), con la posición contada desde ella
+        let centro = posicion + Point::from((ventana.geometry().size.w / 2, ventana.geometry().size.h / 2));
+        let salida = self.salida_en(centro.to_f64());
+        let origen = salida.as_ref().and_then(|s| self.space.output_geometry(s)).map(|z| z.loc).unwrap_or_default();
+        let posicion = posicion - origen;
+        let escala = salida.as_ref().map(|s| s.current_scale().fractional_scale()).unwrap_or(1.0);
         // La foto se hace con la GPU (en una ventana o en la sesión real)
         let foto = {
             let Some(renderer) = self.renderer() else { return };
             Cierre::foto(renderer, &ventana, posicion, escala)
         };
-        if let Some(cierre) = foto {
+        if let Some(mut cierre) = foto {
+            cierre.salida = salida;
             self.cierres.push(cierre);
         }
     }

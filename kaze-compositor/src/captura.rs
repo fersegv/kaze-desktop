@@ -60,9 +60,17 @@ impl Kaze {
         None
     }
 
-    /// Foto de la pantalla principal tal como se ve (sin el puntero): RGBA, ancho, alto.
-    fn foto_pantalla(&mut self) -> Option<(Vec<u8>, i32, i32)> {
-        let salida = self.space.outputs().next()?.clone();
+    /// La pantalla que se captura: donde está el ratón.
+    fn salida_captura(&self) -> Option<smithay::output::Output> {
+        match self.seat.get_pointer().map(|p| p.current_location()) {
+            Some(raton) => self.salida_en(raton),
+            None => self.principal(),
+        }
+    }
+
+    /// Foto de una pantalla tal como se ve (sin el puntero): RGBA, ancho, alto.
+    fn foto_pantalla(&mut self, salida: &smithay::output::Output) -> Option<(Vec<u8>, i32, i32)> {
+        let salida = salida.clone();
         let modo = salida.current_mode()?;
         let escala = salida.current_scale().fractional_scale();
         let (ancho, alto) = (modo.size.w, modo.size.h);
@@ -93,7 +101,9 @@ impl Kaze {
         }
         // Que se vea todo tal cual (sin el selector de Alt+Tab a medias)
         self.atajos.selector = None;
-        let Some((bytes, ancho, alto)) = self.foto_pantalla() else {
+        let Some(salida) = self.salida_captura() else { return };
+        self.captura_en = Some(salida.clone());
+        let Some((bytes, ancho, alto)) = self.foto_pantalla(&salida) else {
             eprintln!("Kaze: no se pudo hacer la captura de pantalla");
             return;
         };
@@ -103,7 +113,7 @@ impl Kaze {
             eprintln!("Kaze: no se pudo guardar la captura: {error}");
             return;
         }
-        let escala = self.space.outputs().next().map(|s| s.current_scale().fractional_scale()).unwrap_or(1.0);
+        let escala = salida.current_scale().fractional_scale();
         let evento = Evento::Captura {
             ruta: ruta.to_string_lossy().into_owned(),
             modo,
@@ -114,14 +124,14 @@ impl Kaze {
         self.enviar_evento(&evento);
     }
 
-    /// Dónde está cada ventana visible en la pantalla principal (con su barra de
+    /// Dónde está cada ventana visible en la pantalla capturada (con su barra de
     /// título, si se la pone Kaze), de la de arriba a la de abajo.
     fn zonas_ventanas(&self) -> Vec<Zona> {
         self.space.elements().rev().filter(|v| !v.es_suelta()).filter_map(|v| self.zona_ventana(v)).collect()
     }
 
     fn zona_ventana(&self, ventana: &smithay::desktop::Window) -> Option<Zona> {
-        let pantalla = self.space.output_geometry(self.space.outputs().next()?)?;
+        let pantalla = self.space.output_geometry(self.captura_en.as_ref()?)?;
         let posicion = self.space.element_location(ventana)?;
         let tamano = ventana.geometry().size;
         let barra = self.alto_barra(ventana);

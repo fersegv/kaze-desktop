@@ -698,8 +698,8 @@ fn pintar_barra(fuente: Option<&fontdue::Font>, clave: &Clave, alto: i32) -> Vec
     lienzo.rectangulo(0.0, 0.0, ancho, alto_f, radio, 0.0, fondo);
     // Una línea finísima abajo, para separar la barra del contenido
     lienzo.rectangulo(0.0, alto_f - s, ancho, s, 0.0, 0.0, con_alfa(texto, 0.06));
-    // La ventana activa lleva una rayita del color de énfasis arriba
-    if clave.activa {
+    // La ventana activa puede llevar una rayita del color de énfasis arriba
+    if clave.activa && clave.opciones.raya_activa {
         let (r, g, b) = clave.acento.rgb(clave.tema);
         let acento = rgb(r, g, b);
         lienzo.rectangulo(radio, 0.0, ancho - 2.0 * radio, 2.0 * s, 0.0, 0.0, con_alfa(acento, 0.9));

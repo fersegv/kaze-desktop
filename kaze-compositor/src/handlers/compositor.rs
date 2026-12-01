@@ -1,15 +1,21 @@
 use crate::{Kaze, grabs::resize_grab, state::ClientState};
 use smithay::{
     backend::renderer::utils::on_commit_buffer_handler,
-    reexports::wayland_server::{
-        Client,
-        protocol::{wl_buffer, wl_surface::WlSurface},
+    reexports::{
+        calloop::Interest,
+        wayland_server::{
+            Client, Resource,
+            protocol::{wl_buffer, wl_surface::WlSurface},
+        },
     },
     wayland::{
         buffer::BufferHandler,
         compositor::{
-            CompositorClientState, CompositorHandler, CompositorState, get_parent, is_sync_subsurface,
+            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
+            add_blocker, add_pre_commit_hook, get_parent, is_sync_subsurface, with_states,
         },
+        dmabuf::get_dmabuf,
+        drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState},
         shm::{ShmHandler, ShmState},
     },
 };
@@ -27,6 +33,52 @@ impl CompositorHandler for Kaze {
             return &xwayland.compositor_state;
         }
         &client.get_data::<ClientState>().unwrap().compositor_state
+    }
+
+    /// Las apps que pintan con la gráfica mandan su imagen antes de que la gráfica
+    /// haya terminado de dibujarla. Cada imagen nueva se retiene hasta que está
+    /// acabada; si no, se verían trozos a medias o de fotogramas viejos (parpadeos).
+    /// Con los drivers de NVIDIA la app avisa de cuándo acaba con una señal propia
+    /// (sincronización explícita); con los demás va en la propia imagen.
+    fn new_surface(&mut self, surface: &WlSurface) {
+        add_pre_commit_hook::<Self, _>(surface, |kaze, _dh, surface| {
+            let mut senal = None;
+            let imagen = with_states(surface, |datos| {
+                senal.clone_from(&datos.cached_state.get::<DrmSyncobjCachedState>().pending().acquire_point);
+                datos.cached_state.get::<SurfaceAttributes>().pending().buffer.as_ref().and_then(|asignada| {
+                    match asignada {
+                        BufferAssignment::NewBuffer(buffer) => get_dmabuf(buffer).cloned().ok(),
+                        _ => None,
+                    }
+                })
+            });
+            let Some(imagen) = imagen else { return };
+            let Some(cliente) = surface.client() else { return };
+            if let Some(senal) = senal
+                && let Ok((bloqueo, fuente)) = senal.generate_blocker()
+            {
+                let cliente = cliente.clone();
+                let puesto = kaze.handle.insert_source(fuente, move |_, _, kaze| {
+                    let dh = kaze.display_handle.clone();
+                    kaze.client_compositor_state(&cliente).blocker_cleared(kaze, &dh);
+                    Ok(())
+                });
+                if puesto.is_ok() {
+                    add_blocker(surface, bloqueo);
+                    return;
+                }
+            }
+            if let Ok((bloqueo, fuente)) = imagen.generate_blocker(Interest::READ) {
+                let puesto = kaze.handle.insert_source(fuente, move |_, _, kaze| {
+                    let dh = kaze.display_handle.clone();
+                    kaze.client_compositor_state(&cliente).blocker_cleared(kaze, &dh);
+                    Ok(())
+                });
+                if puesto.is_ok() {
+                    add_blocker(surface, bloqueo);
+                }
+            }
+        });
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -51,6 +103,12 @@ impl CompositorHandler for Kaze {
         self.commit_capa(surface);
         // Algo ha cambiado en pantalla: hay que pintar
         self.pedir_fotograma();
+    }
+}
+
+impl DrmSyncobjHandler for Kaze {
+    fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
+        self.sincronia.as_mut()
     }
 }
 

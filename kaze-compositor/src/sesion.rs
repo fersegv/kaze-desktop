@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use kaze_ipc::{Entrada, Modo};
+use kaze_ipc::{Entrada, InfoMonitor, Modo, ModoPantallas};
 use smithay::{
     backend::{
         allocator::{
@@ -46,17 +46,18 @@ use smithay::{
             EventLoop, RegistrationToken,
             timer::{TimeoutAction, Timer},
         },
-        drm::control::{ModeFlags, ModeTypeFlags, connector, crtc},
+        drm::control::{Mode as ModoDrm, ModeFlags, ModeTypeFlags, connector, crtc},
         input::{AccelProfile, DeviceCapability, Libinput},
         rustix::fs::OFlags,
         wayland_server::backend::GlobalId,
     },
-    utils::DeviceFd,
+    utils::{DeviceFd, Logical, Point, Rectangle, Size},
 };
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
 use crate::{
     Kaze,
+    disposicion::{self, Conectada, Disposicion},
     render::{KAZE_FONDO, KazeElemento},
 };
 
@@ -106,8 +107,11 @@ pub struct Sesion {
     apagadas: bool,
     /// La tapa del portátil está cerrada
     tapa_cerrada: bool,
-    /// La pantalla del portátil, apagada por tener la tapa cerrada y otro monitor
-    interna: Option<(connector::Info, crtc::Handle)>,
+    /// Todas las pantallas enchufadas, se estén usando o no
+    conectadas: Vec<(connector::Info, crtc::Handle)>,
+    /// La combinación de pantallas de ahora y lo elegido para ella
+    clave: String,
+    disposicion: Disposicion,
 }
 
 impl Sesion {
@@ -196,7 +200,9 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         seguro,
         apagadas: false,
         tapa_cerrada: tapa_cerrada_ahora(),
-        interna: None,
+        conectadas: Vec::new(),
+        clave: String::new(),
+        disposicion: Disposicion::default(),
     });
 
     // Las apps pueden pintar en la GPU y Kaze sabe leer sus imágenes
@@ -207,6 +213,15 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
     // (pintando por software no aporta nada y en algunas máquinas virtuales da problemas)
     if !seguro {
         kaze.iniciar_dmabuf();
+        // Sincronización explícita, si la tarjeta sabe (con NVIDIA es imprescindible)
+        let tarjeta = kaze.sesion.as_ref().map(|s| s.gestor.device().device_fd().clone());
+        if let Some(tarjeta) = tarjeta
+            && smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&tarjeta)
+        {
+            let dh = kaze.display_handle.clone();
+            kaze.sincronia = Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<Kaze>(&dh, tarjeta));
+            println!("Kaze: sincronización explícita con las apps activada");
+        }
     }
 
     let manejador = event_loop.handle();
@@ -237,10 +252,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
                 }
             }
             InputEvent::SwitchToggle { event } if SwitchToggleEvent::switch(event) == Some(Switch::Lid) => {
-                if let Some(s) = kaze.sesion.as_mut() {
-                    s.tapa_cerrada = SwitchToggleEvent::state(event) == SwitchState::On;
-                }
-                ajustar_interna(kaze);
+                tapa(kaze, SwitchToggleEvent::state(event) == SwitchState::On);
             }
             _ => {}
         }
@@ -286,7 +298,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
     })?;
 
     escanear(kaze);
-    let Some(zona) = kaze.space.outputs().next().and_then(|s| kaze.space.output_geometry(s)) else {
+    let Some(zona) = kaze.principal().and_then(|s| kaze.space.output_geometry(&s)) else {
         return Err("no hay ningún monitor conectado".into());
     };
     // El puntero empieza en el centro de la pantalla principal
@@ -332,7 +344,7 @@ fn crear_renderer(gbm: &GbmDevice<DrmDeviceFd>) -> Result<GlesRenderer, Box<dyn 
     }
 }
 
-/// Mira qué monitores hay y enciende o apaga los que hayan cambiado.
+/// Mira qué monitores hay enchufados y, si algo ha cambiado, lo reorganiza todo.
 fn escanear(kaze: &mut Kaze) {
     let Some(s) = kaze.sesion.as_mut() else { return };
     let eventos = match s.escaner.scan_connectors(s.gestor.device()) {
@@ -346,14 +358,15 @@ fn escanear(kaze: &mut Kaze) {
     for evento in eventos {
         match evento {
             DrmScanEvent::Connected { connector, crtc: Some(crtc) } => {
-                conectar(kaze, connector, crtc);
+                if let Some(s) = kaze.sesion.as_mut() {
+                    s.conectadas.retain(|(_, c)| *c != crtc);
+                    s.conectadas.push((connector, crtc));
+                }
                 cambios = true;
             }
             DrmScanEvent::Disconnected { crtc: Some(crtc), .. } => {
-                if let Some(s) = kaze.sesion.as_mut()
-                    && s.interna.as_ref().is_some_and(|(_, c)| *c == crtc)
-                {
-                    s.interna = None;
+                if let Some(s) = kaze.sesion.as_mut() {
+                    s.conectadas.retain(|(_, c)| *c != crtc);
                 }
                 desconectar(kaze, crtc);
                 cambios = true;
@@ -362,17 +375,18 @@ fn escanear(kaze: &mut Kaze) {
         }
     }
     if cambios {
-        colocar_salidas(kaze);
-        kaze.meter_ventanas_en_pantalla();
-        kaze.actualizar_modos();
-        kaze.pedir_fotograma();
-        ajustar_interna(kaze);
+        ajustar_pantallas(kaze);
     }
 }
 
 /// ¿Es la pantalla del propio portátil?
 fn es_interna(conector: &connector::Info) -> bool {
     matches!(conector.interface(), connector::Interface::EmbeddedDisplayPort | connector::Interface::LVDS | connector::Interface::DSI)
+}
+
+/// El nombre de una conexión: "eDP-1", "HDMI-A-1"…
+fn nombre_de(conector: &connector::Info) -> String {
+    format!("{}-{}", conector.interface().as_str(), conector.interface_id())
 }
 
 /// Lo que dice el sistema de la tapa del portátil (al arrancar, antes de que avise el teclado).
@@ -384,29 +398,115 @@ fn tapa_cerrada_ahora() -> bool {
         .any(|estado| estado.contains("closed"))
 }
 
-/// Con la tapa cerrada y otro monitor enchufado, la pantalla del portátil se apaga
-/// (si no, el escritorio seguiría ahí dentro: el ratón y las ventanas se irían a
-/// una pantalla que no ves). Al abrir la tapa, o al quedarte sin monitor, vuelve.
-fn ajustar_interna(kaze: &mut Kaze) {
+/// El modo con el que un monitor se enciende si no se ha elegido otro: su
+/// resolución preferida, a la frecuencia más alta que admita con ella (muchos
+/// monitores de 144/240 Hz dicen que su modo "preferido" es el de 60 Hz).
+fn modo_preferido(conector: &connector::Info) -> Option<ModoDrm> {
+    let preferido = conector
+        .modes()
+        .iter()
+        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+        .or_else(|| conector.modes().first())
+        .copied()?;
+    mejor_modo(conector, preferido.size(), crate::pantalla::frecuencia_guardada()).or(Some(preferido))
+}
+
+/// El modo que le toca a un monitor: el elegido para él, si lo sigue admitiendo.
+fn modo_elegido(conector: &connector::Info, disposicion: &Disposicion) -> Option<ModoDrm> {
+    disposicion
+        .modos
+        .get(&nombre_de(conector))
+        .and_then(|&(ancho, alto, hz)| mejor_modo(conector, (ancho as u16, alto as u16), hz))
+        .or_else(|| modo_preferido(conector))
+}
+
+/// Para duplicar: la resolución más grande que admiten todas las pantallas.
+fn resolucion_comun(conectores: &[&connector::Info]) -> Option<(u16, u16)> {
+    let (primero, resto) = conectores.split_first()?;
+    primero
+        .modes()
+        .iter()
+        .map(|m| m.size())
+        .filter(|tamano| resto.iter().all(|c| c.modes().iter().any(|m| m.size() == *tamano)))
+        .max_by_key(|(ancho, alto)| *ancho as u32 * *alto as u32)
+}
+
+/// Deja las pantallas como toca: enciende y apaga las que diga el modo elegido
+/// (ampliar, duplicar, solo una) y la tapa del portátil, pone a cada una su
+/// resolución, las coloca en el escritorio y decide cuál es la principal. Se
+/// llama cada vez que cambia algo: un monitor que se enchufa, la tapa, un ajuste.
+pub fn ajustar_pantallas(kaze: &mut Kaze) {
     let Some(s) = kaze.sesion.as_mut() else { return };
-    let externas = s.pantallas.iter().filter(|p| !es_interna(&p.conector)).count();
-    if s.tapa_cerrada && externas > 0 {
-        let Some(pantalla) = s.pantallas.iter().find(|p| es_interna(&p.conector)) else { return };
-        let (conector, crtc) = (pantalla.conector.clone(), pantalla.crtc);
-        if let Err(error) = pantalla.drm.with_compositor(|c| c.clear()) {
-            eprintln!("Kaze: no se pudo apagar la pantalla del portátil: {error:?}");
+    let conectadas: Vec<Conectada> = s
+        .conectadas
+        .iter()
+        .map(|(c, _)| Conectada { nombre: nombre_de(c), interna: es_interna(c) })
+        .collect();
+    let clave = disposicion::clave(&conectadas);
+    if clave != s.clave {
+        s.disposicion = disposicion::cargar(&clave);
+        s.clave = clave;
+    }
+    let deseadas = disposicion::encendidas(&conectadas, &s.disposicion.modo, s.tapa_cerrada);
+    let duplicar = s.disposicion.modo == ModoPantallas::Duplicar && deseadas.len() > 1;
+
+    // Primero se encienden las que faltan…
+    let faltan: Vec<(connector::Info, crtc::Handle)> = s
+        .conectadas
+        .iter()
+        .filter(|(c, crtc)| deseadas.contains(&nombre_de(c)) && !s.pantallas.iter().any(|p| p.crtc == *crtc))
+        .cloned()
+        .collect();
+    for (conector, crtc) in faltan {
+        conectar(kaze, conector, crtc);
+    }
+
+    // …se decide la principal y se lleva a ella la barra de tareas y compañía…
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let encendidas: Vec<Conectada> = s
+        .pantallas
+        .iter()
+        .map(|p| Conectada { nombre: nombre_de(&p.conector), interna: es_interna(&p.conector) })
+        .filter(|c| deseadas.contains(&c.nombre))
+        .collect();
+    kaze.pantalla.principal = disposicion::principal(&encendidas, s.disposicion.principal.as_deref());
+    kaze.recolocar_capas();
+
+    // …y después se apagan las que sobran
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let sobran: Vec<crtc::Handle> =
+        s.pantallas.iter().filter(|p| !deseadas.contains(&nombre_de(&p.conector))).map(|p| p.crtc).collect();
+    for crtc in sobran {
+        if let Some(pantalla) = kaze.sesion.as_ref().and_then(|s| s.pantallas.iter().find(|p| p.crtc == crtc))
+            && let Err(error) = pantalla.drm.with_compositor(|c| c.clear())
+        {
+            eprintln!("Kaze: no se pudo apagar {}: {error:?}", pantalla.salida.name());
         }
         desconectar(kaze, crtc);
-        if let Some(s) = kaze.sesion.as_mut() {
-            s.interna = Some((conector, crtc));
-        }
-        println!("Kaze: tapa cerrada, la pantalla del portátil se apaga");
-    } else if let Some((conector, crtc)) = s.interna.take() {
-        conectar(kaze, conector, crtc);
-        println!("Kaze: la pantalla del portátil vuelve a encenderse");
-    } else {
-        return;
     }
+
+    // A cada una, su resolución
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let comun = duplicar
+        .then(|| resolucion_comun(&s.pantallas.iter().map(|p| &p.conector).collect::<Vec<_>>()))
+        .flatten();
+    for i in 0..s.pantallas.len() {
+        let conector = s.pantallas[i].conector.clone();
+        let nuevo = match comun {
+            Some(tamano) => mejor_modo(&conector, tamano, 0),
+            None => modo_elegido(&conector, &s.disposicion),
+        };
+        let Some(nuevo) = nuevo else { continue };
+        if s.pantallas[i].salida.current_mode() == Some(ModoSalida::from(nuevo)) {
+            continue;
+        }
+        let pantalla = &mut s.pantallas[i];
+        match pantalla.drm.use_mode::<_, KazeElemento>(nuevo, &mut s.renderer, &DrmOutputRenderElements::default()) {
+            Ok(()) => pantalla.salida.change_current_state(Some(ModoSalida::from(nuevo)), None, None, None),
+            Err(error) => eprintln!("Kaze: no se pudo cambiar la resolución de {}: {error:?}", pantalla.salida.name()),
+        }
+    }
+
     colocar_salidas(kaze);
     kaze.meter_ventanas_en_pantalla();
     kaze.actualizar_modos();
@@ -414,22 +514,11 @@ fn ajustar_interna(kaze: &mut Kaze) {
     kaze.pedir_fotograma();
 }
 
-/// Un monitor nuevo: lo encendemos con su resolución preferida y a la frecuencia
-/// más alta que admita con ella (muchos monitores de 144/240 Hz dicen que su modo
-/// "preferido" es el de 60 Hz).
+/// Enciende un monitor, con la resolución elegida para él (o la suya preferida).
 fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
     let Some(s) = kaze.sesion.as_mut() else { return };
-    let Some(preferido) = conector
-        .modes()
-        .iter()
-        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
-        .or_else(|| conector.modes().first())
-        .copied()
-    else {
-        return;
-    };
-    let modo = mejor_modo(&conector, preferido.size(), crate::pantalla::frecuencia_guardada()).unwrap_or(preferido);
-    let nombre = format!("{}-{}", conector.interface().as_str(), conector.interface_id());
+    let Some(modo) = modo_elegido(&conector, &s.disposicion) else { return };
+    let nombre = nombre_de(&conector);
     let (ancho_mm, alto_mm) = conector.size().unwrap_or((0, 0));
     let salida = Output::new(
         nombre.clone(),
@@ -502,43 +591,79 @@ fn desconectar(kaze: &mut Kaze, crtc: crtc::Handle) {
     println!("🖥  Monitor desconectado: {}", pantalla.salida.name());
 }
 
-/// Coloca los monitores uno al lado de otro, de izquierda a derecha.
+/// Pone cada monitor en su sitio del escritorio: donde se haya elegido o, si no,
+/// uno al lado de otro con el del portátil a la izquierda. Duplicando, todos
+/// enseñan lo mismo.
 pub fn colocar_salidas(kaze: &mut Kaze) {
     let Some(s) = kaze.sesion.as_ref() else { return };
-    let salidas: Vec<Output> = s.pantallas.iter().map(|p| p.salida.clone()).collect();
-    let mut x = 0;
-    for salida in salidas {
-        let Some(modo) = salida.current_mode() else { continue };
-        let escala = salida.current_scale().fractional_scale();
-        let ancho = (modo.size.w as f64 / escala).round() as i32;
-        salida.change_current_state(None, None, None, Some((x, 0).into()));
-        kaze.space.map_output(&salida, (x, 0));
-        smithay::desktop::layer_map_for_output(&salida).arrange();
-        x += ancho;
+    let duplicar = s.disposicion.modo == ModoPantallas::Duplicar;
+    let pantallas: Vec<(Conectada, Size<i32, Logical>, Output)> = s
+        .pantallas
+        .iter()
+        .filter_map(|p| {
+            let modo = p.salida.current_mode()?;
+            let escala = p.salida.current_scale().fractional_scale();
+            let tamano = modo.size.to_f64().to_logical(escala).to_i32_round();
+            Some((Conectada { nombre: nombre_de(&p.conector), interna: es_interna(&p.conector) }, tamano, p.salida.clone()))
+        })
+        .collect();
+    let tamanos: Vec<(Conectada, Size<i32, Logical>)> = pantallas.iter().map(|(c, t, _)| (c.clone(), *t)).collect();
+    let sitios = disposicion::colocar(&tamanos, &s.disposicion.posiciones);
+    for (conectada, _, salida) in &pantallas {
+        let donde = if duplicar {
+            Point::from((0, 0))
+        } else {
+            sitios.iter().find(|(nombre, _)| nombre == &conectada.nombre).map(|(_, p)| *p).unwrap_or_default()
+        };
+        salida.change_current_state(None, None, None, Some(donde));
+        kaze.space.map_output(salida, donde);
+        smithay::desktop::layer_map_for_output(salida).arrange();
     }
+}
+
+/// La pantalla (encendida) con ese nombre; sin nombre, la principal.
+fn indice_de(kaze: &Kaze, nombre: Option<&str>) -> Option<usize> {
+    let s = kaze.sesion.as_ref()?;
+    let buscada = nombre.map(str::to_string).or_else(|| kaze.pantalla.principal.clone());
+    match buscada {
+        Some(buscada) => s.pantallas.iter().position(|p| nombre_de(&p.conector) == buscada),
+        None => (!s.pantallas.is_empty()).then_some(0),
+    }
+}
+
+fn modos_de(conector: &connector::Info) -> Vec<Modo> {
+    let mut modos: Vec<Modo> = conector
+        .modes()
+        .iter()
+        .filter(|m| !m.flags().contains(ModeFlags::INTERLACE))
+        .map(|m| Modo { ancho: m.size().0 as i32, alto: m.size().1 as i32 })
+        .collect();
+    modos.sort_by_key(|m| std::cmp::Reverse((m.ancho, m.alto)));
+    modos.dedup();
+    modos
+}
+
+fn frecuencias_de(conector: &connector::Info, tamano: (u16, u16)) -> Vec<i32> {
+    let mut todas: Vec<i32> = conector
+        .modes()
+        .iter()
+        .filter(|m| m.size() == tamano && !m.flags().contains(ModeFlags::INTERLACE))
+        .map(|m| m.vrefresh() as i32)
+        .collect();
+    todas.sort_by_key(|hz| std::cmp::Reverse(*hz));
+    todas.dedup();
+    todas
 }
 
 /// Las resoluciones que admite el monitor principal.
 pub fn modos(kaze: &Kaze) -> Option<Vec<Modo>> {
     let s = kaze.sesion.as_ref()?;
-    let pantalla = s.pantallas.first()?;
-    let mut modos: Vec<Modo> = pantalla
-        .conector
-        .modes()
-        .iter()
-        .map(|m| Modo {
-            ancho: m.size().0 as i32,
-            alto: m.size().1 as i32,
-        })
-        .collect();
-    modos.sort_by_key(|m| std::cmp::Reverse((m.ancho, m.alto)));
-    modos.dedup();
-    Some(modos)
+    Some(modos_de(&s.pantallas.get(indice_de(kaze, None)?)?.conector))
 }
 
 /// El modo de un monitor con ese tamaño: a la frecuencia pedida si la tiene (o la
 /// más cercana) y, si no se pide ninguna (0), a la más alta.
-fn mejor_modo(conector: &connector::Info, tamano: (u16, u16), hz: i32) -> Option<smithay::reexports::drm::control::Mode> {
+fn mejor_modo(conector: &connector::Info, tamano: (u16, u16), hz: i32) -> Option<ModoDrm> {
     let validos = conector
         .modes()
         .iter()
@@ -552,40 +677,111 @@ fn mejor_modo(conector: &connector::Info, tamano: (u16, u16), hz: i32) -> Option
 
 /// La frecuencia del monitor principal y las que admite con su resolución actual.
 pub fn frecuencias(kaze: &Kaze) -> (i32, Vec<i32>) {
-    let Some(pantalla) = kaze.sesion.as_ref().and_then(|s| s.pantallas.first()) else { return (0, Vec::new()) };
+    let pantalla = kaze.sesion.as_ref().zip(indice_de(kaze, None)).and_then(|(s, i)| s.pantallas.get(i));
+    let Some(pantalla) = pantalla else { return (0, Vec::new()) };
     let Some(actual) = pantalla.salida.current_mode() else { return (0, Vec::new()) };
     let tamano = (actual.size.w as u16, actual.size.h as u16);
-    let mut todas: Vec<i32> = pantalla
-        .conector
-        .modes()
-        .iter()
-        .filter(|m| m.size() == tamano && !m.flags().contains(ModeFlags::INTERLACE))
-        .map(|m| m.vrefresh() as i32)
-        .collect();
-    todas.sort_by_key(|hz| std::cmp::Reverse(*hz));
-    todas.dedup();
-    ((actual.refresh as f64 / 1000.0).round() as i32, todas)
+    ((actual.refresh as f64 / 1000.0).round() as i32, frecuencias_de(&pantalla.conector, tamano))
 }
 
-/// Cambia la resolución del monitor principal (a la frecuencia elegida, o la más alta).
-pub fn cambiar_modo(kaze: &mut Kaze, modo: Modo) {
+/// Todas las pantallas enchufadas, para Configuración → Pantalla.
+pub fn monitores(kaze: &Kaze) -> (Vec<InfoMonitor>, ModoPantallas) {
+    let Some(s) = kaze.sesion.as_ref() else { return (Vec::new(), ModoPantallas::default()) };
+    let lista = s
+        .conectadas
+        .iter()
+        .map(|(conector, crtc)| {
+            let nombre = nombre_de(conector);
+            let encendida = s.pantallas.iter().find(|p| p.crtc == *crtc);
+            let modo = encendida
+                .and_then(|p| p.salida.current_mode())
+                .map(|m| (m.size.w as u16, m.size.h as u16, (m.refresh as f64 / 1000.0).round() as i32))
+                .or_else(|| modo_elegido(conector, &s.disposicion).map(|m| (m.size().0, m.size().1, m.vrefresh() as i32)))
+                .unwrap_or((0, 0, 0));
+            let zona = encendida.and_then(|p| kaze.space.output_geometry(&p.salida)).unwrap_or_default();
+            InfoMonitor {
+                interna: es_interna(conector),
+                encendida: encendida.is_some(),
+                principal: kaze.pantalla.principal.as_deref() == Some(nombre.as_str()),
+                x: zona.loc.x,
+                y: zona.loc.y,
+                ancho: zona.size.w,
+                alto: zona.size.h,
+                actual: Modo { ancho: modo.0 as i32, alto: modo.1 as i32 },
+                modos: modos_de(conector),
+                frecuencia: modo.2,
+                frecuencias: frecuencias_de(conector, (modo.0, modo.1)),
+                nombre,
+            }
+        })
+        .collect();
+    (lista, s.disposicion.modo.clone())
+}
+
+/// Cambia la resolución de un monitor (sin nombre, el principal) y la recuerda.
+/// Con `hz`, también su frecuencia; sin ella se queda la que tuviera elegida.
+pub fn cambiar_modo(kaze: &mut Kaze, pantalla: Option<&str>, modo: Modo, hz: Option<i32>) {
+    let Some(indice) = indice_de(kaze, pantalla) else { return };
     let Some(s) = kaze.sesion.as_mut() else { return };
-    let Some(pantalla) = s.pantallas.first_mut() else { return };
-    let tamano = (modo.ancho as u16, modo.alto as u16);
-    let Some(nuevo) = mejor_modo(&pantalla.conector, tamano, crate::pantalla::frecuencia_guardada()) else {
-        return;
-    };
-    if let Err(error) = pantalla
-        .drm
-        .use_mode::<_, KazeElemento>(nuevo, &mut s.renderer, &DrmOutputRenderElements::default())
-    {
-        eprintln!("Kaze: no se pudo cambiar la resolución: {error:?}");
+    let conector = &s.pantallas[indice].conector;
+    if mejor_modo(conector, (modo.ancho as u16, modo.alto as u16), 0).is_none() {
         return;
     }
-    pantalla.salida.change_current_state(Some(ModoSalida::from(nuevo)), None, None, None);
-    colocar_salidas(kaze);
-    kaze.meter_ventanas_en_pantalla();
-    kaze.pedir_fotograma();
+    let nombre = nombre_de(conector);
+    let anterior = s.disposicion.modos.get(&nombre).map(|m| m.2).unwrap_or_else(crate::pantalla::frecuencia_guardada);
+    s.disposicion.modos.insert(nombre, (modo.ancho, modo.alto, hz.unwrap_or(anterior)));
+    disposicion::guardar(&s.clave, &s.disposicion);
+    ajustar_pantallas(kaze);
+}
+
+/// Qué hacer con varias pantallas: ampliar, duplicar o usar solo una.
+pub fn cambiar_modo_pantallas(kaze: &mut Kaze, modo: ModoPantallas) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    if let ModoPantallas::Solo { pantalla } = &modo
+        && !s.conectadas.iter().any(|(c, _)| &nombre_de(c) == pantalla)
+    {
+        return;
+    }
+    s.disposicion.modo = modo;
+    disposicion::guardar(&s.clave, &s.disposicion);
+    ajustar_pantallas(kaze);
+}
+
+/// Coloca las pantallas donde se ha pedido (si la colocación vale) y elige la principal.
+pub fn colocar_pantallas(kaze: &mut Kaze, posiciones: Vec<(String, i32, i32)>, principal: Option<String>) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    let zonas: Option<Vec<Rectangle<i32, Logical>>> = s
+        .pantallas
+        .iter()
+        .map(|p| {
+            let (_, x, y) = posiciones.iter().find(|(nombre, _, _)| nombre == &nombre_de(&p.conector))?;
+            let modo = p.salida.current_mode()?;
+            let tamano = modo.size.to_f64().to_logical(p.salida.current_scale().fractional_scale()).to_i32_round();
+            Some(Rectangle::new(Point::from((*x, *y)), tamano))
+        })
+        .collect();
+    if let Some(zonas) = zonas
+        && disposicion::colocacion_valida(&zonas)
+    {
+        for (nombre, x, y) in posiciones {
+            s.disposicion.posiciones.insert(nombre, (x, y));
+        }
+    }
+    if let Some(principal) = principal
+        && s.conectadas.iter().any(|(c, _)| nombre_de(c) == principal)
+    {
+        s.disposicion.principal = Some(principal);
+    }
+    disposicion::guardar(&s.clave, &s.disposicion);
+    ajustar_pantallas(kaze);
+}
+
+/// La tapa del portátil se ha abierto o cerrado.
+fn tapa(kaze: &mut Kaze, cerrada: bool) {
+    if let Some(s) = kaze.sesion.as_mut() {
+        s.tapa_cerrada = cerrada;
+    }
+    ajustar_pantallas(kaze);
 }
 
 /// Hay algo que pintar: programamos un fotograma en cada monitor que esté libre.

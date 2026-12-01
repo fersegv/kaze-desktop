@@ -2343,3 +2343,8 @@ window.bienvenida {
   background-color: #e8ecff;
   color: #1a3fb0;
 }
+
+/* Configuración → Pantalla: el dibujo de las pantallas */
+.monitores-dibujo {
+  color: @kaze_texto;
+}

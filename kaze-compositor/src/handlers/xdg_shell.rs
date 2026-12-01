@@ -300,9 +300,12 @@ impl Kaze {
             return;
         };
 
-        let output = self.space.outputs().next().unwrap();
-        let output_geo = self.space.output_geometry(output).unwrap();
         let window_geo = self.space.element_geometry(window).unwrap();
+        // Dentro de la pantalla donde está la ventana (su centro)
+        let centro = window_geo.loc + smithay::utils::Point::from((window_geo.size.w / 2, window_geo.size.h / 2));
+        let Some(output_geo) = self.salida_en(centro.to_f64()).and_then(|s| self.space.output_geometry(&s)) else {
+            return;
+        };
 
         // The target geometry for the positioner should be relative to its parent's geometry, so
         // we will compute that here.

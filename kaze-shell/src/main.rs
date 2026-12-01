@@ -20,6 +20,7 @@ mod grafica;
 mod iconos_apps;
 mod ipc;
 mod menu;
+mod monitores;
 mod permisos;
 mod personalizar;
 mod tareas;
@@ -152,6 +153,7 @@ fn construir_barra(app: &gtk::Application) {
     }
     let personalizar = personalizar::Personalizar::nuevo(app, canal.clone());
     let menu = menu::Menu::nuevo(app, canal.clone(), personalizar.clone());
+    menu.precargar();
     let centro = centro::Centro::nuevo(app, canal.clone(), personalizar.clone());
     // USB y discos externos (en el centro de control y en la bandeja)
     let unidades = unidades::Unidades::nuevas(avisos.clone());
@@ -305,6 +307,7 @@ fn construir_barra(app: &gtk::Application) {
                     avisos.alternar_centro();
                 }
                 Evento::Bloquear => bloqueo.mostrar(),
+                Evento::ElegirPantallas => personalizar.mostrar(personalizar::Pagina::Pantalla),
                 Evento::Captura { ruta, modo, escala, ventanas, activa } => {
                     capturas.recibir(ruta, modo, escala, ventanas, activa)
                 }
@@ -355,16 +358,44 @@ fn botones_apps_gtk(apariencia: &kaze_ipc::Apariencia) {
     if !en_kaze {
         return;
     }
-    thread_local! { static PUESTOS: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") }; }
+    thread_local! { static PUESTOS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
     let botones = kaze_ui::tema::botones_gtk(apariencia);
-    if PUESTOS.replace(botones) == botones {
+    // Los botones, y los colores de la barra de título (cambian con el tema)
+    let huella = format!("{botones} {:?}", apariencia.tema);
+    if PUESTOS.replace(huella.clone()) == huella {
         return;
     }
+    estilo_apps_gtk(apariencia);
     for (clave, valor) in [("button-layout", botones), ("action-double-click-titlebar", "toggle-maximize")] {
         let _ = std::process::Command::new("gsettings")
             .args(["set", "org.gnome.desktop.wm.preferences", clave, valor])
             .spawn()
             .map(|mut h| std::thread::spawn(move || h.wait()));
+    }
+}
+
+/// La barra de título de las apps de GTK, con el aspecto de las de Kaze: se
+/// escribe en el estilo de usuario de GTK 3 y GTK 4 (`~/.config/gtk-*/gtk.css`),
+/// salvo que ahí tengas un archivo tuyo. A las apps de Flatpak se les deja leerlo.
+fn estilo_apps_gtk(apariencia: &kaze_ipc::Apariencia) {
+    let css = kaze_ui::tema::css_apps_gtk(apariencia);
+    let config = glib::user_config_dir();
+    for version in ["gtk-3.0", "gtk-4.0"] {
+        let archivo = config.join(version).join("gtk.css");
+        let actual = std::fs::read_to_string(&archivo).ok();
+        let es_de_kaze = actual.as_deref().is_none_or(|texto| texto.starts_with(kaze_ui::tema::MARCA_CSS_APPS));
+        if !es_de_kaze || actual.as_deref() == Some(css.as_str()) {
+            continue;
+        }
+        let _ = std::fs::create_dir_all(config.join(version));
+        let _ = std::fs::write(&archivo, &css);
+    }
+    let permisos = glib::user_data_dir().join("flatpak/overrides/global");
+    if !permisos.exists()
+        && let Some(carpeta) = permisos.parent()
+    {
+        let _ = std::fs::create_dir_all(carpeta);
+        let _ = std::fs::write(&permisos, "[Context]\nfilesystems=xdg-config/gtk-3.0:ro;xdg-config/gtk-4.0:ro;\n");
     }
 }
 

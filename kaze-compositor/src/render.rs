@@ -171,7 +171,7 @@ impl Kaze {
         self.enfocar(ventana);
     }
 
-    /// La pantalla que contiene un punto (o la primera, si el punto cae fuera de todas).
+    /// La pantalla que contiene un punto (o la principal, si el punto cae fuera de todas).
     pub fn salida_en(&self, punto: Point<f64, Logical>) -> Option<Output> {
         self.space
             .outputs()
@@ -180,13 +180,13 @@ impl Kaze {
                     .output_geometry(salida)
                     .is_some_and(|zona| zona.to_f64().contains(punto))
             })
-            .or_else(|| self.space.outputs().next())
             .cloned()
+            .or_else(|| self.principal())
     }
 
     /// ¿Es la pantalla principal? (la de la barra, el selector de Alt+Tab…)
     pub fn es_principal(&self, salida: &Output) -> bool {
-        self.space.outputs().next() == Some(salida)
+        self.principal().as_ref() == Some(salida)
     }
 
     /// Todo lo que hay que pintar en una pantalla, de delante hacia atrás.
@@ -216,9 +216,13 @@ impl Kaze {
         }
 
         // Las ventanas que se están cerrando van por encima de las demás
-        if principal {
-            elementos.extend(self.cierres.iter().rev().map(|cierre| KazeElemento::Cierre(cierre.elemento())));
-        }
+        elementos.extend(
+            self.cierres
+                .iter()
+                .rev()
+                .filter(|cierre| cierre.salida.as_ref().is_none_or(|s| s == salida))
+                .map(|cierre| KazeElemento::Cierre(cierre.elemento())),
+        );
 
         // Encima de las ventanas: menús y barras. Una ventana a pantalla completa (un
         // juego, un vídeo) tapa la barra de tareas; los menús de Kaze siguen encima.

@@ -134,7 +134,7 @@ impl Kaze {
                 .outputs_for_element(ventana)
                 .into_iter()
                 .next()
-                .or_else(|| self.space.outputs().next().cloned());
+                .or_else(|| self.principal());
             let Some(zona) = salida.and_then(|s| self.space.output_geometry(&s)) else { return };
             // Recordamos dónde estaba para volver luego
             if !self.antes_completa.iter().any(|(v, _)| v == ventana)
@@ -319,7 +319,7 @@ impl XwmHandler for Kaze {
         } else {
             // Aún no está en pantalla: que ya salga a pantalla completa
             let _ = x11.set_fullscreen(true);
-            if let Some(zona) = self.space.outputs().next().and_then(|s| self.space.output_geometry(s)) {
+            if let Some(zona) = self.principal().and_then(|s| self.space.output_geometry(&s)) {
                 let _ = x11.configure(zona);
             }
         }

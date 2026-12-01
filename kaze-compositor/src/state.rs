@@ -77,6 +77,12 @@ pub struct Kaze {
     pub cursores: crate::cursor::Cursores,
     /// Imágenes de las apps en la GPU (ver gpu.rs)
     pub dmabuf: Option<(smithay::wayland::dmabuf::DmabufState, smithay::wayland::dmabuf::DmabufGlobal)>,
+    /// Las capas de la shell que no han pedido una pantalla concreta (van en la principal)
+    pub capas_libres: Vec<WlSurface>,
+    /// La pantalla de la última captura (ahí sale el recorte)
+    pub captura_en: Option<smithay::output::Output>,
+    /// Sincronización explícita con las apps (la necesitan los drivers de NVIDIA)
+    pub sincronia: Option<smithay::wayland::drm_syncobj::DrmSyncobjState>,
     pub viewporter_state: Option<smithay::wayland::viewporter::ViewporterState>,
     pub escalas_state: Option<smithay::wayland::fractional_scale::FractionalScaleManagerState>,
     /// Ajustes del ratón y el touchpad
@@ -233,6 +239,9 @@ impl Kaze {
             energia: Default::default(),
             sesion: None,
             dmabuf: None,
+            sincronia: None,
+            capas_libres: Vec::new(),
+            captura_en: None,
             viewporter_state,
             escalas_state,
             entrada: crate::sesion::entrada_guardada(),
@@ -289,9 +298,9 @@ impl Kaze {
     /// ¿Está el ratón encima de una barra o un menú (capas que van por encima de las ventanas)?
     pub fn sobre_capa_superior(&self, pos: Point<f64, Logical>) -> bool {
         use smithay::{desktop::layer_map_for_output, wayland::shell::wlr_layer::Layer};
-        let Some(salida) = self.space.outputs().next() else { return false };
-        let Some(pantalla) = self.space.output_geometry(salida) else { return false };
-        let mapa = layer_map_for_output(salida);
+        let Some(salida) = self.salida_en(pos) else { return false };
+        let Some(pantalla) = self.space.output_geometry(&salida) else { return false };
+        let mapa = layer_map_for_output(&salida);
         let local = pos - pantalla.loc.to_f64();
         mapa.layer_under(Layer::Overlay, local).is_some() || mapa.layer_under(Layer::Top, local).is_some()
     }
@@ -302,9 +311,9 @@ impl Kaze {
             desktop::layer_map_for_output,
             wayland::shell::wlr_layer::{KeyboardInteractivity, Layer},
         };
-        let salida = self.space.outputs().next()?;
-        let pantalla = self.space.output_geometry(salida)?;
-        let mapa = layer_map_for_output(salida);
+        let salida = self.salida_en(pos)?;
+        let pantalla = self.space.output_geometry(&salida)?;
+        let mapa = layer_map_for_output(&salida);
         let local = pos - pantalla.loc.to_f64();
         let capa = mapa
             .layer_under(Layer::Bottom, local)
@@ -344,9 +353,9 @@ impl Kaze {
             return self.superficie_bloqueo_en(pos);
         }
 
-        let salida = self.space.outputs().next()?;
-        let pantalla = self.space.output_geometry(salida)?;
-        let mapa = layer_map_for_output(salida);
+        let salida = self.salida_en(pos)?;
+        let pantalla = self.space.output_geometry(&salida)?;
+        let mapa = layer_map_for_output(&salida);
         let local = pos - pantalla.loc.to_f64();
         let en_capa = |capa: Layer| {
             let superficie = mapa.layer_under(capa, local)?;

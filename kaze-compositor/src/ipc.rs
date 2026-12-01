@@ -164,10 +164,14 @@ impl Kaze {
             Orden::PulsarVentana { id } => self.pulsar_ventana(id),
             Orden::CerrarSesion => self.loop_signal.stop(),
             Orden::CambiarFondo { fondo } => self.poner_fondo(fondo, true),
-            Orden::CambiarResolucion { modo } => self.cambiar_resolucion(modo),
+            Orden::CambiarResolucion { modo, pantalla } => self.cambiar_resolucion(modo, pantalla),
             Orden::PantallaCompleta { activar } => self.poner_pantalla_completa(activar),
             Orden::CambiarEscala { escala } => self.cambiar_escala(escala),
-            Orden::CambiarFrecuencia { hz } => self.cambiar_frecuencia(hz),
+            Orden::CambiarFrecuencia { hz, pantalla } => self.cambiar_frecuencia(hz, pantalla),
+            Orden::ModoPantallas { modo } => crate::sesion::cambiar_modo_pantallas(self, modo),
+            Orden::ColocarPantallas { posiciones, principal } => {
+                crate::sesion::colocar_pantallas(self, posiciones, principal)
+            }
             Orden::CambiarEntrada { entrada } => self.cambiar_entrada(entrada),
             Orden::CambiarTema { tema } => self.cambiar_tema(tema),
             Orden::CambiarApariencia { apariencia } => {

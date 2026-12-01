@@ -229,6 +229,26 @@ impl Menu {
         }
     }
 
+    /// Poco después de arrancar, deja leídas las apps y sus iconos (uno a uno, en
+    /// los ratos libres): así el menú se abre al instante desde la primera vez.
+    pub fn precargar(&self) {
+        let apps = self.apps.clone();
+        glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+            crate::ventanas::releer_apps();
+            let instaladas = crate::ventanas::instaladas();
+            let mut iconos: Vec<String> =
+                instaladas.iter().filter(|app| !app.secundaria).map(|app| app.icono.clone()).collect();
+            *apps.borrow_mut() = instaladas;
+            glib::idle_add_local(move || match iconos.pop() {
+                Some(icono) => {
+                    let _ = crate::iconos_apps::textura(&icono, 40);
+                    glib::ControlFlow::Continue
+                }
+                None => glib::ControlFlow::Break,
+            });
+        });
+    }
+
     pub fn alternar(&self) {
         if self.ventana.is_visible() && self.panel.has_css_class("abierto") {
             self.cerrar();

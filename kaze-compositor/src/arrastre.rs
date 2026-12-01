@@ -52,33 +52,44 @@ impl Kaze {
         });
     }
 
-    /// El ratón se ha movido durante el arrastre: ¿estamos en un borde?
+    /// El ratón se ha movido durante el arrastre: ¿estamos en un borde? Cuenta la
+    /// pantalla donde está el ratón; un lado que da a otra pantalla no es un borde
+    /// (por ahí se pasa a la otra).
     pub fn mover_arrastre(&mut self, puntero: Point<f64, Logical>) {
-        let Some(pantalla) = self.space.outputs().next().and_then(|s| self.space.output_geometry(s)) else {
+        let Some(pantalla) = self.salida_en(puntero).and_then(|s| self.space.output_geometry(&s)) else {
             return;
         };
         let pantalla = pantalla.to_f64();
+        let hay_otra = |x: f64| {
+            let fuera = Point::from((x, puntero.y));
+            self.space.outputs().filter_map(|s| self.space.output_geometry(s)).any(|z| z.to_f64().contains(fuera))
+        };
+        let (izquierda, derecha) = (pantalla.loc.x, pantalla.loc.x + pantalla.size.w);
         let zona = if puntero.y <= pantalla.loc.y + DISTANCIA_BORDE {
             Some(Colocacion::Maximizada)
-        } else if puntero.x <= pantalla.loc.x + DISTANCIA_BORDE {
+        } else if puntero.x <= izquierda + DISTANCIA_BORDE && !hay_otra(izquierda - 2.0) {
             Some(Colocacion::Izquierda)
-        } else if puntero.x >= pantalla.loc.x + pantalla.size.w - DISTANCIA_BORDE {
+        } else if puntero.x >= derecha - DISTANCIA_BORDE && !hay_otra(derecha + 1.0) {
             Some(Colocacion::Derecha)
         } else {
             None
         };
         if let Some(arrastre) = self.arrastre.as_mut()
-            && arrastre.zona != zona {
-                arrastre.zona = zona;
-                arrastre.zona_desde = Instant::now();
-            }
+            && arrastre.zona != zona
+        {
+            arrastre.zona = zona;
+            arrastre.zona_desde = Instant::now();
+        }
     }
 
     /// Se ha soltado la ventana: encaja si estaba en un borde y "aterriza".
     pub fn terminar_arrastre(&mut self) {
         let Some(arrastre) = self.arrastre.take() else { return };
-        if let Some(zona) = arrastre.zona {
-            self.colocar_ventana(&arrastre.ventana, zona);
+        let raton = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
+        if let Some(zona) = arrastre.zona
+            && let Some(salida) = self.salida_en(raton)
+        {
+            self.colocar_ventana_en(&arrastre.ventana, zona, &salida);
         } else if let Some(donde) = self.space.element_location(&arrastre.ventana) {
             // Ninguna ventana se queda a medias fuera de la pantalla ni por detrás
             // de la barra de tareas: si la sueltas ahí, vuelve dentro
@@ -135,7 +146,8 @@ impl Kaze {
     /// Vista previa de dónde encajará la ventana: (zona, cuánto se ve de 0 a 1).
     pub fn vista_previa_encaje(&self) -> Option<(Rectangle<i32, Logical>, f64)> {
         let arrastre = self.arrastre.as_ref()?;
-        let zona = self.zona_de(arrastre.zona?)?;
+        let raton = self.seat.get_pointer().map(|p| p.current_location())?;
+        let zona = self.zona_de(arrastre.zona?, &self.salida_en(raton)?)?;
         let aparicion = frenada(arrastre.zona_desde.elapsed().as_secs_f64() / TIEMPO_VISTA_PREVIA);
 
         // Crece desde el 96% hasta su tamaño, con un margen de 10 píxeles

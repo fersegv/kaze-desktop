@@ -198,8 +198,7 @@ impl Kaze {
 
     fn rejilla_selector(&self) -> Option<Rejilla> {
         let selector = self.atajos.selector.as_ref()?;
-        let salida = self.space.outputs().next()?;
-        let pantalla = self.space.output_geometry(salida)?;
+        let pantalla = self.space.output_geometry(&self.principal()?)?;
         Some(rejilla(pantalla, selector.ventanas.len()))
     }
 
@@ -251,7 +250,13 @@ impl Kaze {
     /// Dibuja el selector. Devuelve los elementos de delante hacia atrás.
     pub fn dibujar_selector(&mut self, renderer: &mut GlesRenderer, escala: f64) -> Vec<KazeElemento> {
         let mut elementos = Vec::new();
-        let Some(rejilla) = self.rejilla_selector() else { return elementos };
+        let Some(mut rejilla) = self.rejilla_selector() else { return elementos };
+        // Se pinta en la pantalla principal: las posiciones, contadas desde su esquina
+        let origen = self.principal().and_then(|s| self.space.output_geometry(&s)).map(|z| z.loc).unwrap_or_default();
+        rejilla.panel.loc -= origen;
+        for celda in &mut rejilla.celdas {
+            celda.loc -= origen;
+        }
         let Some(forma) = self.asegurar_forma(renderer) else { return elementos };
         let (tema, acento) = (self.tema, self.decoraciones.acento());
         let escala_entera = escala.ceil().max(1.0) as i32;
