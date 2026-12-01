@@ -28,6 +28,15 @@ pub struct App {
     del_sistema: bool,
     /// Su archivo `.desktop` (las de Kaze no tienen)
     pub archivo: Option<PathBuf>,
+    /// Su identificador: el nombre de su `.desktop` sin la extensión
+    /// (ej. "org.kde.konsole"); las de Kaze, "kaze:archivos"
+    pub id: String,
+    /// El nombre con el que se presentan sus ventanas, si no es el identificador
+    /// (`StartupWMClass`; ej. "Google-chrome", "spotify")
+    pub clase: String,
+    /// Herramientas del sistema y piezas de otros escritorios: no salen en el menú
+    /// de entrada, pero se encuentran al buscar
+    pub secundaria: bool,
 }
 
 /// Carpetas donde buscar apps. Las primeras mandan si una app está repetida.
@@ -124,6 +133,9 @@ fn incorporadas() -> Vec<App> {
         en_terminal: false,
         del_sistema: false,
         archivo: None,
+        id: "kaze:configuracion".into(),
+        clase: "os.kaze.Shell".into(),
+        secundaria: false,
     }];
     if let Some(archivos) = kaze_ui::sistema::programa_kaze("kaze-archivos") {
         apps.push(App {
@@ -135,6 +147,9 @@ fn incorporadas() -> Vec<App> {
             en_terminal: false,
             del_sistema: false,
             archivo: None,
+            id: "kaze:archivos".into(),
+            clase: "os.kaze.Archivos".into(),
+            secundaria: false,
         });
     }
     apps
@@ -144,6 +159,31 @@ impl App {
     /// Si es una parte de la propia shell (ej. "configuracion"), cuál.
     pub fn interna(&self) -> Option<&str> {
         self.comando.first().and_then(|c| c.strip_prefix("kaze:"))
+    }
+}
+
+/// Una app de mentira, para las pruebas.
+#[cfg(test)]
+pub fn de_prueba(id: &str) -> App {
+    App {
+        nombre: id.into(),
+        descripcion: String::new(),
+        palabras: vec![],
+        icono: String::new(),
+        comando: vec!["x".into()],
+        en_terminal: false,
+        del_sistema: false,
+        archivo: None,
+        id: id.into(),
+        clase: String::new(),
+        secundaria: false,
+    }
+}
+
+#[cfg(test)]
+impl App {
+    pub fn poner_comando(&mut self, exec: &str) {
+        self.comando = separar_comando(exec);
     }
 }
 
@@ -195,7 +235,18 @@ fn leer_desktop(ruta: &Path, del_sistema: bool) -> Option<App> {
     if descripcion.is_empty() {
         descripcion = traducido("Comment");
     }
+    let id = ruta.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let lista = |clave: &str| -> Vec<String> {
+        campos
+            .get(clave)
+            .map(|v| v.split(';').filter(|p| !p.is_empty()).map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    let secundaria = es_secundaria(&id, es_si("Terminal"), &lista("Categories"), &lista("OnlyShowIn"), &lista("NotShowIn"));
     Some(App {
+        id,
+        clase: campos.get("StartupWMClass").cloned().unwrap_or_default(),
+        secundaria,
         nombre,
         descripcion,
         palabras: traducido("Keywords")
@@ -209,6 +260,56 @@ fn leer_desktop(ruta: &Path, del_sistema: bool) -> Option<App> {
         del_sistema,
         archivo: Some(ruta.to_path_buf()),
     })
+}
+
+/// Apps que no hace falta ver nada más abrir el menú: herramientas de KDE que Kaze
+/// ya cubre con lo suyo o que casi nadie abre a mano. Siguen instaladas y salen
+/// al buscarlas.
+const SECUNDARIAS: &[&str] = &[
+    "systemsettings",
+    "kdesystemsettings",
+    "org.kde.kdebugsettings",
+    "org.kde.kmenuedit",
+    "org.kde.krfb",
+    "org.kde.krfb.virtualmonitor",
+    "org.kde.kwalletmanager",
+    "org.kde.kwalletmanager5",
+    "org.kde.kwalletmanager6",
+    "org.kde.kdeconnect.app",
+    "org.kde.kdeconnect.nonplasma",
+    "org.kde.kdeconnect.sms",
+    "org.kde.kdeconnect-settings",
+    "org.kde.plasma.emojier",
+    "org.kde.kinfocenter",
+    "org.kde.khelpcenter",
+    "org.kde.kfind",
+    "org.kde.kcharselect",
+    "org.kde.partitionmanager",
+    "org.kde.filelight",
+    "org.kde.plasma-welcome",
+    "org.kde.drkonqi.coredump.gui",
+    "org.kde.kuserfeedback-console",
+    "org.kde.plasma.settings.open",
+    "org.kde.kjournaldbrowser",
+    "org.freedesktop.Xwayland",
+    "htop",
+    "nvtop",
+    "btop",
+];
+
+/// ¿Es una herramienta que no debe salir de entrada en el menú?
+fn es_secundaria(id: &str, en_terminal: bool, categorias: &[String], solo_en: &[String], no_en: &[String]) -> bool {
+    let minuscula = id.to_lowercase();
+    if SECUNDARIAS.iter().any(|s| s.to_lowercase() == minuscula) {
+        return true;
+    }
+    // Hecha solo para otro escritorio (o expresamente no para este)
+    let aqui = |lista: &[String]| lista.iter().any(|e| e == "Kaze");
+    if (!solo_en.is_empty() && !aqui(solo_en)) || aqui(no_en) {
+        return true;
+    }
+    // Paneles de ajustes de otros escritorios y programas de consola
+    en_terminal || categorias.iter().any(|c| c == "Settings" || c == "X-KDE-settings-system" || c == "Screensaver")
 }
 
 /// Separa el comando en partes, respetando las comillas, y quita los
@@ -294,12 +395,32 @@ pub fn buscar<'a>(apps: &'a [App], busqueda: &str) -> Vec<&'a App> {
         .map(|app| (puntuacion(app, busqueda), app))
         .filter(|(puntos, _)| *puntos > 0)
         .collect();
-    // De más puntos a menos; a igualdad, por orden alfabético (ya vienen ordenadas)
-    encontradas.sort_by_key(|(puntos, _)| std::cmp::Reverse(*puntos));
+    // De más puntos a menos; a igualdad, primero las apps de verdad y luego las
+    // herramientas, por orden alfabético (ya vienen ordenadas)
+    encontradas.sort_by_key(|(puntos, app)| (std::cmp::Reverse(*puntos), app.secundaria));
     encontradas.into_iter().map(|(_, app)| app).collect()
 }
 
 impl App {
+    /// El programa que arranca (sin la ruta): "konsole", "google-chrome-stable"…
+    /// En las de Flatpak, su identificador ("com.spotify.Client").
+    pub fn programa(&self) -> String {
+        let primero = self.comando.first().map(String::as_str).unwrap_or_default();
+        let nombre = primero.rsplit('/').next().unwrap_or(primero);
+        if nombre == "flatpak" {
+            // flatpak run [opciones] com.ejemplo.App
+            return self
+                .comando
+                .iter()
+                .skip_while(|p| *p != "run")
+                .skip(1)
+                .find(|p| !p.starts_with('-'))
+                .cloned()
+                .unwrap_or_default();
+        }
+        nombre.to_string()
+    }
+
     /// Abre la app.
     pub fn abrir(&self) {
         let mut comando = self.comando.clone();
@@ -341,7 +462,43 @@ mod pruebas {
             en_terminal: false,
             del_sistema: false,
             archivo: None,
+            id: nombre.to_lowercase(),
+            clase: String::new(),
+            secundaria: false,
         }
+    }
+
+    #[test]
+    fn las_herramientas_no_salen_de_entrada() {
+        let nada: &[String] = &[];
+        let lista = |e: &[&str]| e.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(es_secundaria("org.kde.kwalletmanager", false, nada, nada, nada));
+        assert!(es_secundaria("htop", true, nada, nada, nada));
+        assert!(es_secundaria("kcm_algo", false, &lista(&["Qt", "KDE", "Settings"]), nada, nada));
+        assert!(es_secundaria("org.gnome.algo", false, nada, &lista(&["GNOME"]), nada));
+        assert!(!es_secundaria("org.gnome.algo", false, nada, &lista(&["GNOME", "Kaze"]), nada));
+        assert!(!es_secundaria("com.google.Chrome", false, &lista(&["Network", "WebBrowser"]), nada, nada));
+        assert!(!es_secundaria("org.kde.konsole", false, &lista(&["System", "TerminalEmulator"]), nada, nada));
+        assert!(!es_secundaria("com.spotify.Client", false, &lista(&["Audio", "Music"]), nada, nada));
+    }
+
+    #[test]
+    fn el_programa_de_cada_app() {
+        let mut chrome = app("Google Chrome");
+        chrome.comando = vec!["/usr/bin/google-chrome-stable".into()];
+        assert_eq!(chrome.programa(), "google-chrome-stable");
+        let mut spotify = app("Spotify");
+        spotify.comando = separar_comando("/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=spotify com.spotify.Client @@u %U @@");
+        assert_eq!(spotify.programa(), "com.spotify.Client");
+    }
+
+    #[test]
+    fn al_buscar_las_herramientas_van_detras() {
+        let mut herramienta = app("Konfig");
+        herramienta.secundaria = true;
+        let apps = vec![herramienta, app("Konsole")];
+        let nombres: Vec<&str> = buscar(&apps, "kon").iter().map(|a| a.nombre.as_str()).collect();
+        assert_eq!(nombres, vec!["Konsole", "Konfig"]);
     }
 
     #[test]

@@ -1,0 +1,19 @@
+[Unit]
+Description=Kaze OS: pasar a la versión con drivers de NVIDIA (si hay una gráfica NVIDIA)
+Documentation=https://github.com/fersegv/kaze-desktop
+ConditionPathExists=!/usr/share/kaze/nvidia
+ConditionPathExists=!/usr/share/kaze/vivo
+ConditionPathExists=!/var/lib/kaze/nvidia-cambiado
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# En segundo plano y sin prisa: no retrasa el arranque ni molesta mientras usas el equipo
+Type=exec
+ExecStart=/usr/libexec/kaze-grafica cambiar
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

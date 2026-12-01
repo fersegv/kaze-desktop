@@ -1,8 +1,10 @@
 //! El puntero del ratón.
 //!
-//! En la sesión real lo pintamos nosotros: la flecha del tema de cursores del sistema
-//! (o la que pida la app: la "I" para escribir, la mano para enlaces…). Si no hay
-//! tema, usamos una flecha propia dibujada aquí mismo.
+//! En la sesión real lo pintamos nosotros, con los punteros de Kaze (el tema "Kaze",
+//! en /usr/share/icons): la flecha, o lo que pida la app (la "I" para escribir, la
+//! mano para enlaces…). Las apps lo piden por su nombre y lo pinta Kaze, así que es
+//! el mismo puntero, al mismo tamaño, en todas. Si falta el tema, vale el del
+//! sistema; y si tampoco hay, una flecha dibujada aquí mismo.
 //! En una ventana (desarrollo), el puntero lo pinta tu escritorio; solo le decimos
 //! qué forma poner.
 
@@ -38,8 +40,26 @@ struct Imagen {
     punta: Point<f64, Logical>,
 }
 
+/// El tema de punteros de Kaze.
+pub const TEMA: &str = "Kaze";
+
+/// Deja dicho en el entorno qué punteros y a qué tamaño, para las apps que los
+/// cargan ellas mismas (las de X11 y alguna antigua): los mismos que pinta Kaze.
+/// Si ya vienen elegidos de fuera, se respetan.
+pub fn preparar_entorno() {
+    unsafe {
+        if std::env::var_os("XCURSOR_THEME").is_none() && xcursor::CursorTheme::load(TEMA).load_icon("default").is_some() {
+            std::env::set_var("XCURSOR_THEME", TEMA);
+        }
+        if std::env::var("XCURSOR_SIZE").ok().and_then(|t| t.parse::<u32>().ok()).is_none() {
+            std::env::set_var("XCURSOR_SIZE", TAMANO.to_string());
+        }
+    }
+}
+
 pub struct Cursores {
-    tema: xcursor::CursorTheme,
+    /// Dónde buscar cada puntero, por orden: el tema elegido, el de Kaze y el del sistema
+    temas: Vec<xcursor::CursorTheme>,
     tamano: u32,
     cargados: HashMap<(String, u32), Option<Imagen>>,
     propia: HashMap<u32, Imagen>,
@@ -47,13 +67,18 @@ pub struct Cursores {
 
 impl Default for Cursores {
     fn default() -> Self {
-        let nombre = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into());
+        let mut nombres = vec![TEMA.to_string(), "default".to_string()];
+        if let Ok(elegido) = std::env::var("XCURSOR_THEME")
+            && !nombres.contains(&elegido)
+        {
+            nombres.insert(0, elegido);
+        }
         let tamano = std::env::var("XCURSOR_SIZE")
             .ok()
             .and_then(|t| t.parse().ok())
             .unwrap_or(TAMANO);
         Cursores {
-            tema: xcursor::CursorTheme::load(&nombre),
+            temas: nombres.iter().map(|nombre| xcursor::CursorTheme::load(nombre)).collect(),
             tamano,
             cargados: HashMap::new(),
             propia: HashMap::new(),
@@ -66,9 +91,11 @@ impl Cursores {
     fn con_nombre(&mut self, icono: CursorIcon, escala: u32) -> Imagen {
         let clave = (icono.name().to_string(), escala);
         if !self.cargados.contains_key(&clave) {
-            let nombres = std::iter::once(icono.name()).chain(icono.alt_names().iter().copied());
-            let imagen = nombres
-                .filter_map(|nombre| self.tema.load_icon(nombre))
+            let nombres: Vec<&str> = std::iter::once(icono.name()).chain(icono.alt_names().iter().copied()).collect();
+            let imagen = self
+                .temas
+                .iter()
+                .flat_map(|tema| nombres.iter().filter_map(|nombre| tema.load_icon(nombre)))
                 .find_map(|ruta| leer_xcursor(&ruta, self.tamano * escala, escala));
             self.cargados.insert(clave.clone(), imagen);
         }
@@ -106,9 +133,10 @@ impl Cursores {
     /// La flecha para las ventanas X11 (XWayland): píxeles como los da xcursor,
     /// tamaño y punta. Si no hay tema, nuestra flecha.
     pub fn flecha_x11(&mut self) -> (Vec<u8>, Size<u16, Logical>, Point<u16, Logical>) {
-        let del_tema = ["default", "left_ptr"]
+        let del_tema = self
+            .temas
             .iter()
-            .filter_map(|nombre| self.tema.load_icon(nombre))
+            .flat_map(|tema| ["default", "left_ptr"].into_iter().filter_map(|nombre| tema.load_icon(nombre)))
             .find_map(|ruta| {
                 let datos = std::fs::read(ruta).ok()?;
                 let imagenes = xcursor::parser::parse_xcursor(&datos)?;
@@ -131,6 +159,8 @@ impl Cursores {
 }
 
 /// Lee un archivo de cursor y se queda con la imagen más cercana al tamaño pedido.
+/// El puntero siempre ocupa lo mismo en pantalla: si el tema no trae justo ese
+/// tamaño, la imagen se pinta a la escala que haga falta.
 fn leer_xcursor(ruta: &std::path::Path, tamano: u32, escala: u32) -> Option<Imagen> {
     let mut datos = Vec::new();
     std::fs::File::open(ruta).ok()?.read_to_end(&mut datos).ok()?;
@@ -138,16 +168,29 @@ fn leer_xcursor(ruta: &std::path::Path, tamano: u32, escala: u32) -> Option<Imag
     let imagen = imagenes
         .iter()
         .min_by_key(|i| (tamano as i32 - i.size as i32).abs())?;
+    // Cuánto hay que encoger (o estirar) la imagen para que mida lo pedido
+    let ajuste = if imagen.size > 0 { tamano as f64 / imagen.size as f64 } else { 1.0 };
+    let (ancho, alto) = (
+        ((imagen.width as f64 * ajuste).round() as u32).max(1),
+        ((imagen.height as f64 * ajuste).round() as u32).max(1),
+    );
+    let (pixeles, punta_x, punta_y) = if (ancho, alto) == (imagen.width, imagen.height) {
+        (imagen.pixels_rgba.clone(), imagen.xhot as f64, imagen.yhot as f64)
+    } else {
+        let original = image::RgbaImage::from_raw(imagen.width, imagen.height, imagen.pixels_rgba.clone())?;
+        let ajustada = image::imageops::resize(&original, ancho, alto, image::imageops::FilterType::Triangle);
+        (ajustada.into_raw(), imagen.xhot as f64 * ajuste, imagen.yhot as f64 * ajuste)
+    };
     Some(Imagen {
         buffer: MemoryRenderBuffer::from_slice(
-            &imagen.pixels_rgba,
+            &pixeles,
             Fourcc::Argb8888,
-            (imagen.width as i32, imagen.height as i32),
+            (ancho as i32, alto as i32),
             escala as i32,
             Transform::Normal,
             None,
         ),
-        punta: (imagen.xhot as f64 / escala as f64, imagen.yhot as f64 / escala as f64).into(),
+        punta: (punta_x.round() / escala as f64, punta_y.round() / escala as f64).into(),
     })
 }
 
@@ -209,7 +252,16 @@ impl Kaze {
             return Vec::new();
         }
         let escala = salida.current_scale().fractional_scale();
-        let local = raton - zona.loc.to_f64();
+        // El píxel de la pantalla al que apunta: siempre uno entero y siempre dentro.
+        // (Redondeando hacia arriba, en el borde derecho o en el de abajo la punta
+        // caía fuera y el puntero desaparecía.)
+        let fisico = (raton - zona.loc.to_f64()).to_physical(escala);
+        let limite = salida.current_mode().map(|m| m.size).unwrap_or_default();
+        let punta_en: Point<f64, smithay::utils::Physical> = (
+            fisico.x.floor().clamp(0.0, (limite.w - 1).max(0) as f64),
+            fisico.y.floor().clamp(0.0, (limite.h - 1).max(0) as f64),
+        )
+            .into();
 
         // Si la app que había puesto su propio puntero ya no existe, volvemos a la flecha
         if let CursorImageStatus::Surface(superficie) = &self.cursor
@@ -222,7 +274,9 @@ impl Kaze {
             CursorImageStatus::Hidden => Vec::new(),
             CursorImageStatus::Named(icono) => {
                 let imagen = self.cursores.con_nombre(icono, escala.ceil() as u32);
-                let donde = (local - imagen.punta).to_physical(escala);
+                let punta = imagen.punta.to_physical(escala);
+                let donde: Point<f64, smithay::utils::Physical> =
+                    (punta_en.x - punta.x.round(), punta_en.y - punta.y.round()).into();
                 MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
                     donde,
@@ -243,7 +297,9 @@ impl Kaze {
                         .map(|a| a.lock().unwrap().hotspot)
                         .unwrap_or_default()
                 });
-                let donde = (local - punta.to_f64()).to_physical(escala).to_i32_round();
+                let punta = punta.to_f64().to_physical(escala);
+                let donde: Point<i32, smithay::utils::Physical> =
+                    ((punta_en.x - punta.x.round()) as i32, (punta_en.y - punta.y.round()) as i32).into();
                 let partes: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(
                     renderer,
                     &superficie,
@@ -281,6 +337,38 @@ impl Kaze {
 
 #[cfg(test)]
 mod pruebas {
+    /// Los punteros de Kaze que van en el repositorio (los dibuja kaze-ui/recursos/cursores.py).
+    fn puntero(nombre: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../sistema/usr/share/icons/Kaze/cursors").join(nombre)
+    }
+
+    #[test]
+    fn los_punteros_de_kaze_se_leen_a_su_tamano() {
+        for nombre in ["default", "pointer", "text", "wait", "ew-resize", "not-allowed", "grabbing"] {
+            // A escala 1 (24) y a escala 2 (48): la imagen mide 4/3 del tamaño nominal
+            for (escala, lado) in [(1u32, 32), (2, 64)] {
+                let imagen = super::leer_xcursor(&puntero(nombre), 24 * escala, escala).unwrap_or_else(|| panic!("falta {nombre}"));
+                let datos = std::fs::read(puntero(nombre)).unwrap();
+                let todas = xcursor::parser::parse_xcursor(&datos).unwrap();
+                assert!(todas.iter().any(|i| i.size == 24 * escala && i.width == lado), "{nombre} a escala {escala}");
+                // La punta, en píxeles lógicos, cae dentro del dibujo (que mide 32 a cualquier escala)
+                assert!(imagen.punta.x >= 0.0 && imagen.punta.x < 32.0 && imagen.punta.y >= 0.0 && imagen.punta.y < 32.0);
+            }
+        }
+        // La flecha apunta con su esquina de arriba a la izquierda, y lo mismo a cualquier escala
+        let flecha = super::leer_xcursor(&puntero("default"), 24, 1).unwrap();
+        let doble = super::leer_xcursor(&puntero("default"), 48, 2).unwrap();
+        assert_eq!((flecha.punta.x, flecha.punta.y), (3.0, 2.0));
+        assert_eq!((doble.punta.x, doble.punta.y), (3.0, 2.0));
+    }
+
+    #[test]
+    fn un_tamano_que_el_tema_no_trae_se_ajusta() {
+        // A 30 (escala 1,25 redondeada a entero no pasa, pero un XCURSOR_SIZE raro sí)
+        let imagen = super::leer_xcursor(&puntero("default"), 30, 1).unwrap();
+        assert!((imagen.punta.x - 3.0).abs() <= 1.5 && (imagen.punta.y - 2.0).abs() <= 1.5);
+    }
+
     #[test]
     fn la_flecha_tiene_punta_borde_y_relleno() {
         let lado = 32;

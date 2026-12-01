@@ -17,6 +17,23 @@ archivo="$carpeta/custom.cfg"
 marca="# Kaze OS: menú de arranque (kaze-menu-arranque)"
 [ -d "$carpeta" ] || exit 0
 
+# En Kaze OS instalado, /boot está montado de solo lectura (el sistema no se
+# deja tocar). Para escribir este archivo lo abrimos solo para este programa:
+# el resto del sistema lo sigue viendo protegido.
+if ! [ -w "$carpeta" ] && [ -z "${KAZE_ARRANQUE_ABIERTO:-}" ] && command -v unshare >/dev/null; then
+  punto=$(findmnt -no TARGET --target "$carpeta" 2>/dev/null)
+  if [ -n "$punto" ]; then
+    export KAZE_ARRANQUE_ABIERTO=1
+    exec unshare -m sh -c \
+      'mount -o remount,bind,rw "$1" 2>/dev/null; mount -o remount,rw "$1" 2>/dev/null; exec "$2" "$3"' \
+      sh "$punto" "$0" "$carpeta"
+  fi
+fi
+if ! [ -w "$carpeta" ]; then
+  echo "Kaze: no se puede escribir en $carpeta (solo lectura)"
+  exit 0
+fi
+
 # Si has escrito tu propio custom.cfg, no se toca
 if [ -e "$archivo" ] && ! head -n 1 "$archivo" | grep -qxF "$marca"; then
   echo "Kaze: $archivo es tuyo, no lo toco"

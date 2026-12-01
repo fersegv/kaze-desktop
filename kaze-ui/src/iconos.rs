@@ -44,6 +44,7 @@ const ICONOS: &[(&str, &[u8])] = &[
     ("cortar", include_bytes!("../recursos/iconos/cortar.png")),
     ("descargas", include_bytes!("../recursos/iconos/descargas.png")),
     ("desmaximizar", include_bytes!("../recursos/iconos/desmaximizar.png")),
+    ("desfijar", include_bytes!("../recursos/iconos/desfijar.png")),
     ("disco", include_bytes!("../recursos/iconos/disco.png")),
     ("documento", include_bytes!("../recursos/iconos/documento.png")),
     ("eliminar", include_bytes!("../recursos/iconos/eliminar.png")),
@@ -52,6 +53,7 @@ const ICONOS: &[(&str, &[u8])] = &[
     ("ethernet", include_bytes!("../recursos/iconos/ethernet.png")),
     ("expulsar", include_bytes!("../recursos/iconos/expulsar.png")),
     ("extraer", include_bytes!("../recursos/iconos/extraer.png")),
+    ("fijar", include_bytes!("../recursos/iconos/fijar.png")),
     ("fondo", include_bytes!("../recursos/iconos/fondo.png")),
     ("globo", include_bytes!("../recursos/iconos/globo.png")),
     ("hoja", include_bytes!("../recursos/iconos/hoja.png")),
@@ -109,6 +111,7 @@ const ICONOS: &[(&str, &[u8])] = &[
 ];
 
 const APPS: &[(&str, &[u8])] = &[
+    ("app", include_bytes!("../recursos/apps/app.png")),
     ("archivos", include_bytes!("../recursos/apps/archivos.png")),
     ("configuracion", include_bytes!("../recursos/apps/configuracion.png")),
 ];

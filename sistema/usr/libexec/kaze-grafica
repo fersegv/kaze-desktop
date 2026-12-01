@@ -1,0 +1,136 @@
+#!/usr/bin/bash
+# Kaze OS: los drivers de la gráfica NVIDIA.
+#
+# Kaze OS se publica en dos versiones: la normal y otra igual pero con los
+# drivers de NVIDIA dentro (kaze-os-nvidia). No hay que elegir: con una gráfica
+# NVIDIA moderna (GTX 16xx, RTX 20xx o posterior), el sistema se pasa solo a la
+# versión con drivers la primera vez que arranca con Internet. Se descarga en
+# segundo plano y se activa al reiniciar. A partir de ahí, las actualizaciones
+# siguen en esa versión.
+#
+#   kaze-grafica cambiar    En la versión normal: si hay una NVIDIA moderna, pasar
+#                           a la versión con drivers (kaze-grafica-cambiar.service)
+#   kaze-grafica arranque   En la versión con drivers: comprobar, antes de la
+#                           pantalla de inicio, que han cargado. Si no (suele ser
+#                           por el arranque seguro), se usa el driver básico para
+#                           que haya imagen (kaze-grafica.service)
+#
+# Lo que va pasando se cuenta en /run/kaze-grafica/estado; la barra de Kaze lo
+# lee y avisa. Para volver atrás: `sudo bootc rollback` (o elegir la versión
+# anterior en el menú de arranque).
+set -u
+
+estado=/run/kaze-grafica/estado
+llave=/etc/pki/akmods/certs/akmods-ublue.der
+# La contraseña que se pide una sola vez en la pantalla azul del arranque seguro
+clave_llave=kazeos
+
+decir() {
+    mkdir -p "$(dirname "$estado")"
+    chmod 755 "$(dirname "$estado")"
+    echo "$*" >"$estado.nuevo"
+    chmod 644 "$estado.nuevo"
+    mv -f "$estado.nuevo" "$estado"
+    echo "Kaze: gráfica: $*"
+}
+
+# ¿Hay una tarjeta NVIDIA? Con "moderna", solo las que valen para los drivers
+# abiertos de NVIDIA: de la serie GTX 16xx / RTX 20xx (2018) en adelante.
+hay_nvidia() {
+    local tarjeta numero
+    for tarjeta in /sys/bus/pci/devices/*; do
+        [ "$(cat "$tarjeta/vendor" 2>/dev/null)" = 0x10de ] || continue
+        case "$(cat "$tarjeta/class" 2>/dev/null)" in
+            0x03*) ;;
+            *) continue ;;
+        esac
+        [ "${1:-}" = moderna ] || return 0
+        numero=$(cat "$tarjeta/device" 2>/dev/null)
+        [ $((numero)) -ge $((0x1e00)) ] && return 0
+    done
+    return 1
+}
+
+# ghcr.io/fersegv/kaze-os:latest -> ghcr.io/fersegv/kaze-os-nvidia:latest
+con_drivers() {
+    local imagen=$1 ultimo nombre etiqueta
+    ultimo=${imagen##*/}
+    case "$ultimo" in
+        *:*) nombre=${imagen%:*} etiqueta=${imagen##*:} ;;
+        *) nombre=$imagen etiqueta=latest ;;
+    esac
+    case "$nombre" in
+        *-nvidia) echo "$nombre:$etiqueta" ;;
+        *) echo "$nombre-nvidia:$etiqueta" ;;
+    esac
+}
+
+case "${1:-}" in
+    cambiar)
+        [ -e /usr/share/kaze/nvidia ] && exit 0
+        [ -e /usr/share/kaze/vivo ] && exit 0
+        [ -e /var/lib/kaze/nvidia-cambiado ] && exit 0
+        hay_nvidia moderna || exit 0
+        command -v bootc >/dev/null && command -v jq >/dev/null || exit 0
+
+        actual=$(bootc status --format=json 2>/dev/null | jq -r '.spec.image.image // empty')
+        [ -n "$actual" ] || exit 0
+        destino=$(con_drivers "$actual")
+        [ "$destino" = "$actual" ] && exit 0
+
+        # Hace falta Internet: se espera un rato a que conecte el wifi
+        command -v nm-online >/dev/null && nm-online -q -t 600
+        # Si esa versión no está publicada, no se toca nada
+        encontrada=0
+        for _ in 1 2 3; do
+            if skopeo inspect --no-tags "docker://$destino" >/dev/null 2>&1; then
+                encontrada=1
+                break
+            fi
+            sleep 20
+        done
+        [ "$encontrada" = 1 ] || exit 0
+
+        decir descargando
+        if bootc switch "$destino"; then
+            mkdir -p /var/lib/kaze
+            echo "$destino" >/var/lib/kaze/nvidia-cambiado
+            decir "listo $destino"
+        else
+            rm -f "$estado"
+            exit 1
+        fi
+        ;;
+
+    arranque)
+        [ -e /usr/share/kaze/nvidia ] || exit 0
+        hay_nvidia || exit 0
+        modprobe nvidia-drm 2>/dev/null
+        [ -d /sys/module/nvidia ] && exit 0
+
+        # No han cargado. Con el arranque seguro, el equipo solo carga drivers
+        # firmados con una llave que tú hayas aceptado: se deja pedida, y en el
+        # próximo arranque sale la pantalla azul para aceptarla
+        motivo=sin-driver
+        if command -v mokutil >/dev/null && [ -f "$llave" ] \
+            && mokutil --sb-state 2>/dev/null | grep -qi 'enabled' \
+            && ! mokutil --test-key "$llave" 2>/dev/null | grep -qi 'already enrolled'; then
+            if ! mokutil --list-new 2>/dev/null | grep -q .; then
+                hash=$(mktemp)
+                mokutil --generate-hash="$clave_llave" >"$hash" 2>/dev/null \
+                    && mokutil --import "$llave" --hash-file "$hash" >/dev/null 2>&1
+                rm -f "$hash"
+            fi
+            mokutil --list-new 2>/dev/null | grep -q . && motivo=llave
+        fi
+        decir "$motivo"
+        # Mientras tanto, el driver básico: que haya imagen
+        modprobe nouveau 2>/dev/null
+        ;;
+
+    *)
+        echo "Uso: kaze-grafica cambiar | arranque" >&2
+        exit 2
+        ;;
+esac
+exit 0

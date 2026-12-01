@@ -361,6 +361,11 @@ pub enum Orden {
     PulsarVentana { id: u64 },
     /// Cerrar una ventana
     CerrarVentana { id: u64 },
+    /// Traer una ventana al frente (si estaba minimizada o fuera de la pantalla,
+    /// vuelve). A diferencia de `PulsarVentana`, nunca la minimiza
+    ActivarVentana { id: u64 },
+    /// El icono de una ventana (un PNG), para el selector de Alt+Tab
+    IconoVentana { id: u64, ruta: String },
     /// Cerrar la sesión de Kaze (botón de apagar del menú inicio)
     CerrarSesion,
     /// Poner otro fondo de pantalla (se guarda para la próxima vez)
@@ -423,6 +428,16 @@ mod pruebas {
         let linea = a_linea(&orden);
         assert_eq!(linea, "{\"orden\":\"pulsar_ventana\",\"id\":7}\n");
         assert_eq!(de_linea::<Orden>(&linea), Some(orden));
+    }
+
+    #[test]
+    fn ordenes_de_ventana() {
+        assert_eq!(
+            de_linea::<Orden>("{\"orden\":\"activar_ventana\",\"id\":3}"),
+            Some(Orden::ActivarVentana { id: 3 })
+        );
+        let orden = Orden::IconoVentana { id: 4, ruta: "/run/user/1000/kaze-iconos/4.png".into() };
+        assert_eq!(de_linea::<Orden>(&a_linea(&orden)), Some(orden));
     }
 
     #[test]

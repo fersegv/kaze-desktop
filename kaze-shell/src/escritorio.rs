@@ -30,7 +30,7 @@ use kaze_ui::{
 };
 
 use crate::{
-    apps, menu,
+    apps,
     personalizar::{Pagina, Personalizar},
     widgets::Widgets,
 };
@@ -143,8 +143,13 @@ pub struct Escritorio {
 
 struct Interior {
     ventana: gtk::ApplicationWindow,
+    canal: crate::ipc::Canal,
     fijo: gtk::Fixed,
     lienzo: gtk::DrawingArea,
+    /// El rectángulo de selección. Es una pieza pequeña que se mueve y cambia de
+    /// tamaño: así, al arrastrar, solo se repinta ese trozo y no la pantalla entera
+    /// (se nota mucho en equipos lentos: el rectángulo sigue al ratón sin retraso)
+    goma: gtk::Box,
     aviso: gtk::Label,
     carpeta: PathBuf,
     iconos: RefCell<Vec<Icono>>,
@@ -172,7 +177,12 @@ struct Interior {
 }
 
 impl Escritorio {
-    pub fn nuevo(app: &gtk::Application, menu: MenuContextual, personalizar: Personalizar) -> Self {
+    pub fn nuevo(
+        app: &gtk::Application,
+        menu: MenuContextual,
+        personalizar: Personalizar,
+        canal: crate::ipc::Canal,
+    ) -> Self {
         let ventana = gtk::ApplicationWindow::new(app);
         ventana.add_css_class("escritorio");
         ventana.init_layer_shell();
@@ -195,9 +205,17 @@ impl Escritorio {
         aviso.set_can_target(false);
         aviso.set_visible(false);
 
+        let goma = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        goma.add_css_class("escritorio-goma");
+        goma.set_halign(gtk::Align::Start);
+        goma.set_valign(gtk::Align::Start);
+        goma.set_can_target(false);
+        goma.set_visible(false);
+
         let capas = gtk::Overlay::new();
         capas.set_child(Some(&fijo));
         capas.add_overlay(&lienzo);
+        capas.add_overlay(&goma);
         capas.add_overlay(&aviso);
         ventana.set_child(Some(&capas));
         let widgets = Widgets::nuevos(&capas, personalizar.clone());
@@ -205,8 +223,10 @@ impl Escritorio {
         let escritorio = Escritorio {
             i: Rc::new(Interior {
                 ventana,
+                canal,
                 fijo,
                 lienzo,
+                goma,
                 aviso,
                 carpeta: sistema::carpeta_escritorio(),
                 iconos: RefCell::new(Vec::new()),
@@ -244,21 +264,6 @@ impl Escritorio {
     // ───────────── Montaje ─────────────
 
     fn conectar(&self, capas: &gtk::Overlay) {
-        // El rectángulo de selección
-        let debil = Rc::downgrade(&self.i);
-        self.i.lienzo.set_draw_func(move |_, cairo, _, _| {
-            let Some(i) = debil.upgrade() else { return };
-            let Some((x0, y0, x1, y1)) = i.rectangulo.get() else { return };
-            let (x, y) = (x0.min(x1).floor() + 0.5, y0.min(y1).floor() + 0.5);
-            let (ancho, alto) = ((x1 - x0).abs().floor(), (y1 - y0).abs().floor());
-            cairo.rectangle(x, y, ancho, alto);
-            cairo.set_source_rgba(0.47, 0.63, 0.92, 0.20);
-            let _ = cairo.fill_preserve();
-            cairo.set_source_rgba(0.55, 0.70, 0.96, 0.85);
-            cairo.set_line_width(1.0);
-            let _ = cairo.stroke();
-        });
-
         // Al cambiar el tamaño de la pantalla, se recolocan los iconos
         let escritorio = self.clone();
         self.i.lienzo.connect_resize(move |_, ancho, alto| {
@@ -609,6 +614,20 @@ impl Escritorio {
         }
     }
 
+    /// Pone el rectángulo de selección donde toca (o lo esconde si no hay).
+    fn pintar_goma(&self) {
+        let Some((x0, y0, x1, y1)) = self.i.rectangulo.get() else {
+            self.i.goma.set_visible(false);
+            return;
+        };
+        let (x, y) = (x0.min(x1).floor() as i32, y0.min(y1).floor() as i32);
+        let (ancho, alto) = ((x1 - x0).abs().floor() as i32, (y1 - y0).abs().floor() as i32);
+        self.i.goma.set_margin_start(x.max(0));
+        self.i.goma.set_margin_top(y.max(0));
+        self.i.goma.set_size_request(ancho.max(1), alto.max(1));
+        self.i.goma.set_visible(true);
+    }
+
     fn empieza_arrastre(&self, gesto: &gtk::GestureDrag, x: f64, y: f64) {
         if self.i.widgets.ocupa(x, y) {
             gesto.set_state(gtk::EventSequenceState::Denied);
@@ -627,6 +646,7 @@ impl Escritorio {
             let base = if ctrl { self.i.seleccion.borrow().clone() } else { HashSet::new() };
             self.i.base_seleccion.replace(base);
             self.i.rectangulo.set(Some((x, y, x, y)));
+            self.pintar_goma();
             self.i.arrastre.replace(Some(Arrastre::Rectangulo));
         }
     }
@@ -638,6 +658,7 @@ impl Escritorio {
                 let Some((x0, y0)) = gesto.start_point() else { return };
                 let (x1, y1) = (x0 + dx, y0 + dy);
                 self.i.rectangulo.set(Some((x0, y0, x1, y1)));
+                self.pintar_goma();
                 let zona = graphene::Rect::new(
                     x0.min(x1) as f32,
                     y0.min(y1) as f32,
@@ -658,7 +679,6 @@ impl Escritorio {
                 drop(arrastre);
                 self.i.seleccion.replace(seleccion);
                 self.pintar_seleccion();
-                self.i.lienzo.queue_draw();
             }
             Some(Arrastre::Iconos { origen, inicio, movido }) => {
                 if !*movido && dx.hypot(dy) < UMBRAL_ARRASTRE {
@@ -702,7 +722,7 @@ impl Escritorio {
         match arrastre {
             Some(Arrastre::Rectangulo) => {
                 self.i.rectangulo.set(None);
-                self.i.lienzo.queue_draw();
+                self.pintar_goma();
             }
             Some(Arrastre::Iconos { inicio, movido: true, .. }) => self.soltar_iconos(&inicio, dx, dy),
             _ => {}
@@ -994,7 +1014,10 @@ impl Escritorio {
             .find(|i| i.ruta == ruta)
             .and_then(|i| i.app.clone());
         match app {
-            Some(app) => app.abrir(),
+            // Si la app ya está abierta, su ventana pasa al frente
+            Some(app) => {
+                crate::ventanas::abrir(&app, &self.i.canal, false);
+            }
             None => sistema::abrir(ruta),
         }
     }
@@ -1209,7 +1232,7 @@ fn crear_icono(ruta: &Path, tamano: TamanoIconos) -> Option<Icono> {
 
     let lado = tamano.icono();
     let imagen = match &app {
-        Some(app) => menu::icono(&app.icono, lado),
+        Some(app) => crate::iconos_apps::imagen(&app.icono, lado),
         None => {
             let imagen = gtk::Image::from_gicon(&gio::content_type_get_icon(&tipo));
             imagen.set_pixel_size(lado);

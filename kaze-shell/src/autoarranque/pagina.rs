@@ -65,7 +65,7 @@ fn pintar_lista(lista: &gtk::Box) {
 fn fila(lista: &gtk::Box, entrada: Entrada) -> gtk::Box {
     let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     fila.add_css_class("ajustes-tarjeta");
-    let icono = crate::menu::icono(&entrada.icono, 32);
+    let icono = crate::iconos_apps::imagen(&entrada.icono, 32);
     icono.set_valign(gtk::Align::Center);
     let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
     textos.set_hexpand(true);
@@ -154,7 +154,7 @@ fn selector_de_apps(al_anadir: Rc<dyn Fn()>) -> gtk::Popover {
                     continue;
                 }
                 let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                fila.append(&crate::menu::icono(&app.icono, 24));
+                fila.append(&crate::iconos_apps::imagen(&app.icono, 24));
                 let nombre = gtk::Label::new(Some(&app.nombre));
                 nombre.set_xalign(0.0);
                 nombre.set_ellipsize(gtk::pango::EllipsizeMode::End);

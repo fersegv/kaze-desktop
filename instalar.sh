@@ -27,4 +27,13 @@ done
   install -Dm"$permisos" "sistema/$archivo" "$destino/$archivo"
 done
 
+# Los punteros de Kaze también con sus nombres antiguos (left_ptr, hand2, xterm…),
+# que es como los piden las apps de X11
+punteros="$destino/usr/share/icons/Kaze"
+if [ -f "$punteros/alias.txt" ]; then
+  while read -r alias nombre; do
+    [ -n "$alias" ] && [ -f "$punteros/cursors/$nombre" ] && ln -sf "$nombre" "$punteros/cursors/$alias"
+  done <"$punteros/alias.txt"
+fi
+
 echo "Kaze instalado en $destino"

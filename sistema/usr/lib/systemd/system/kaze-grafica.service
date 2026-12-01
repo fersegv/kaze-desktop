@@ -1,0 +1,14 @@
+[Unit]
+Description=Kaze OS: comprobar los drivers de la gráfica NVIDIA
+Documentation=https://github.com/fersegv/kaze-desktop
+# Solo en la versión de Kaze OS con drivers de NVIDIA, y antes de la pantalla de inicio
+ConditionPathExists=/usr/share/kaze/nvidia
+After=systemd-modules-load.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kaze-grafica arranque
+
+[Install]
+WantedBy=multi-user.target

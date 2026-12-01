@@ -252,12 +252,18 @@ if [ "$montado" = 1 ]; then
         done
         echo "Redes wifi guardadas: $redes"
         # El menú de arranque "Kaze OS / Windows" (solo sale si hay un Windows)
-        arranque=$(lsblk -nrpo NAME,LABEL "$disco" | awk '$2=="boot" {print $1; exit}')
-        if [ -n "$arranque" ] && [ -x /usr/libexec/kaze-menu-arranque ]; then
-            mkdir -p /run/kaze-arranque
-            if mount "$arranque" /run/kaze-arranque; then
-                /usr/libexec/kaze-menu-arranque /run/kaze-arranque/grub2 || true
-                umount /run/kaze-arranque || umount -l /run/kaze-arranque || true
+        # La carpeta de GRUB está dentro del propio sistema (/boot/grub2); en
+        # discos con una partición de arranque aparte, en ella
+        if [ -x /usr/libexec/kaze-menu-arranque ]; then
+            arranque=$(lsblk -nrpo NAME,LABEL "$disco" | awk '$2=="boot" {print $1; exit}')
+            if [ -d "$destino/boot/grub2" ]; then
+                /usr/libexec/kaze-menu-arranque "$destino/boot/grub2" || true
+            elif [ -n "$arranque" ]; then
+                mkdir -p /run/kaze-arranque
+                if mount "$arranque" /run/kaze-arranque; then
+                    /usr/libexec/kaze-menu-arranque /run/kaze-arranque/grub2 || true
+                    umount /run/kaze-arranque || umount -l /run/kaze-arranque || true
+                fi
             fi
         fi
         cp "$registro" "$destino/kaze-instalar.log" 2>/dev/null || true

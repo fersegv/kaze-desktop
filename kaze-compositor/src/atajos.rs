@@ -28,7 +28,7 @@ use smithay::{
     backend::{
         input::KeyState,
         renderer::{
-            element::{AsRenderElements, Kind, surface::WaylandSurfaceRenderElement, utils::RescaleRenderElement},
+            element::Kind,
             gles::{GlesPixelProgram, GlesRenderer, Uniform, UniformName, UniformType, UniformValue, element::PixelShaderElement},
         },
     },
@@ -37,7 +37,7 @@ use smithay::{
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
 };
 
-use crate::{Kaze, render::KazeElemento, ventana::Ventana};
+use crate::{Kaze, ventana::Ventana};
 
 /// Lo que puede hacer un atajo.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,6 +47,7 @@ pub enum Accion {
     AlternarCentro,
     CambiarVentana { hacia_atras: bool },
     CancelarSelector,
+    ConfirmarSelector,
     CerrarVentana,
     AbrirTerminal,
     AbrirArchivos,
@@ -67,28 +68,26 @@ pub enum Accion {
     Capturar(kaze_ipc::ModoCaptura),
 }
 
-/// El selector de Alt+Tab mientras está abierto.
-pub struct Selector {
-    /// Ventanas en orden: la de arriba primero
-    pub ventanas: Vec<Window>,
-    /// La que está elegida ahora mismo
-    pub elegida: usize,
-}
-
 /// Estado de los atajos que Kaze necesita recordar.
 #[derive(Default)]
 pub struct Atajos {
-    pub selector: Option<Selector>,
+    pub selector: Option<crate::selector::Selector>,
+    /// Hay un clic a medias que se quedó el selector (su "soltar" tampoco va a las apps)
+    pub clic_del_selector: bool,
     /// Se ha soltado Alt: hay que confirmar el selector al acabar de procesar la tecla
     confirmar_pendiente: bool,
     /// La tecla Windows está pulsada y no se ha pulsado nada más con ella
     windows_sola: bool,
     /// Se ha soltado la tecla Windows "sola": hay que abrir/cerrar el menú
     menu_pendiente: bool,
-    /// Ventanas escondidas con "Mostrar escritorio" y dónde estaban
-    escondidas: Vec<(Window, Point<i32, Logical>)>,
+    /// Ventanas que se minimizaron con "Mostrar escritorio" (para devolverlas)
+    escondidas: Vec<Window>,
     /// Tamaño y posición de las ventanas antes de maximizarlas o pegarlas a un lado
     pub antes: Vec<(Window, Rectangle<i32, Logical>)>,
+    /// Cómo está encajada cada una (maximizada, a un lado) y en qué zona se quedó su
+    /// contenido: si la zona cambia (le llega su barra de título, cambia el tamaño
+    /// de la barra de tareas…), se recoloca
+    encajes: Vec<(Window, Colocacion, Rectangle<i32, Logical>)>,
     /// Shader de rectángulos con esquinas redondeadas (se compila una vez)
     pub forma_redondeada: Option<GlesPixelProgram>,
 }
@@ -153,8 +152,19 @@ impl Kaze {
             Some(Accion::AlternarMenu)
         } else if sym == Keysym::Tab && mods.alt {
             Some(Accion::CambiarVentana { hacia_atras: mods.shift })
-        } else if sym == Keysym::Escape && self.atajos.selector.is_some() {
-            Some(Accion::CancelarSelector)
+        } else if self.atajos.selector.is_some() && mods.alt {
+            // Con el selector abierto: flechas para moverse, Intro para elegir
+            if sym == Keysym::Escape {
+                Some(Accion::CancelarSelector)
+            } else if sym == Keysym::Right || sym == Keysym::Down {
+                Some(Accion::CambiarVentana { hacia_atras: false })
+            } else if sym == Keysym::Left || sym == Keysym::Up {
+                Some(Accion::CambiarVentana { hacia_atras: true })
+            } else if sym == Keysym::Return || sym == Keysym::KP_Enter || sym == Keysym::space {
+                Some(Accion::ConfirmarSelector)
+            } else {
+                None
+            }
         } else if sym == Keysym::F4 && mods.alt && !mods.ctrl {
             Some(Accion::CerrarVentana)
         } else if !tecla_windows {
@@ -201,11 +211,9 @@ impl Kaze {
         if std::mem::take(&mut self.atajos.menu_pendiente) {
             self.ejecutar(Accion::AlternarMenu);
         }
-        if std::mem::take(&mut self.atajos.confirmar_pendiente)
-            && let Some(selector) = self.atajos.selector.take()
-                && let Some(ventana) = selector.ventanas.get(selector.elegida).cloned() {
-                    self.enfocar(&ventana);
-                }
+        if std::mem::take(&mut self.atajos.confirmar_pendiente) {
+            self.confirmar_selector();
+        }
     }
 
     fn ejecutar(&mut self, accion: Accion) {
@@ -215,7 +223,8 @@ impl Kaze {
             Accion::CambiarTerminal(numero) => crate::sesion::cambiar_terminal(self, numero),
             Accion::Salir => self.loop_signal.stop(),
             Accion::CambiarVentana { hacia_atras } => self.mover_selector(hacia_atras),
-            Accion::CancelarSelector => self.atajos.selector = None,
+            Accion::CancelarSelector => self.cancelar_selector(),
+            Accion::ConfirmarSelector => self.confirmar_selector(),
             Accion::CerrarVentana => {
                 if let Some(ventana) = self.ventana_activa() {
                     // Pedimos a la app que se cierre (puede preguntar "¿guardar cambios?")
@@ -271,41 +280,64 @@ impl Kaze {
         self.space.elements().for_each(|v| v.enviar_pendiente());
     }
 
-    fn mover_selector(&mut self, hacia_atras: bool) {
-        let selector = self.atajos.selector.get_or_insert_with(|| Selector {
-            ventanas: self.space.elements().rev().filter(|v| v.en_barra()).cloned().collect(),
-            elegida: 0,
-        });
-        let total = selector.ventanas.len();
-        if total == 0 {
-            self.atajos.selector = None;
+    /// Win+D: minimiza todo para ver el escritorio; otra vez, lo devuelve.
+    fn mostrar_escritorio(&mut self) {
+        let escondidas = std::mem::take(&mut self.atajos.escondidas);
+        let por_volver: Vec<Window> = escondidas
+            .into_iter()
+            .filter(|v| self.ipc.minimizadas.iter().any(|(m, _)| m == v))
+            .collect();
+        if !por_volver.is_empty() {
+            // Vuelven en el mismo orden en que estaban (la de arriba, la última)
+            for ventana in &por_volver {
+                self.sacar_de_minimizadas(ventana);
+            }
+            if let Some(ventana) = por_volver.last() {
+                self.enfocar(ventana);
+            }
             return;
         }
-        selector.elegida = if hacia_atras {
-            (selector.elegida + total - 1) % total
-        } else {
-            (selector.elegida + 1) % total
-        };
-    }
-
-    fn mostrar_escritorio(&mut self) {
-        if self.atajos.escondidas.is_empty() {
-            let ventanas: Vec<Window> = self.space.elements().cloned().collect();
-            for ventana in ventanas {
-                if let Some(posicion) = self.space.element_location(&ventana) {
-                    self.space.unmap_elem(&ventana);
-                    self.atajos.escondidas.push((ventana, posicion));
-                }
-            }
-        } else {
-            // Volvemos a mostrarlas en el mismo orden en que estaban
-            for (ventana, posicion) in std::mem::take(&mut self.atajos.escondidas) {
-                self.space.map_element(ventana, posicion, false);
-            }
-            if let Some(ventana) = self.space.elements().last().cloned() {
-                self.enfocar(&ventana);
+        let visibles: Vec<Window> = self.space.elements().filter(|v| !v.es_suelta()).cloned().collect();
+        for ventana in &visibles {
+            if let Some(posicion) = self.space.element_location(ventana) {
+                self.space.unmap_elem(ventana);
+                self.ipc.minimizadas.push((ventana.clone(), posicion));
             }
         }
+        self.atajos.escondidas = visibles;
+        match self.seat.get_pointer().and_then(|p| self.escritorio_bajo(p.current_location())) {
+            Some(escritorio) => {
+                if let Some(teclado) = self.seat.get_keyboard() {
+                    teclado.set_focus(self, Some(escritorio.into()), SERIAL_COUNTER.next_serial());
+                }
+            }
+            None => {
+                if let Some(teclado) = self.seat.get_keyboard() {
+                    teclado.set_focus(self, None, SERIAL_COUNTER.next_serial());
+                }
+            }
+        }
+    }
+
+    /// Devuelve a la pantalla una ventana minimizada, donde estaba. false si no lo estaba.
+    pub fn sacar_de_minimizadas(&mut self, ventana: &Window) -> bool {
+        let Some(indice) = self.ipc.minimizadas.iter().position(|(v, _)| v == ventana) else {
+            return false;
+        };
+        let (ventana, posicion) = self.ipc.minimizadas.remove(indice);
+        // Vuelve a su sitio, no al centro como una ventana nueva
+        self.aperturas.reaparece(&ventana);
+        self.space.map_element(ventana, posicion, true);
+        true
+    }
+
+    /// Trae una ventana al frente pase lo que pase: si estaba minimizada, vuelve; si
+    /// se había quedado fuera de la pantalla, entra. Y recibe el teclado.
+    pub fn activar(&mut self, ventana: &Window) {
+        self.sacar_de_minimizadas(ventana);
+        self.meter_en_pantalla(ventana);
+        self.enfocar(ventana);
+        self.pedir_fotograma();
     }
 
     /// Zona útil de la pantalla.
@@ -352,11 +384,54 @@ impl Kaze {
             && let Some(posicion) = self.space.element_location(ventana)
         {
             let tamano = ventana.geometry().size;
-            self.atajos.antes.push((ventana.clone(), Rectangle::new(posicion, tamano)));
+            let antes = if tamano.is_empty() {
+                // Una ventana que nace maximizada: al restaurarla, como la última
+                // vez que no lo estuvo (o, si es nueva, centrada a un tamaño cómodo)
+                crate::memoria::clave_de(ventana)
+                    .and_then(|clave| self.memoria.de(&clave))
+                    .map(|recuerdo| recuerdo.zona())
+                    .or_else(|| {
+                        let libre = self.zona_de(Colocacion::Maximizada)?;
+                        let tamano = Size::from((libre.size.w * 2 / 3, libre.size.h * 3 / 4));
+                        let donde = libre.loc
+                            + Point::from(((libre.size.w - tamano.w) / 2, (libre.size.h - tamano.h) / 2));
+                        Some(Rectangle::new(donde, tamano))
+                    })
+                    .unwrap_or(destino)
+            } else {
+                Rectangle::new(posicion, tamano)
+            };
+            self.atajos.antes.push((ventana.clone(), antes));
         }
 
         ventana.pedir_zona(destino, colocacion == Colocacion::Maximizada);
         self.space.map_element(ventana.clone(), destino.loc, true);
+        self.atajos.encajes.retain(|(v, _, _)| v != ventana);
+        self.atajos.encajes.push((ventana.clone(), colocacion, destino));
+        self.recordar_ventana(ventana);
+    }
+
+    /// Las ventanas maximizadas o pegadas a un lado siguen ocupando justo su zona
+    /// aunque esta cambie: cuando a una ventana que nace maximizada le llega su
+    /// barra de título, o si cambia el alto de la barra de tareas. Se mira en cada
+    /// fotograma (no cuesta nada: casi nunca hay nada que hacer).
+    pub fn reajustar_encajadas(&mut self) {
+        let antes = &self.atajos.antes;
+        self.atajos.encajes.retain(|(v, _, _)| antes.iter().any(|(a, _)| a == v));
+        for i in 0..self.atajos.encajes.len() {
+            let (ventana, colocacion, puesta) = self.atajos.encajes[i].clone();
+            if self.space.element_location(&ventana).is_none() || ventana.a_pantalla_completa() {
+                continue;
+            }
+            let Some(zona) = self.zona_de(colocacion) else { continue };
+            let destino = self.zona_contenido(&ventana, zona);
+            if destino != puesta {
+                ventana.pedir_zona(destino, colocacion == Colocacion::Maximizada);
+                self.space.map_element(ventana, destino.loc, false);
+                self.atajos.encajes[i].2 = destino;
+                self.pedir_fotograma();
+            }
+        }
     }
 
     fn restaurar(&mut self) {
@@ -374,8 +449,11 @@ impl Kaze {
         };
         let ventana = ventana.clone();
         let (_, antes) = self.atajos.antes.remove(indice);
+        // Por si donde estaba ya no hay pantalla (o ahora la tapa la barra de tareas)
+        let antes = self.zona_dentro(&ventana, antes);
         ventana.pedir_zona(antes, false);
-        self.space.map_element(ventana, antes.loc, true);
+        self.space.map_element(ventana.clone(), antes.loc, true);
+        self.recordar_zona(&ventana, antes, false);
         true
     }
 
@@ -385,82 +463,6 @@ impl Kaze {
             self.atajos.forma_redondeada = compilar_forma_redondeada(renderer);
         }
         self.atajos.forma_redondeada.clone()
-    }
-
-    /// Dibuja el selector de Alt+Tab: un panel con miniaturas de todas las ventanas.
-    /// Devuelve los elementos de delante hacia atrás.
-    pub fn dibujar_selector(&mut self, renderer: &mut GlesRenderer, escala: f64) -> Vec<KazeElemento> {
-        let mut elementos = Vec::new();
-        if self.atajos.selector.is_none() {
-            return elementos;
-        }
-        let Some(forma) = self.asegurar_forma(renderer) else {
-            return elementos;
-        };
-        let Some(selector) = &self.atajos.selector else {
-            return elementos;
-        };
-        let Some(pantalla) = self.zona_pantalla() else {
-            return elementos;
-        };
-
-        const HUECO_ANCHO: i32 = 240;
-        const HUECO_ALTO: i32 = 160;
-        const SEPARACION: i32 = 20;
-        const MARGEN: i32 = 28;
-
-        let total = selector.ventanas.len() as i32;
-        let ancho_panel = total * HUECO_ANCHO + (total - 1).max(0) * SEPARACION + 2 * MARGEN;
-        let alto_panel = HUECO_ALTO + 2 * MARGEN;
-        let panel = Rectangle::new(
-            pantalla.loc
-                + Point::from(((pantalla.size.w - ancho_panel) / 2, (pantalla.size.h - alto_panel) / 2)),
-            Size::from((ancho_panel, alto_panel)),
-        );
-
-        let mut marco = None;
-        for (i, ventana) in selector.ventanas.iter().enumerate() {
-            let hueco = panel.loc
-                + Point::from((MARGEN + i as i32 * (HUECO_ANCHO + SEPARACION), MARGEN));
-            let geometria = ventana.geometry();
-            if geometria.size.is_empty() {
-                continue;
-            }
-            // Miniatura: la ventana real, encogida para caber en su hueco
-            let reduccion = (HUECO_ANCHO as f64 / geometria.size.w as f64)
-                .min(HUECO_ALTO as f64 / geometria.size.h as f64)
-                .min(1.0);
-            let ancho = (geometria.size.w as f64 * reduccion) as i32;
-            let alto = (geometria.size.h as f64 * reduccion) as i32;
-            let esquina = hueco + Point::from(((HUECO_ANCHO - ancho) / 2, (HUECO_ALTO - alto) / 2));
-
-            let donde_pintar = (esquina - geometria.loc).to_physical_precise_round(escala);
-            let origen = esquina.to_physical_precise_round(escala);
-            let superficies: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                ventana.render_elements(renderer, donde_pintar, escala.into(), 1.0);
-            elementos.extend(superficies.into_iter().map(|superficie| {
-                KazeElemento::Ventana(RescaleRenderElement::from_element(superficie, origen, reduccion))
-            }));
-
-            if i == selector.elegida {
-                marco = Some(Rectangle::new(
-                    hueco - Point::from((10, 10)),
-                    Size::from((HUECO_ANCHO + 20, HUECO_ALTO + 20)),
-                ));
-            }
-        }
-
-        // Detrás de las miniaturas: el marco de la elegida y, al fondo, el panel
-        // Colores ya multiplicados por la opacidad, según el modo claro u oscuro
-        let (color_marco, color_panel) = match self.tema {
-            kaze_ipc::Tema::Oscuro => ([0.14, 0.14, 0.14, 0.14], [0.07, 0.07, 0.08, 0.88]),
-            kaze_ipc::Tema::Claro => ([0.0, 0.0, 0.0, 0.10], [0.85, 0.85, 0.87, 0.90]),
-        };
-        if let Some(marco) = marco {
-            elementos.push(KazeElemento::Forma(rectangulo_redondeado(&forma, marco, color_marco, 12.0)));
-        }
-        elementos.push(KazeElemento::Forma(rectangulo_redondeado(&forma, panel, color_panel, 20.0)));
-        elementos
     }
 }
 

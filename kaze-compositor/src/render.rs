@@ -73,6 +73,9 @@ impl Kaze {
     pub fn preparar_fotograma(&mut self) {
         self.aperturas.limpiar(&self.space);
         self.cierres.retain(|cierre| !cierre.terminado());
+        // Una ventana minimizada puede cerrarse sin avisar (su app se ha cerrado)
+        self.ipc.minimizadas.retain(|(v, _)| smithay::utils::IsAlive::alive(v));
+        self.reajustar_encajadas();
 
         let ventanas: Vec<Window> = self.space.elements().cloned().collect();
         for ventana in ventanas {
@@ -87,26 +90,73 @@ impl Kaze {
                 self.enfocar(&ventana);
                 continue;
             }
-            // Las ventanas nuevas se abren centradas en la pantalla donde está el ratón,
-            // en cascada: cada una un poco más abajo y a la derecha
-            let raton = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
-            let Some(zona) = self.salida_en(raton).and_then(|s| self.space.output_geometry(&s)) else {
-                continue;
-            };
-            // Con su barra de título, si se la pone Kaze
-            let alto_barra = self.alto_barra(&ventana);
-            let tamano = ventana.geometry().size + smithay::utils::Size::from((0, alto_barra));
-            let otras = (self.space.elements().count() as i32 - 1).max(0);
-            let desplazamiento = (otras % 8) * 32;
-            let centrada: Point<i32, Logical> = (
-                zona.loc.x + ((zona.size.w - tamano.w) / 2).max(0) + desplazamiento,
-                zona.loc.y + ((zona.size.h - tamano.h) / 2).max(0) + desplazamiento + alto_barra,
-            )
-                .into();
-            self.space.map_element(ventana.clone(), centrada, true);
-            // La ventana nueva recibe el teclado
-            self.enfocar(&ventana);
+            self.colocar_nueva(&ventana);
         }
+    }
+
+    /// Una ventana recién abierta: donde la dejaste la última vez; si es la primera
+    /// vez, centrada en la pantalla del ratón. Los diálogos, centrados sobre su
+    /// ventana. Y siempre entera dentro de la pantalla, por encima de la barra.
+    fn colocar_nueva(&mut self, ventana: &Window) {
+        use crate::memoria::{clave_de, en_cascada, meter_en};
+        let raton = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
+        let alto_barra = self.alto_barra(ventana);
+        let barra = smithay::utils::Size::from((0, alto_barra));
+        let actual = ventana.geometry().size;
+
+        let padre = ventana
+            .toplevel()
+            .and_then(|t| t.parent())
+            .and_then(|s| self.ventana_de_superficie(&s))
+            .and_then(|p| self.zona_entera(&p));
+        let recuerdo = clave_de(ventana).and_then(|clave| self.memoria.de(&clave));
+
+        let (zona, libre) = if let Some(padre) = padre {
+            let tamano = actual + barra;
+            let donde = padre.loc + Point::from(((padre.size.w - tamano.w) / 2, (padre.size.h - tamano.h) / 2));
+            let centro = (padre.loc + Point::from((padre.size.w / 2, padre.size.h / 2))).to_f64();
+            (Rectangle::new(donde, tamano), self.zona_libre_en(centro))
+        } else if let Some(recuerdo) = recuerdo {
+            let contenido = recuerdo.zona();
+            let centro = (contenido.loc + Point::from((contenido.size.w / 2, contenido.size.h / 2))).to_f64();
+            // Si ya no hay pantalla donde estaba, en la del ratón
+            let libre = self
+                .space
+                .outputs()
+                .filter_map(|s| self.space.output_geometry(s))
+                .any(|z| z.to_f64().contains(centro))
+                .then(|| self.zona_libre_en(centro))
+                .flatten()
+                .or_else(|| self.zona_libre_en(raton));
+            (Rectangle::new(contenido.loc - Point::from((0, alto_barra)), contenido.size + barra), libre)
+        } else {
+            let libre = self.zona_libre_en(raton);
+            let tamano = actual + barra;
+            let donde = libre
+                .map(|l| l.loc + Point::from(((l.size.w - tamano.w) / 2, (l.size.h - tamano.h) / 2)))
+                .unwrap_or_default();
+            (Rectangle::new(donde, tamano), libre)
+        };
+        let Some(libre) = libre else { return };
+
+        let mut zona = meter_en(libre, zona);
+        if padre.is_none() {
+            // Que no caiga justo encima de otra ventana (se taparían del todo)
+            let ocupadas: Vec<Point<i32, Logical>> = self
+                .space
+                .elements()
+                .filter(|v| *v != ventana && !v.es_suelta())
+                .filter_map(|v| self.zona_entera(v).map(|z| z.loc))
+                .collect();
+            zona = en_cascada(libre, zona, &ocupadas);
+        }
+        let contenido = self.zona_contenido(ventana, zona);
+        if contenido.size != actual {
+            ventana.pedir_zona(contenido, false);
+        }
+        self.space.map_element(ventana.clone(), contenido.loc, true);
+        // La ventana nueva recibe el teclado
+        self.enfocar(ventana);
     }
 
     /// La pantalla que contiene un punto (o la primera, si el punto cae fuera de todas).

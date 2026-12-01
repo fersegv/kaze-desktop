@@ -93,6 +93,11 @@ pub struct Kaze {
     /// Gestor de ventanas X11 (XWayland), cuando ya está en marcha
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
+    /// Dónde dejaste cada app la última vez (posición, tamaño, maximizada)
+    pub memoria: crate::memoria::Memoria,
+    /// Para que una app pueda pedir pasar al frente (al abrir un enlace, al
+    /// volver a lanzarla estando ya abierta…)
+    pub activacion: smithay::wayland::xdg_activation::XdgActivationState,
     /// Ventanas a pantalla completa y dónde estaban antes
     pub antes_completa: Vec<(Window, smithay::utils::Rectangle<i32, Logical>)>,
     /// La ventana de desarrollo y la GPU
@@ -113,7 +118,15 @@ impl Kaze {
 
         // Initialize protocols needed for displaying windows
         let compositor_state = CompositorState::new::<Self>(&dh);
-        let xdg_shell_state = XdgShellState::new::<Self>(&dh);
+        // Les decimos a las apps que aquí se puede minimizar, maximizar y poner a
+        // pantalla completa: las que dibujan su barra (Chrome…) enseñan esos botones
+        let xdg_shell_state = {
+            use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
+            XdgShellState::new_with_capabilities::<Self>(
+                &dh,
+                [WmCapabilities::Maximize, WmCapabilities::Minimize, WmCapabilities::Fullscreen],
+            )
+        };
         let capas_state = WlrLayerShellState::new::<Self>(&dh);
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
         let popups = PopupManager::default();
@@ -132,6 +145,11 @@ impl Kaze {
         let xwayland_shell_state = smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(&dh);
         // Para que las apps dejen a Kaze ponerles la barra de título
         let xdg_decoration_state = smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(&dh);
+
+        let activacion = smithay::wayland::xdg_activation::XdgActivationState::new::<Self>(&dh);
+        // Las apps piden la forma del puntero por su nombre (flecha, mano, "I"…) y
+        // lo pinta Kaze: el mismo puntero y el mismo tamaño en todas
+        smithay::wayland::cursor_shape::CursorShapeManagerState::new::<Self>(&dh);
 
         // Las apps que reproducen vídeo o están en una llamada pueden pedir que no se bloquee
         smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
@@ -224,6 +242,8 @@ impl Kaze {
             xwm: None,
             xwayland_shell_state,
             antes_completa: Vec::new(),
+            memoria: Default::default(),
+            activacion,
         }
     }
 

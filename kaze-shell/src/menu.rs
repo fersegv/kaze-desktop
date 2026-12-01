@@ -8,7 +8,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gtk::{gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use kaze_ipc::Orden;
+use kaze_ipc::{AlineacionBarra, Orden};
 
 use crate::{
     apps,
@@ -29,7 +29,9 @@ pub struct Menu {
     panel: gtk::Box,
     buscador: gtk::SearchEntry,
     cuadricula: gtk::FlowBox,
+    titulo: gtk::Label,
     apps: Rc<RefCell<Vec<apps::App>>>,
+    canal: Canal,
     personalizar: Personalizar,
     /// Ha llegado a tener el teclado (para cerrar al perderlo, no antes)
     activo_alguna_vez: Rc<RefCell<bool>>,
@@ -42,7 +44,8 @@ impl Menu {
         ventana.init_layer_shell();
         ventana.set_layer(Layer::Overlay);
         ventana.set_namespace(Some("kaze-menu"));
-        // Pegado abajo y centrado, justo encima de la barra
+        // Pegado abajo, justo encima de la barra (centrado o a la izquierda, según
+        // dónde esté el botón de inicio: ver `colocar`)
         ventana.set_anchor(Edge::Bottom, true);
         ventana.set_margin(Edge::Bottom, 4);
         // Mientras está abierto, todo lo que escribes va al buscador
@@ -80,7 +83,6 @@ impl Menu {
             .build();
         panel.append(&desplazable);
 
-        panel.append(&pie(&canal));
         ventana.set_child(Some(&panel));
 
         let menu = Menu {
@@ -88,12 +90,22 @@ impl Menu {
             panel,
             buscador,
             cuadricula,
+            titulo,
             apps: Rc::new(RefCell::new(Vec::new())),
+            canal,
             personalizar,
             activo_alguna_vez: Rc::new(RefCell::new(false)),
         };
+        menu.panel.append(&menu.pie());
         menu.conectar();
+        menu.colocar(kaze_ui::tema::apariencia_actual().barra.alineacion);
         menu
+    }
+
+    /// El menú sale encima del botón de inicio: en el centro si la barra va
+    /// centrada, pegado a la izquierda si va a la izquierda.
+    pub fn colocar(&self, alineacion: AlineacionBarra) {
+        self.ventana.set_anchor(Edge::Left, alineacion == AlineacionBarra::Izquierda);
     }
 
     fn conectar(&self) {
@@ -141,9 +153,13 @@ impl Menu {
         self.cuadricula.connect_child_activated(move |_, hijo| {
             let indice = hijo.widget_name().parse::<usize>().ok();
             if let Some(app) = indice.and_then(|i| menu.apps.borrow().get(i).cloned()) {
-                match app.interna() {
-                    Some("configuracion") => menu.personalizar.mostrar(Pagina::Colores),
-                    _ => app.abrir(),
+                // Si ya está abierta, su ventana pasa al frente; con Mayús, otra nueva
+                let mayus = WidgetExt::display(&menu.ventana)
+                    .default_seat()
+                    .and_then(|asiento| asiento.keyboard())
+                    .is_some_and(|teclado| teclado.modifier_state().contains(gdk::ModifierType::SHIFT_MASK));
+                if !crate::ventanas::abrir(&app, &menu.canal, mayus) && app.interna() == Some("configuracion") {
+                    menu.personalizar.mostrar(Pagina::Colores);
                 }
             }
             menu.cerrar();
@@ -166,22 +182,41 @@ impl Menu {
             self.cuadricula.remove(&hijo);
         }
         let todas = self.apps.borrow();
-        let encontradas = apps::buscar(&todas, busqueda);
+        // De entrada, solo las apps; las herramientas del sistema salen al buscarlas
+        let buscando = !busqueda.trim().is_empty();
+        self.titulo.set_text(if buscando { "Resultados" } else { "Aplicaciones" });
+        let encontradas: Vec<&apps::App> = apps::buscar(&todas, busqueda)
+            .into_iter()
+            .filter(|app| buscando || !app.secundaria)
+            .collect();
         for app in encontradas {
             let indice = todas.iter().position(|a| std::ptr::eq(a, app)).unwrap_or(0);
             let ficha = gtk::Box::new(gtk::Orientation::Vertical, 6);
             ficha.add_css_class("menu-app");
-            ficha.append(&icono(&app.icono, 40));
+            let icono = crate::iconos_apps::imagen(&app.icono, 40);
+            icono.set_halign(gtk::Align::Center);
+            ficha.append(&icono);
+            // Hasta dos líneas (los nombres largos no se cortan a la primera); todas
+            // las fichas reservan sitio para dos, así la cuadrícula queda alineada
             let nombre = gtk::Label::builder()
                 .label(app.nombre.as_str())
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .lines(2)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
-                .max_width_chars(11)
+                .max_width_chars(12)
+                .width_chars(12)
                 .justify(gtk::Justification::Center)
+                .valign(gtk::Align::Start)
                 .build();
+            nombre.set_size_request(-1, 32);
             ficha.append(&nombre);
-            if !app.descripcion.is_empty() {
-                ficha.set_tooltip_text(Some(&app.descripcion));
-            }
+            let ayuda = if app.descripcion.is_empty() || app.descripcion == app.nombre {
+                app.nombre.clone()
+            } else {
+                format!("{}\n{}", app.nombre, app.descripcion)
+            };
+            ficha.set_tooltip_text(Some(&ayuda));
             let hijo = gtk::FlowBoxChild::new();
             // Guardamos qué app es en el nombre del widget
             hijo.set_widget_name(&indice.to_string());
@@ -204,7 +239,13 @@ impl Menu {
 
     fn abrir(&self) {
         // Releemos las apps cada vez: así salen las recién instaladas
-        *self.apps.borrow_mut() = apps::todas();
+        crate::ventanas::releer_apps();
+        let apps = crate::ventanas::instaladas();
+        // Si se ha instalado o quitado alguna, sus iconos pueden ser nuevos
+        if apps.len() != self.apps.borrow().len() {
+            crate::iconos_apps::olvidar();
+        }
+        *self.apps.borrow_mut() = apps;
         *self.activo_alguna_vez.borrow_mut() = false;
         self.buscador.set_text("");
         self.pintar("");
@@ -231,65 +272,64 @@ impl Menu {
     }
 }
 
-/// Un icono por nombre (del tema) o por ruta a una imagen.
-pub fn icono(nombre: &str, tamano: i32) -> gtk::Image {
-    if let Some(propia) = nombre.strip_prefix("kaze:") {
-        return kaze_ui::iconos::imagen_app(propia, tamano);
-    }
-    let imagen = if nombre.starts_with('/') {
-        gtk::Image::from_file(nombre)
-    } else {
-        let tema = gdk::Display::default().map(|d| gtk::IconTheme::for_display(&d));
-        let existe = tema.map(|t| !nombre.is_empty() && t.has_icon(nombre)).unwrap_or(false);
-        gtk::Image::from_icon_name(if existe { nombre } else { "application-x-executable" })
-    };
-    imagen.set_pixel_size(tamano);
-    imagen
-}
+impl Menu {
+    /// Abajo del menú: tu usuario a la izquierda (abre los ajustes de tu cuenta) y
+    /// bloquear y apagar a la derecha.
+    fn pie(&self) -> gtk::Box {
+        let canal = &self.canal;
+        let pie = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        pie.add_css_class("menu-pie");
 
-/// Abajo del menú: tu usuario a la izquierda y apagar a la derecha.
-fn pie(canal: &Canal) -> gtk::Box {
-    let pie = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    pie.add_css_class("menu-pie");
+        let avatar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let nombre = gtk::Label::new(None);
+        nombre.add_css_class("menu-usuario");
+        let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        fila.append(&avatar);
+        fila.append(&nombre);
+        let usuario = gtk::Button::builder().child(&fila).tooltip_text("Tu cuenta: nombre, foto y contraseña").build();
+        usuario.add_css_class("menu-cuenta");
+        let menu = self.clone();
+        usuario.connect_clicked(move |_| {
+            menu.personalizar.mostrar(Pagina::Cuenta);
+            menu.cerrar();
+        });
+        pie.append(&usuario);
+        // Tu nombre y tu foto, al día cada vez que se abre el menú
+        let pintar = move || {
+            let cuenta = crate::cuenta::actual();
+            nombre.set_text(&cuenta.nombre_visible());
+            while let Some(hijo) = avatar.first_child() {
+                avatar.remove(&hijo);
+            }
+            avatar.append(&crate::cuenta::avatar(&cuenta, 30));
+        };
+        pintar();
+        self.ventana.connect_show(move |_| pintar());
 
-    // Tu nombre (el que pusiste en la Bienvenida); si no hay, el de usuario
-    let completo = glib::real_name().to_string_lossy().trim().trim_end_matches(',').to_string();
-    let usuario = if completo.is_empty() || completo == "Unknown" {
-        std::env::var("USER").unwrap_or_else(|_| "usuario".into())
-    } else {
-        completo
-    };
-    let inicial = usuario.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-    let avatar = gtk::Label::new(Some(&inicial));
-    avatar.add_css_class("menu-avatar");
-    let nombre = gtk::Label::new(Some(&usuario));
-    nombre.add_css_class("menu-usuario");
-    pie.append(&avatar);
-    pie.append(&nombre);
+        let espacio = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        espacio.set_hexpand(true);
+        pie.append(&espacio);
 
-    let espacio = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    espacio.set_hexpand(true);
-    pie.append(&espacio);
+        let simbolo = gtk::Image::builder().pixel_size(18).build();
+        simbolo.add_css_class("icono-kaze");
+        if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(ICONO_APAGAR)) {
+            simbolo.set_paintable(Some(&textura));
+        }
+        // Bloquear (como Windows+L)
+        let bloquear = gtk::Button::builder()
+            .child(&kaze_ui::iconos::imagen("candado", 18))
+            .tooltip_text("Bloquear (Windows+L)")
+            .build();
+        bloquear.add_css_class("menu-apagar");
+        let canal_bloquear = canal.clone();
+        bloquear.connect_clicked(move |_| canal_bloquear.enviar(&Orden::Bloquear));
+        pie.append(&bloquear);
 
-    let simbolo = gtk::Image::builder().pixel_size(18).build();
-    simbolo.add_css_class("icono-kaze");
-    if let Ok(textura) = gdk::Texture::from_bytes(&glib::Bytes::from_static(ICONO_APAGAR)) {
-        simbolo.set_paintable(Some(&textura));
-    }
-    // Bloquear (como Windows+L)
-    let bloquear = gtk::Button::builder()
-        .child(&kaze_ui::iconos::imagen("candado", 18))
-        .tooltip_text("Bloquear (Windows+L)")
-        .build();
-    bloquear.add_css_class("menu-apagar");
-    let canal_bloquear = canal.clone();
-    bloquear.connect_clicked(move |_| canal_bloquear.enviar(&Orden::Bloquear));
-    pie.append(&bloquear);
-
-    let apagar = gtk::Button::builder().child(&simbolo).tooltip_text("Cerrar sesión de Kaze").build();
-    apagar.add_css_class("menu-apagar");
-    let canal = canal.clone();
-    apagar.connect_clicked(move |_| canal.enviar(&Orden::CerrarSesion));
-    pie.append(&apagar);
+        let apagar = gtk::Button::builder().child(&simbolo).tooltip_text("Cerrar sesión de Kaze").build();
+        apagar.add_css_class("menu-apagar");
+        let canal = canal.clone();
+        apagar.connect_clicked(move |_| canal.enviar(&Orden::CerrarSesion));
+        pie.append(&apagar);
     pie
+    }
 }

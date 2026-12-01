@@ -1,0 +1,4 @@
+[Icon Theme]
+Name=Kaze
+Comment=Los punteros de Kaze OS
+Inherits=breeze_cursors,Adwaita

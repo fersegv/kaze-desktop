@@ -299,12 +299,14 @@ kaze-compositor/src/
 ├── input.rs       → qué pasa al pulsar teclas, mover el ratón o hacer clic
 ├── animacion.rs   → física de muelle y animación de apertura de ventanas
 ├── cierre.rs      → animación de cierre (la "foto de despedida")
-├── atajos.rs      → atajos de teclado, Alt+Tab y colocar ventanas
+├── atajos.rs      → atajos de teclado y colocar ventanas (maximizar, media pantalla, mostrar escritorio)
+├── selector.rs    → el selector de Alt+Tab: icono, título y miniatura de cada ventana (también las minimizadas)
+├── memoria.rs     → cada app se abre donde la dejaste, y ninguna ventana se queda fuera de la pantalla
 ├── fondo.rs       → el fondo de pantalla: imagen o color, fundido al cambiar y se guarda en ~/.config/kaze/fondo.json
 ├── pantalla.rs    → resoluciones, escala (100 %, 125 %…) y pantalla completa
 ├── render.rs      → qué se pinta en cada pantalla y cuándo (solo cuando algo cambia)
 ├── sesion.rs      → la sesión real: tarjeta gráfica, monitores, vblank, teclado, ratón y touchpad
-├── cursor.rs      → el puntero del ratón (tema del sistema o nuestra flecha)
+├── cursor.rs      → el puntero del ratón: los punteros de Kaze, los mismos y al mismo tamaño en todas las apps
 ├── gpu.rs         → las apps comparten su imagen en la GPU (dmabuf) y escalado fraccionado
 ├── ipc.rs         → el canal con la shell (ventanas, pantalla, fondo)
 ├── bloqueo.rs     → la pantalla de bloqueo: qué se ve y quién recibe el teclado y el ratón
@@ -325,6 +327,11 @@ kaze-shell/src/
 ├── main.rs            → arranque: barra de tareas y lo que cuenta el compositor
 ├── menu.rs            → menú inicio con buscador
 ├── apps.rs            → lector de apps instaladas (.desktop), apps de Kaze y buscador
+├── tareas.rs          → las apps de la barra de tareas: fijadas y abiertas, clic derecho
+├── ventanas.rs        → qué ventana es de qué app (iconos, y traer al frente la que ya está abierta)
+├── iconos_apps.rs     → el icono de cada app, esté en el tema que esté
+├── cuenta.rs          → Configuración → Tu cuenta: nombre, foto y contraseña
+├── grafica.rs         → avisos de los drivers de NVIDIA (los instala `sistema/usr/libexec/kaze-grafica`)
 ├── escritorio.rs      → el escritorio: iconos, selección, arrastrar, teclado
 ├── personalizar.rs    → Configuración: fondo, colores (claro/oscuro y énfasis), pantalla (escala y resolución), ratón y touchpad, barra de tareas, ventanas, widgets, notificaciones y bloqueo
 ├── avisos/            → notificaciones: el servicio de D-Bus (servidor.rs), los avisos, el centro y sus ajustes
@@ -382,7 +389,7 @@ kaze-ui/
 ├── src/formato.rs     → tamaños, fechas y orden de nombres a la española
 ├── src/iconos.rs      → nuestros iconos
 ├── src/sistema.rs     → carpetas del usuario y abrir cosas con su app
-└── recursos/          → iconos.py y apps.py dibujan nuestros iconos
+└── recursos/          → iconos.py y apps.py dibujan nuestros iconos; cursores.py, los punteros (sistema/usr/share/icons/Kaze)
 ```
 
 ---
@@ -400,7 +407,7 @@ kaze-ui/
 - [x] **2. Atajos de Windows** y selector Alt+Tab con miniaturas reales (`atajos.rs`)
 - [x] **3. XWayland**: apps antiguas, Steam y juegos; pantalla completa por encima de la barra; portapapeles entre X11 y Wayland (`xwayland.rs`)
 - [x] **4a. Barra de tareas** con botón de inicio y reloj (`kaze-shell`), y el compositor ya reserva su sitio (protocolo layer-shell, `handlers/capas.rs`)
-- [x] **4b. Apps abiertas en la barra** con su icono: clic para traer al frente, clic en la activa para minimizar, rueda del ratón para cerrar (`kaze-compositor/src/ipc.rs`, `kaze-shell/src/ipc.rs`)
+- [x] **4b. Apps abiertas en la barra** con su icono: clic para traer al frente, clic en la activa para minimizar, Mayús+clic o rueda del ratón para otra ventana, botón derecho para cerrar o fijar (`kaze-compositor/src/ipc.rs`, `kaze-shell/src/ipc.rs`)
 - [x] **4c. Menú inicio con buscador**: tecla Windows sola (Ctrl+Alt+Espacio en desarrollo) o botón K; lector de apps `.desktop` y buscador propios (sin tildes ni mayúsculas, "chr" encuentra Chrome); Intro abre, Esc o clic fuera cierra (`kaze-shell/src/menu.rs`, `apps.rs`)
 - [x] **4d. Escritorio y clic derecho**: iconos de tu carpeta Escritorio (con miniaturas de fotos y accesos directos `.desktop`), selección con rectángulo, arrastrar iconos, renombrar, copiar/cortar/pegar, papelera; menú de click derecho propio con submenús e iconos propios; ventana **Personalizar** con fondos (los de Kaze, del sistema, tus imágenes y colores, con fundido) y **resolución** con confirmación de 15 s (`escritorio.rs`, `menu_contextual.rs`, `personalizar.rs`)
 - [x] **5. Centro de control**: wifi, Bluetooth, modo avión, modo oscuro, ahorro de energía, sonido (salida y micrófono), brillo, batería y apagar (`kaze-shell/src/centro/`)
@@ -417,6 +424,7 @@ kaze-ui/
 - [ ] **7c. Más apps Kaze**: centro de ajustes completo, visor de fotos, editor de texto
 - [x] **8a. Bienvenida (primer arranque)**: idioma, región y hora, teclado, red, tu cuenta, privacidad, tema, color, fondo y apps (`kaze-shell/src/bienvenida/`)
 - [x] **8b. ISO de Kaze OS**: arranca desde un USB sin tocar el disco y abre el instalador (la ISO se hace en `fersegv/kaze-os`, carpeta `vivo/`)
+- [x] **8d. Como en Windows**: Alt+Tab con icono, título y las minimizadas; abrir una app ya abierta trae su ventana; cada app recuerda dónde la dejaste; maximizar llega hasta la barra de tareas; las esquinas y los bordes de la pantalla se pueden pulsar sin apuntar; apps fijadas y clic derecho en la barra; punteros propios (`selector.rs`, `memoria.rs`, `tareas.rs`, `ventanas.rs`, `cursor.rs`)
 - [x] **8c. Instalador propio**: la ISO arranca directamente en el instalador (sin escritorio) y lleva Kaze OS dentro: instala sin Internet (`bootc install to-disk` desde `/usr/share/kaze/imagen`), ya comprimido, y deja puesto el menú de arranque "Kaze OS / Windows" (`sistema/usr/libexec/kaze-menu-arranque`). Código: `kaze-shell/src/instalador/`, `sistema/usr/libexec/kaze-instalar`. Al terminar la Bienvenida se entra directamente en Kaze; las apps que elijas en ella se instalan en segundo plano (no hay apps obligatorias). Fuera de la ISO, `kaze-shell --instalar` es una demostración que no toca nada
 
 ---

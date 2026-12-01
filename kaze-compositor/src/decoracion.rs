@@ -114,7 +114,11 @@ impl Decoraciones {
         cambia
     }
 
-    fn fuente(&mut self) -> Option<&fontdue::Font> {
+    pub fn acento(&self) -> Acento {
+        self.acento
+    }
+
+    pub(crate) fn fuente(&mut self) -> Option<&fontdue::Font> {
         self.fuente.get_or_insert_with(cargar_fuente).as_ref()
     }
 }
@@ -464,12 +468,35 @@ impl Kaze {
 
 /// Qué parte de la barra hay en (x, y), en píxeles lógicos desde su esquina.
 fn parte_en(opciones: &Ventanas, tamano: Size<i32, Logical>, x: f64, y: f64) -> Parte {
-    for (parte, zona) in zonas_botones(opciones, tamano.w, tamano.h) {
+    for (parte, zona) in zonas_clic(opciones, tamano.w, tamano.h) {
         if zona.to_f64().contains(Point::from((x, y))) {
             return parte;
         }
     }
     Parte::Titulo
+}
+
+/// Dónde se puede pulsar cada botón: algo más que lo que se ve. Cada botón vale de
+/// arriba abajo de la barra, y el de la esquina llega hasta el borde: con la ventana
+/// maximizada, llevar el ratón a la esquina de la pantalla y pulsar la cierra, sin
+/// apuntar (como en Windows).
+fn zonas_clic(opciones: &Ventanas, ancho: i32, alto: i32) -> Vec<(Parte, Rectangle<i32, Logical>)> {
+    let pintados = zonas_botones(opciones, ancho, alto);
+    let (izquierda, derecha) = pintados.iter().fold((i32::MAX, i32::MIN), |(i, d), (_, z)| {
+        (i.min(z.loc.x), d.max(z.loc.x + z.size.w))
+    });
+    pintados
+        .into_iter()
+        .map(|(parte, zona)| {
+            let (mut x0, mut x1) = (zona.loc.x, zona.loc.x + zona.size.w);
+            match opciones.botones {
+                BotonesVentana::Windows if x1 == derecha => x1 = ancho,
+                BotonesVentana::Mac if x0 == izquierda => x0 = 0,
+                _ => {}
+            }
+            (parte, Rectangle::new(Point::from((x0, 0)), Size::from((x1 - x0, alto))))
+        })
+        .collect()
 }
 
 /// Dónde va cada botón (en píxeles lógicos dentro de la barra).
@@ -507,7 +534,7 @@ fn zonas_botones(opciones: &Ventanas, ancho: i32, alto: i32) -> Vec<(Parte, Rect
 
 // ───────────── Pintar la barra (con el procesador) ─────────────
 
-type Color = [f32; 4];
+pub(crate) type Color = [f32; 4];
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
@@ -518,14 +545,14 @@ fn con_alfa(c: Color, a: f32) -> Color {
 }
 
 /// Un lienzo RGBA con transparencia "premultiplicada" (como la quiere la GPU).
-struct Lienzo {
+pub(crate) struct Lienzo {
     ancho: i32,
     alto: i32,
-    pixeles: Vec<u8>,
+    pub(crate) pixeles: Vec<u8>,
 }
 
 impl Lienzo {
-    fn nuevo(ancho: i32, alto: i32) -> Self {
+    pub(crate) fn nuevo(ancho: i32, alto: i32) -> Self {
         Lienzo {
             ancho,
             alto,
@@ -534,7 +561,7 @@ impl Lienzo {
     }
 
     /// Mezcla un color con una cobertura (0..1) en un píxel.
-    fn mezclar(&mut self, x: i32, y: i32, color: Color, cobertura: f32) {
+    pub(crate) fn mezclar(&mut self, x: i32, y: i32, color: Color, cobertura: f32) {
         if x < 0 || y < 0 || x >= self.ancho || y >= self.alto || cobertura <= 0.0 {
             return;
         }
@@ -608,7 +635,7 @@ impl Lienzo {
 
     /// Escribe un texto; si no cabe en `maximo`, lo corta con "…". Devuelve el ancho.
     #[allow(clippy::too_many_arguments)]
-    fn texto(&mut self, fuente: &fontdue::Font, texto: &str, tamano: f32, x: f32, centro_y: f32, maximo: f32, color: Color) -> f32 {
+    pub(crate) fn texto(&mut self, fuente: &fontdue::Font, texto: &str, tamano: f32, x: f32, centro_y: f32, maximo: f32, color: Color) -> f32 {
         let medir = |t: &str| -> f32 {
             let mut ancho = 0.0;
             let mut anterior = None;
@@ -833,6 +860,20 @@ mod pruebas {
         assert_eq!(parte_en(&opciones, tamano, 740.0, 20.0), Parte::Maximizar);
         assert_eq!(parte_en(&opciones, tamano, 700.0, 20.0), Parte::Minimizar);
         assert_eq!(parte_en(&opciones, tamano, 300.0, 20.0), Parte::Titulo);
+    }
+
+    #[test]
+    fn la_esquina_de_la_pantalla_cierra() {
+        let opciones = Ventanas::default();
+        // Una ventana maximizada en 1920 px: el último píxel de arriba a la derecha
+        assert_eq!(parte_en(&opciones, Size::from((1920, 40)), 1919.0, 0.0), Parte::Cerrar);
+        assert_eq!(parte_en(&opciones, Size::from((1920, 40)), 1919.9, 39.0), Parte::Cerrar);
+        // El borde de arriba, encima de los otros botones, también vale
+        assert_eq!(parte_en(&opciones, Size::from((1920, 40)), 1850.0, 0.0), Parte::Maximizar);
+        assert_eq!(parte_en(&opciones, Size::from((1920, 40)), 1800.0, 0.0), Parte::Minimizar);
+        assert_eq!(parte_en(&opciones, Size::from((1920, 40)), 900.0, 0.0), Parte::Titulo);
+        let mac = Ventanas { botones: BotonesVentana::Mac, ..Ventanas::default() };
+        assert_eq!(parte_en(&mac, Size::from((1920, 40)), 0.0, 0.0), Parte::Cerrar);
     }
 
     #[test]

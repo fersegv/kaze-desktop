@@ -71,6 +71,7 @@ pub(crate) const COLORES: &[(&str, u8, u8, u8)] = &[
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pagina {
+    Cuenta,
     Fondo,
     Colores,
     Pantalla,
@@ -161,6 +162,13 @@ impl Personalizar {
         if let Some(partes) = self.i.partes.borrow().as_ref() {
             partes.ventana.present();
         }
+        // Si estaba minimizada (o se había quedado fuera de la pantalla), vuelve
+        let abierta = crate::ventanas::abiertas()
+            .into_iter()
+            .find(|v| crate::ventanas::es_de_la_shell(&v.app_id) && v.titulo == "Configuración");
+        if let Some(ventana) = abierta {
+            self.i.canal.enviar(&Orden::ActivarVentana { id: ventana.id });
+        }
     }
 
     /// El compositor nos cuenta cómo está la pantalla y qué fondo hay.
@@ -173,6 +181,7 @@ impl Personalizar {
         let partes = self.i.partes.borrow();
         let Some(partes) = partes.as_ref() else { return };
         partes.pila.set_visible_child_name(match pagina {
+            Pagina::Cuenta => "cuenta",
             Pagina::Fondo => "fondo",
             Pagina::Colores => "colores",
             Pagina::Pantalla => "pantalla",
@@ -389,12 +398,14 @@ impl Personalizar {
         pila.add_named(&desplazable(&crate::bloqueo::pagina::crear(self.i.canal.clone())), Some("bloqueo"));
         pila.add_named(&desplazable(&crate::energia::pagina::crear()), Some("energia"));
         pila.add_named(&desplazable(&crate::autoarranque::pagina::crear()), Some("autoarranque"));
+        pila.add_named(&desplazable(&crate::cuenta::crear(&ventana)), Some("cuenta"));
 
         // Barra lateral
         let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
         lateral_caja.add_css_class("ajustes-lateral");
         let mut lateral = Vec::new();
         for (pagina, texto, icono) in [
+            (Pagina::Cuenta, "Tu cuenta", "persona"),
             (Pagina::Fondo, "Fondo de pantalla", "fondo"),
             (Pagina::Colores, "Colores", "tema"),
             (Pagina::Pantalla, "Pantalla", "pantalla"),

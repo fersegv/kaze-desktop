@@ -232,6 +232,7 @@ impl XwmHandler for Kaze {
             .is_some_and(|f| f == Foco::X11(x11.clone()));
         let ventana = self.en_pantalla(&x11);
         if let Some(ventana) = ventana {
+            self.recordar_ventana(&ventana);
             self.space.unmap_elem(&ventana);
             self.olvidar_barra(&ventana);
         }
@@ -346,8 +347,8 @@ impl XwmHandler for Kaze {
         _momento: u32,
         _activa_ahora: Option<X11Surface>,
     ) {
-        if let Some(ventana) = self.en_pantalla(&x11) {
-            self.enfocar(&ventana);
+        if let Some(ventana) = self.ventana_x11(&x11) {
+            self.activar(&ventana);
         }
     }
 

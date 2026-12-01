@@ -29,6 +29,8 @@ pub struct Arrastre {
     /// Dónde encajaría si la soltaras ahora mismo
     zona: Option<Colocacion>,
     zona_desde: Instant,
+    /// El tamaño que va a tener (si se ha desencajado y la app aún no lo ha aplicado)
+    tamano: Option<Size<i32, Logical>>,
 }
 
 /// Curva suave: empieza rápido y frena al final.
@@ -46,6 +48,7 @@ impl Kaze {
             inicio: Instant::now(),
             zona: None,
             zona_desde: Instant::now(),
+            tamano: None,
         });
     }
 
@@ -76,6 +79,12 @@ impl Kaze {
         let Some(arrastre) = self.arrastre.take() else { return };
         if let Some(zona) = arrastre.zona {
             self.colocar_ventana(&arrastre.ventana, zona);
+        } else if let Some(donde) = self.space.element_location(&arrastre.ventana) {
+            // Ninguna ventana se queda a medias fuera de la pantalla ni por detrás
+            // de la barra de tareas: si la sueltas ahí, vuelve dentro
+            let tamano = arrastre.tamano.unwrap_or_else(|| arrastre.ventana.geometry().size);
+            self.llevar_dentro(&arrastre.ventana, Rectangle::new(donde, tamano));
+            self.recordar_luego(&arrastre.ventana);
         }
         self.aterrizajes.push((arrastre.ventana, Instant::now()));
     }
@@ -97,6 +106,9 @@ impl Kaze {
         ));
 
         crate::ventana::Ventana::pedir_zona(ventana, Rectangle::new(nueva, antes.size), false);
+        if let Some(arrastre) = self.arrastre.as_mut() {
+            arrastre.tamano = Some(antes.size);
+        }
         Some(nueva)
     }
 

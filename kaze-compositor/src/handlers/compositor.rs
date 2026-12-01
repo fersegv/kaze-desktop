@@ -45,6 +45,7 @@ impl CompositorHandler for Kaze {
             }
         };
 
+        self.preparar_primera_vez(surface);
         xdg_shell::handle_commit(&mut self.popups, &self.space, surface);
         resize_grab::handle_commit(&mut self.space, surface);
         self.commit_capa(surface);
@@ -60,5 +61,44 @@ impl BufferHandler for Kaze {
 impl ShmHandler for Kaze {
     fn shm_state(&self) -> &ShmState {
         &self.shm_state
+    }
+}
+
+impl Kaze {
+    /// Justo antes de decirle a una ventana nueva qué tamaño tener: si recordamos
+    /// esa app, el de la última vez (o maximizada, si la dejaste así).
+    fn preparar_primera_vez(&mut self, superficie: &WlSurface) {
+        let Some(ventana) = self
+            .space
+            .elements()
+            .find(|v| v.toplevel().is_some_and(|t| t.wl_surface() == superficie))
+            .cloned()
+        else {
+            return;
+        };
+        let Some(toplevel) = ventana.toplevel() else { return };
+        if toplevel.is_initial_configure_sent() {
+            return;
+        }
+        // La app ya ha pedido salir maximizada o a pantalla completa
+        let colocada = self.atajos.antes.iter().any(|(v, _)| v == &ventana)
+            || self.antes_completa.iter().any(|(v, _)| v == &ventana);
+        if colocada {
+            return;
+        }
+        let Some(recuerdo) = crate::memoria::clave_de(&ventana).and_then(|clave| self.memoria.de(&clave)) else {
+            return;
+        };
+        if recuerdo.maximizada {
+            self.colocar_ventana(&ventana, crate::atajos::Colocacion::Maximizada);
+            return;
+        }
+        let raton = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
+        let mut tamano = recuerdo.zona().size;
+        if let Some(libre) = self.zona_libre_en(raton) {
+            tamano.w = tamano.w.min(libre.size.w);
+            tamano.h = tamano.h.min(libre.size.h);
+        }
+        toplevel.with_pending_state(|estado| estado.size = Some(tamano));
     }
 }

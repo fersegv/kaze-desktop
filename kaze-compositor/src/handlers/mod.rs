@@ -47,6 +47,39 @@ impl SeatHandler for Kaze {
 
 impl PointerConstraintsHandler for Kaze {}
 
+/// No hay tabletas de dibujo todavía, pero el protocolo de formas de puntero lo pide.
+impl smithay::input::tablet::TabletSeatHandler for Kaze {
+    type ToolFocus = WlSurface;
+}
+
+//
+// Xdg Activation: una app pide que una ventana pase al frente
+//
+
+impl smithay::wayland::xdg_activation::XdgActivationHandler for Kaze {
+    fn activation_state(&mut self) -> &mut smithay::wayland::xdg_activation::XdgActivationState {
+        &mut self.activacion
+    }
+
+    fn request_activation(
+        &mut self,
+        token: smithay::wayland::xdg_activation::XdgActivationToken,
+        datos: smithay::wayland::xdg_activation::XdgActivationTokenData,
+        superficie: WlSurface,
+    ) {
+        // Solo vale si la petición es reciente (que una app no se ponga delante
+        // por su cuenta mucho después)
+        let reciente = datos.timestamp.elapsed() < std::time::Duration::from_secs(10);
+        self.activacion.remove_token(&token);
+        if !reciente || self.bloqueo.activo {
+            return;
+        }
+        if let Some(ventana) = self.ventana_de_superficie(&superficie) {
+            self.activar(&ventana);
+        }
+    }
+}
+
 //
 // Wl Data Device
 //

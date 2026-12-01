@@ -63,7 +63,71 @@ pub fn controles(ventana: &impl IsA<gtk::Window>) -> gtk::Box {
     caja.append(&minimizar);
     caja.append(&maximizar);
     caja.append(&cerrar);
+    // En cuanto la barra esté en pantalla: los botones también valen desde el borde
+    let preparado = std::cell::Cell::new(false);
+    caja.connect_realize(move |caja| {
+        if !preparado.replace(true) {
+            pulsar_desde_el_borde(caja);
+        }
+    });
     caja
+}
+
+/// Con la ventana maximizada, los botones quedan a unos píxeles del borde de la
+/// pantalla. Para poder cerrarla llevando el ratón a la esquina y pulsando sin
+/// apuntar (como en Windows), un clic en el hueco de encima de un botón, o entre
+/// el último y el borde, cuenta para ese botón.
+fn pulsar_desde_el_borde(controles: &gtk::Box) {
+    let Some(barra) = controles.parent() else { return };
+    let clic = gtk::GestureClick::builder()
+        .button(gtk::gdk::BUTTON_PRIMARY)
+        .propagation_phase(gtk::PropagationPhase::Capture)
+        .build();
+    let elegido: std::rc::Rc<std::cell::RefCell<Option<gtk::Button>>> = Default::default();
+    let (para_pulsar, caja, zona) = (elegido.clone(), controles.downgrade(), barra.downgrade());
+    clic.connect_pressed(move |gesto, _, x, y| {
+        para_pulsar.replace(None);
+        let (Some(caja), Some(zona)) = (caja.upgrade(), zona.upgrade()) else { return };
+        if !caja.is_visible() {
+            return;
+        }
+        // Si el clic ha caído en un botón (o en otra cosa que se pulsa), es suyo
+        let mut debajo = zona.pick(x, y, gtk::PickFlags::DEFAULT);
+        while let Some(widget) = debajo {
+            if widget.is::<gtk::Button>() || widget.is::<gtk::Editable>() {
+                return;
+            }
+            if widget == zona {
+                break;
+            }
+            debajo = widget.parent();
+        }
+        let mut boton = caja.first_child();
+        let mut ultimo = None;
+        while let Some(actual) = boton {
+            boton = actual.next_sibling();
+            let Some(limites) = actual.compute_bounds(&zona) else { continue };
+            let (izquierda, derecha) = (limites.x() as f64, (limites.x() + limites.width()) as f64);
+            if let Ok(actual) = actual.downcast::<gtk::Button>() {
+                if x >= izquierda && x < derecha {
+                    ultimo = Some((actual, true));
+                    break;
+                }
+                // A la derecha del último botón: el hueco hasta el borde es suyo
+                ultimo = Some((actual, x >= derecha));
+            }
+        }
+        if let Some((boton, true)) = ultimo {
+            gesto.set_state(gtk::EventSequenceState::Claimed);
+            para_pulsar.replace(Some(boton));
+        }
+    });
+    clic.connect_released(move |_, _, _, _| {
+        if let Some(boton) = elegido.take() {
+            boton.emit_clicked();
+        }
+    });
+    barra.add_controller(clic);
 }
 
 /// Los tres círculos de colores de la izquierda (cerrar, minimizar, maximizar), como

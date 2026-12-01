@@ -95,6 +95,13 @@ impl Aperturas {
         Estado { opacidad, escala, recien_abierta: false }
     }
 
+    /// Una ventana que vuelve a la pantalla (estaba minimizada): se anima al
+    /// aparecer, pero no es nueva (no hay que colocarla).
+    pub fn reaparece(&mut self, ventana: &Window) {
+        self.ventanas.retain(|(v, _)| v != ventana);
+        self.ventanas.push((ventana.clone(), Instant::now()));
+    }
+
     /// Olvida las ventanas que ya se han cerrado.
     pub fn limpiar(&mut self, space: &Space<Window>) {
         self.ventanas

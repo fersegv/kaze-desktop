@@ -60,7 +60,24 @@ def configuracion():
     im.alpha_composite(con_mascara(degradado(S,S,(92,96,110),(58,61,72)),aro))
     return im
 
+def app():
+    # El icono de las apps que no traen el suyo: una ventana con una línea de viento
+    im=Image.new("RGBA",(S,S),(0,0,0,0))
+    cuerpo=Image.new("L",(S,S),0); d=ImageDraw.Draw(cuerpo)
+    d.rounded_rectangle((130,170,894,854),96,fill=255)
+    im.alpha_composite(sombra(cuerpo))
+    im.alpha_composite(con_mascara(degradado(S,S,(118,132,160),(74,84,108)),cuerpo))
+    franja=Image.new("L",(S,S),0); d=ImageDraw.Draw(franja)
+    d.rounded_rectangle((130,170,894,854),96,fill=255); d.rectangle((0,330,S,S),fill=0)
+    im.alpha_composite(con_mascara(degradado(S,S,(150,165,196),(128,143,174)),franja))
+    detalle=Image.new("RGBA",(S,S),(0,0,0,0)); d=ImageDraw.Draw(detalle)
+    for x in (214,286,358): d.ellipse((x-22,250-22,x+22,250+22),fill=(255,255,255,170))
+    d.arc((150,480,1050,1380),205,262,fill=(255,255,255,150),width=30)
+    d.arc((260,600,1040,1380),210,255,fill=(255,255,255,90),width=22)
+    im.alpha_composite(con_mascara(detalle,cuerpo))
+    return im
+
 os.makedirs(OUT,exist_ok=True)
-for nombre,f in [("archivos",archivos),("configuracion",configuracion)]:
+for nombre,f in [("archivos",archivos),("configuracion",configuracion),("app",app)]:
     f().resize((256,256),Image.LANCZOS).save(os.path.join(OUT,f"{nombre}.png"))
 print("Hecho")

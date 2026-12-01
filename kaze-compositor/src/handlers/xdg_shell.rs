@@ -59,8 +59,10 @@ impl XdgShellHandler for Kaze {
         self.olvidar_minimizada(surface.wl_surface());
         let ventana = self.space.elements().find(|v| v.toplevel() == Some(&surface)).cloned();
         if let Some(ventana) = ventana {
+            self.recordar_ventana(&ventana);
             self.space.unmap_elem(&ventana);
             self.antes_completa.retain(|(v, _)| v != &ventana);
+            self.atajos.antes.retain(|(v, _)| v != &ventana);
             self.olvidar_barra(&ventana);
         }
         // El teclado pasa a la ventana que queda arriba

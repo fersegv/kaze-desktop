@@ -145,22 +145,12 @@ impl Kaze {
         }
     }
 
-    /// Recoloca las ventanas que se han quedado (parcial o totalmente) fuera de su pantalla.
+    /// Recoloca las ventanas que se han quedado (parcial o totalmente) fuera de su
+    /// pantalla, por ejemplo al bajar la resolución o desenchufar un monitor.
     pub fn meter_ventanas_en_pantalla(&mut self) {
         let ventanas: Vec<_> = self.space.elements().cloned().collect();
         for ventana in ventanas {
-            let Some(posicion) = self.space.element_location(&ventana) else { continue };
-            let tamano = ventana.geometry().size;
-            // La pantalla donde está su centro (o la principal, si se ha quedado fuera de todas)
-            let centro = (posicion + smithay::utils::Point::from((tamano.w / 2, tamano.h / 2))).to_f64();
-            let Some(pantalla) = self.salida_en(centro).and_then(|s| self.space.output_geometry(&s)) else {
-                continue;
-            };
-            let x = posicion.x.min(pantalla.loc.x + pantalla.size.w - tamano.w).max(pantalla.loc.x);
-            let y = posicion.y.min(pantalla.loc.y + pantalla.size.h - tamano.h).max(pantalla.loc.y);
-            if (x, y) != (posicion.x, posicion.y) {
-                self.space.map_element(ventana, (x, y), false);
-            }
+            self.meter_en_pantalla(&ventana);
         }
     }
 

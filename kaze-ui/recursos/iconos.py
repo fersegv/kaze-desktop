@@ -403,6 +403,15 @@ def persona(d):
     circulo(d,12,8.2,4.2)
     arco(d,12,21,7.8,200,340)
     linea(d,[(4.7,18.4),(4.7,20.2)]); linea(d,[(19.3,18.4),(19.3,20.2)])
+def chincheta(d):
+    linea(d,[(8.5,4),(15.5,4)]); linea(d,[(10,4),(10,10)]); linea(d,[(14,4),(14,10)])
+    linea(d,[(10,10),(6.5,14),(17.5,14),(14,10)]); linea(d,[(12,14),(12,20.5)])
+@icono
+def fijar(d):
+    chincheta(d)
+@icono
+def desfijar(d):
+    chincheta(d); linea(d,[(4.5,19.5),(19.5,4.5)])
 @icono
 def bolsa(d):
     linea(d,[(5,8),(19,8),(20,20.5),(4,20.5),(5,8)])

@@ -42,7 +42,7 @@ It works and installs on real hardware, but it's early. Known issues:
 - The login screen is still Plasma's, so Plasma is in the base image for now
 - Settings is missing display, mouse/touchpad, printers and updates
 - The installer takes the whole disk. No dual boot or disk encryption yet, UEFI only
-- No NVIDIA drivers in the image
+- NVIDIA drivers come in a separate image the system switches to by itself. New and barely tested
 - Some KDE apps can show odd colors when you switch light/dark with them open
 
 Found something else? Open an issue and attach `~/.local/state/kaze/sesion.log` if you can.

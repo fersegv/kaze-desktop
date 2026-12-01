@@ -65,6 +65,7 @@ impl Kaze {
                 puntero.frame(self);
                 if !self.bloqueo.activo {
                     self.mover_sobre_barras(pos);
+                    self.raton_en_selector(pos);
                 }
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
@@ -92,6 +93,7 @@ impl Kaze {
                 pointer.frame(self);
                 if !self.bloqueo.activo {
                     self.mover_sobre_barras(pos);
+                    self.raton_en_selector(pos);
                 }
             }
             InputEvent::PointerButton { event, .. } => {
@@ -116,6 +118,18 @@ impl Kaze {
                         },
                     );
                     pointer.frame(self);
+                    return;
+                }
+
+                // Con el selector de Alt+Tab abierto, el clic es para él (elegir una
+                // ventana, o cerrarlo si cae fuera) y no llega a ninguna app
+                if self.atajos.selector.is_some() || self.atajos.clic_del_selector {
+                    if button_state == ButtonState::Pressed {
+                        self.atajos.clic_del_selector = true;
+                        self.clic_en_selector(pointer.current_location());
+                    } else {
+                        self.atajos.clic_del_selector = false;
+                    }
                     return;
                 }
 
@@ -264,14 +278,13 @@ impl Kaze {
 }
 
 impl Kaze {
-    /// Que el puntero no se salga de las pantallas (si cae fuera, al borde más cercano).
+    /// Que el puntero no se salga de las pantallas: se queda en el último píxel de
+    /// la más cercana (así, en un borde o en una esquina, su punta sigue dentro y
+    /// lo que hay ahí se puede pulsar sin apuntar).
     fn dentro_de_pantallas(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
-        let zonas: Vec<_> = self.space.outputs().filter_map(|s| self.space.output_geometry(s)).collect();
-        if zonas.iter().any(|z| z.to_f64().contains(pos)) {
-            return pos;
-        }
-        zonas
-            .iter()
+        self.space
+            .outputs()
+            .filter_map(|s| self.space.output_geometry(s))
             .map(|z| {
                 let z = z.to_f64();
                 let x = pos.x.clamp(z.loc.x, z.loc.x + z.size.w - 1.0);

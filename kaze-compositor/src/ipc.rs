@@ -176,6 +176,12 @@ impl Kaze {
                 }
                 self.cambiar_tema(apariencia.tema);
             }
+            Orden::ActivarVentana { id } => {
+                if let Some(ventana) = self.buscar_ventana(id) {
+                    self.activar(&ventana);
+                }
+            }
+            Orden::IconoVentana { id, ruta } => self.poner_icono(id, &ruta),
             Orden::CerrarVentana { id } => {
                 if let Some(ventana) = self.buscar_ventana(id) {
                     ventana.cerrar();
@@ -196,7 +202,7 @@ impl Kaze {
         }
     }
 
-    fn buscar_ventana(&self, id: u64) -> Option<Window> {
+    pub fn buscar_ventana(&self, id: u64) -> Option<Window> {
         self.space
             .elements()
             .chain(self.ipc.minimizadas.iter().map(|(v, _)| v))
@@ -207,13 +213,11 @@ impl Kaze {
     /// Clic en una app de la barra, como en Windows:
     /// minimizada → vuelve; activa → se minimiza; otra → pasa al frente.
     fn pulsar_ventana(&mut self, id: u64) {
-        if let Some(indice) = self.ipc.minimizadas.iter().position(|(v, _)| id_de(v) == id) {
-            let (ventana, posicion) = self.ipc.minimizadas.remove(indice);
-            self.space.map_element(ventana.clone(), posicion, true);
-            self.enfocar(&ventana);
+        let Some(ventana) = self.buscar_ventana(id) else { return };
+        if self.ipc.minimizadas.iter().any(|(v, _)| v == &ventana) {
+            self.activar(&ventana);
             return;
         }
-        let Some(ventana) = self.buscar_ventana(id) else { return };
         let foco = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus());
         let es_la_activa = foco.is_some() && foco == ventana.foco();
         if es_la_activa {
@@ -226,10 +230,12 @@ impl Kaze {
     /// Esconde una ventana (sigue abierta y en la barra).
     pub fn minimizar(&mut self, ventana: &Window) {
         let Some(posicion) = self.space.element_location(ventana) else { return };
+        self.recordar_ventana(ventana);
         self.space.unmap_elem(ventana);
         self.ipc.minimizadas.push((ventana.clone(), posicion));
         // El teclado pasa a la ventana que queda arriba (o a ninguna)
-        match self.space.elements().last().cloned() {
+        let siguiente = self.space.elements().rev().find(|v| !v.es_suelta()).cloned();
+        match siguiente {
             Some(siguiente) => self.enfocar(&siguiente),
             None => {
                 if let Some(teclado) = self.seat.get_keyboard() {
@@ -237,6 +243,18 @@ impl Kaze {
                 }
             }
         }
+    }
+
+    /// La ventana (en pantalla o minimizada) de una superficie.
+    pub fn ventana_de_superficie(
+        &self,
+        superficie: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) -> Option<Window> {
+        self.space
+            .elements()
+            .chain(self.ipc.minimizadas.iter().map(|(v, _)| v))
+            .find(|v| v.es(superficie))
+            .cloned()
     }
 
     /// Una ventana minimizada que se cierra deja de estar en la lista.

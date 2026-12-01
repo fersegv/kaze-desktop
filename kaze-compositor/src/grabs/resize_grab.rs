@@ -288,7 +288,9 @@ impl PointerGrab<Kaze> for ResizeSurfaceGrab {
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut Kaze) {}
+    fn unset(&mut self, data: &mut Kaze) {
+        data.recordar_luego(&self.window);
+    }
 }
 
 /// State of the resize operation.

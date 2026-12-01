@@ -21,8 +21,10 @@ mod fondo;
 mod gpu;
 mod handlers;
 mod ipc;
+mod memoria;
 mod pantalla;
 mod render;
+mod selector;
 mod sesion;
 mod ventana;
 mod xwayland;
@@ -37,6 +39,7 @@ pub use state::Kaze;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
+    cursor::preparar_entorno();
 
     let mut event_loop: EventLoop<Kaze> = EventLoop::try_new()?;
 
@@ -139,6 +142,8 @@ fn anunciar_sesion() {
         "QT_QPA_PLATFORMTHEME",
         "ELECTRON_OZONE_PLATFORM_HINT",
         "SDL_VIDEODRIVER",
+        "XCURSOR_THEME",
+        "XCURSOR_SIZE",
         kaze_ipc::VARIABLE_SOCKET,
     ]
     .into_iter()

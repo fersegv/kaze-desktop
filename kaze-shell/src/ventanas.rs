@@ -1,0 +1,183 @@
+//! Qué ventana es de qué app.
+//!
+//! El compositor nos dice de cada ventana un nombre de app ("org.kde.konsole",
+//! "google-chrome", "Spotify"…) y las apps instaladas tienen cada una su ficha (su
+//! archivo `.desktop`). Juntarlas sirve para tres cosas: que la barra de tareas
+//! enseñe el icono de verdad, que abrir una app que ya está abierta traiga su
+//! ventana en vez de abrir otra, y poder fijar apps a la barra.
+
+use std::{cell::RefCell, time::Instant};
+
+use kaze_ipc::{InfoVentana, Orden};
+
+use crate::{apps, apps::App, ipc::Canal};
+
+thread_local! {
+    /// Las ventanas abiertas, tal como las cuenta el compositor
+    static ABIERTAS: RefCell<Vec<InfoVentana>> = const { RefCell::new(Vec::new()) };
+    /// Las apps instaladas (se releen de vez en cuando)
+    static INSTALADAS: RefCell<Option<(Instant, Vec<App>)>> = const { RefCell::new(None) };
+}
+
+/// El compositor ha contado qué ventanas hay.
+pub fn actualizar(lista: &[InfoVentana]) {
+    ABIERTAS.with(|a| a.replace(lista.to_vec()));
+}
+
+pub fn abiertas() -> Vec<InfoVentana> {
+    ABIERTAS.with(|a| a.borrow().clone())
+}
+
+/// Las apps instaladas. Leerlas todas cuesta un poco, así que se guardan un rato.
+pub fn instaladas() -> Vec<App> {
+    INSTALADAS.with(|instaladas| {
+        let mut instaladas = instaladas.borrow_mut();
+        match instaladas.as_ref() {
+            Some((cuando, apps)) if cuando.elapsed().as_secs() < 20 => apps.clone(),
+            _ => {
+                let apps = apps::todas();
+                *instaladas = Some((Instant::now(), apps.clone()));
+                apps
+            }
+        }
+    })
+}
+
+/// Olvida las apps guardadas (se acaba de instalar o quitar alguna).
+pub fn releer_apps() {
+    INSTALADAS.with(|instaladas| instaladas.replace(None));
+}
+
+/// Cuánto se parece el nombre de una ventana a una app: 0 = nada que ver; cuanto
+/// más alto, más seguro.
+pub fn parecido(app: &App, app_id: &str) -> u32 {
+    let ventana = app_id.trim().to_lowercase();
+    if ventana.is_empty() {
+        return 0;
+    }
+    let id = app.id.to_lowercase();
+    let clase = app.clase.to_lowercase();
+    let programa = app.programa().to_lowercase();
+    let ultimo = |texto: &str| texto.rsplit('.').next().unwrap_or(texto).to_string();
+    // Los navegadores se llaman "google-chrome-stable", "brave-browser-beta"…
+    let sin_canal = |texto: &str| {
+        ["-stable", "-beta", "-dev", "-nightly", "-bin"]
+            .iter()
+            .fold(texto.to_string(), |t, sufijo| t.strip_suffix(sufijo).map(str::to_string).unwrap_or(t))
+    };
+
+    if ventana == id {
+        100
+    } else if !clase.is_empty() && ventana == clase {
+        95
+    } else if ventana == programa {
+        90
+    } else if ultimo(&ventana) == ultimo(&id) {
+        80
+    } else if !programa.is_empty() && sin_canal(&ventana) == sin_canal(&programa) {
+        70
+    } else if !clase.is_empty() && ultimo(&ventana) == ultimo(&clase) {
+        60
+    } else if !programa.is_empty() && ultimo(&ventana) == ultimo(&programa) {
+        50
+    } else {
+        0
+    }
+}
+
+/// La app a la que pertenece una ventana, si la conocemos.
+pub fn app_de<'a>(app_id: &str, apps: &'a [App]) -> Option<&'a App> {
+    apps.iter()
+        .map(|app| (parecido(app, app_id), app))
+        .filter(|(puntos, _)| *puntos > 0)
+        // A igualdad, las apps de verdad antes que las herramientas
+        .max_by_key(|(puntos, app)| (*puntos, !app.secundaria))
+        .map(|(_, app)| app)
+}
+
+/// Las ventanas abiertas de una app.
+pub fn de_app(app: &App) -> Vec<InfoVentana> {
+    let apps = instaladas();
+    abiertas()
+        .into_iter()
+        .filter(|ventana| {
+            // Configuración es una ventana de la propia shell: se reconoce por su título
+            if app.id == "kaze:configuracion" {
+                return es_de_la_shell(&ventana.app_id) && ventana.titulo == "Configuración";
+            }
+            app_de(&ventana.app_id, &apps).is_some_and(|duena| duena.id == app.id)
+        })
+        .collect()
+}
+
+pub fn es_de_la_shell(app_id: &str) -> bool {
+    app_id == "os.kaze.Shell" || app_id == "kaze-shell"
+}
+
+/// Abre una app. Si ya tiene una ventana abierta, la trae al frente (aunque
+/// estuviera minimizada) en vez de abrir otra; con `otra`, abre una nueva siempre.
+/// Devuelve false si la app es una parte de la shell y hay que abrirla desde ella.
+pub fn abrir(app: &App, canal: &Canal, otra: bool) -> bool {
+    if !otra && let Some(ventana) = de_app(app).into_iter().max_by_key(|v| (v.activa, !v.minimizada)) {
+        canal.enviar(&Orden::ActivarVentana { id: ventana.id });
+        return true;
+    }
+    if app.interna().is_some() {
+        return false;
+    }
+    app.abrir();
+    true
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn app(id: &str, clase: &str, comando: &str) -> App {
+        let mut app = apps::de_prueba(id);
+        app.clase = clase.into();
+        app.poner_comando(comando);
+        app
+    }
+
+    fn instaladas() -> Vec<App> {
+        vec![
+            app("org.kde.konsole", "", "konsole"),
+            app("com.google.Chrome", "Google-chrome", "/usr/bin/flatpak run --branch=stable --command=/app/bin/chrome com.google.Chrome @@u %U @@"),
+            app("google-chrome", "Google-chrome", "/usr/bin/google-chrome-stable %U"),
+            app("com.spotify.Client", "spotify", "/usr/bin/flatpak run --command=spotify com.spotify.Client"),
+            app("org.kde.dolphin", "", "dolphin %u"),
+            app("org.mozilla.firefox", "firefox", "firefox %u"),
+            app("code", "Code", "/usr/share/code/code %F"),
+            app("org.kde.kwrite", "", "kwrite %U"),
+        ]
+    }
+
+    fn duena(ventana: &str) -> Option<String> {
+        app_de(ventana, &instaladas()).map(|a| a.id.clone())
+    }
+
+    #[test]
+    fn cada_ventana_con_su_app() {
+        assert_eq!(duena("org.kde.konsole").as_deref(), Some("org.kde.konsole"));
+        // Chrome dice "google-chrome" en Wayland y "Google-chrome" en X11
+        assert!(duena("google-chrome").is_some_and(|id| id.to_lowercase().contains("chrome")));
+        assert!(duena("Google-chrome").is_some_and(|id| id.to_lowercase().contains("chrome")));
+        assert_eq!(duena("com.google.Chrome").as_deref(), Some("com.google.Chrome"));
+        // Spotify (X11): su clase es "Spotify" o "spotify"
+        assert_eq!(duena("Spotify").as_deref(), Some("com.spotify.Client"));
+        assert_eq!(duena("spotify").as_deref(), Some("com.spotify.Client"));
+        // Apps X11 que solo dicen su nombre corto
+        assert_eq!(duena("dolphin").as_deref(), Some("org.kde.dolphin"));
+        assert_eq!(duena("firefox").as_deref(), Some("org.mozilla.firefox"));
+        assert_eq!(duena("Code").as_deref(), Some("code"));
+    }
+
+    #[test]
+    fn lo_que_no_se_conoce_no_se_inventa() {
+        assert_eq!(duena(""), None);
+        assert_eq!(duena("una-app-rara"), None);
+        // "kwrite" no es "kate" ni nada parecido
+        assert_eq!(duena("org.kde.kate"), None);
+    }
+}

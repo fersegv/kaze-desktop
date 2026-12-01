@@ -46,7 +46,7 @@ use smithay::{
             EventLoop, RegistrationToken,
             timer::{TimeoutAction, Timer},
         },
-        drm::control::{ModeTypeFlags, connector, crtc},
+        drm::control::{ModeFlags, ModeTypeFlags, connector, crtc},
         input::{AccelProfile, DeviceCapability, Libinput},
         rustix::fs::OFlags,
         wayland_server::backend::GlobalId,
@@ -352,10 +352,12 @@ fn escanear(kaze: &mut Kaze) {
     }
 }
 
-/// Un monitor nuevo: lo encendemos con su resolución preferida.
+/// Un monitor nuevo: lo encendemos con su resolución preferida y a la frecuencia
+/// más alta que admita con ella (muchos monitores de 144/240 Hz dicen que su modo
+/// "preferido" es el de 60 Hz).
 fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
     let Some(s) = kaze.sesion.as_mut() else { return };
-    let Some(modo) = conector
+    let Some(preferido) = conector
         .modes()
         .iter()
         .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
@@ -364,6 +366,13 @@ fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
     else {
         return;
     };
+    let modo = conector
+        .modes()
+        .iter()
+        .filter(|m| m.size() == preferido.size() && !m.flags().contains(ModeFlags::INTERLACE))
+        .max_by_key(|m| m.vrefresh())
+        .copied()
+        .unwrap_or(preferido);
     let nombre = format!("{}-{}", conector.interface().as_str(), conector.interface_id());
     let (ancho_mm, alto_mm) = conector.size().unwrap_or((0, 0));
     let salida = Output::new(
