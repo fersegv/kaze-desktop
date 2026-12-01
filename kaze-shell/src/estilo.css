@@ -2358,3 +2358,26 @@ window.bienvenida {
   font-size: 11px;
   font-weight: 600;
 }
+
+.actualizar-puesta {
+  background-color: alpha(@kaze_texto, 0.10);
+  border-radius: 999px;
+  padding: 1px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.actualizar-version {
+  font-weight: 600;
+}
+
+.actualizar-cambio {
+  font-size: 13px;
+  opacity: 0.86;
+}
+
+/* Un botón de la barra mientras se arrastra a otro sitio */
+.boton-barra.moviendo {
+  background-color: alpha(@kaze_texto, 0.16);
+  transform: translateY(-2px);
+}

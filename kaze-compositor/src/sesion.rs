@@ -269,6 +269,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         let Some(s) = kaze.sesion.as_mut() else { return };
         match evento {
             EventoSesion::PauseSession => {
+                println!("Kaze: la sesión se queda en segundo plano");
                 s.activa = false;
                 s.libinput.suspend();
                 s.gestor.pause();
@@ -277,6 +278,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
                 }
             }
             EventoSesion::ActivateSession => {
+                println!("Kaze: la sesión vuelve a primer plano");
                 s.activa = true;
                 // Al volver a nuestra terminal se enciende todo (y cuenta como actividad)
                 s.apagadas = false;

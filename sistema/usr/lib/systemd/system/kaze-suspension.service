@@ -1,0 +1,14 @@
+[Unit]
+Description=Kaze OS: comprobar que el equipo despierta de la suspensión
+Documentation=https://github.com/fersegv/kaze-desktop
+Before=sleep.target
+StopWhenUnneeded=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/kaze-equipo dormir
+ExecStop=/usr/libexec/kaze-equipo despertar
+
+[Install]
+WantedBy=suspend.target hybrid-sleep.target suspend-then-hibernate.target

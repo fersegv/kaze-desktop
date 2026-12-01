@@ -13,8 +13,13 @@ use gtk::{glib, prelude::*};
 use crate::widgets::pagina::{izquierda, nota, subtitulo, titulo};
 
 const CARPETA: &str = "/run/kaze-actualizar";
-/// De dónde salen las novedades: los cambios de los dos proyectos de Kaze.
-const PROYECTOS: [&str; 2] = ["fersegv/kaze-desktop", "fersegv/kaze-os"];
+/// Las versiones de Kaze OS y lo que trae cada una: la lista que viene con el
+/// sistema y la publicada (que puede ir por delante de la que tienes).
+const NOVEDADES: &str = "/usr/share/kaze/novedades.json";
+const NOVEDADES_PUBLICADAS: &str =
+    "https://raw.githubusercontent.com/fersegv/kaze-desktop/main/sistema/usr/share/kaze/novedades.json";
+/// Cuántas versiones se enseñan en la lista.
+const A_LA_VISTA: usize = 6;
 
 /// Una versión de Kaze OS (la puesta, la descargada, la anterior…).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -99,25 +104,75 @@ pub fn leer_paso(texto: &str) -> Option<Paso> {
     })
 }
 
-/// Un cambio de los proyectos de Kaze: qué se hizo y cuándo.
+/// Una versión de Kaze OS con nombre y apellidos: su número, su nombre (un
+/// viento), de qué va y qué cambia.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Novedad {
-    pub texto: String,
+pub struct Lanzamiento {
+    pub version: String,
+    pub nombre: String,
+    pub titulo: String,
+    /// Día en que salió (AAAA-MM-DD)
     pub fecha: String,
+    pub cambios: Vec<String>,
 }
 
-/// Los cambios de un proyecto, tal como los da GitHub (del más nuevo al más viejo).
-pub fn leer_novedades(json: &str) -> Vec<Novedad> {
-    let Ok(serde_json::Value::Array(cambios)) = serde_json::from_str(json) else { return Vec::new() };
-    cambios
+/// La lista de versiones (de la más nueva a la más vieja).
+pub fn leer_lanzamientos(json: &str) -> Vec<Lanzamiento> {
+    let Ok(datos) = serde_json::from_str::<serde_json::Value>(json) else { return Vec::new() };
+    let Some(versiones) = datos.get("versiones").and_then(|v| v.as_array()) else { return Vec::new() };
+    let mut lista: Vec<Lanzamiento> = versiones
         .iter()
-        .filter_map(|cambio| {
-            let mensaje = cambio.pointer("/commit/message")?.as_str()?;
-            let fecha = cambio.pointer("/commit/committer/date")?.as_str()?;
-            let texto = mensaje.lines().next()?.trim();
-            (!texto.is_empty()).then(|| Novedad { texto: texto.to_string(), fecha: fecha.to_string() })
+        .filter_map(|una| {
+            let texto = |clave: &str| una.get(clave).and_then(|v| v.as_str()).unwrap_or_default().trim().to_string();
+            let version = texto("version");
+            (!numeros(&version).is_empty()).then(|| Lanzamiento {
+                version,
+                nombre: texto("nombre"),
+                titulo: texto("titulo"),
+                fecha: texto("fecha"),
+                cambios: una
+                    .get("cambios")
+                    .and_then(|c| c.as_array())
+                    .map(|c| c.iter().filter_map(|t| t.as_str()).map(str::to_string).collect())
+                    .unwrap_or_default(),
+            })
         })
-        .collect()
+        .collect();
+    lista.sort_by_key(|una| std::cmp::Reverse(numeros(&una.version)));
+    lista
+}
+
+/// "0.6.1" → [0, 6, 1], para saber cuál es más nueva.
+pub fn numeros(version: &str) -> Vec<u32> {
+    version.split('.').map(|parte| parte.trim().parse().ok()).collect::<Option<Vec<u32>>>().unwrap_or_default()
+}
+
+/// "0.6.0 «Tramontana»"
+fn con_nombre(lanzamiento: &Lanzamiento) -> String {
+    if lanzamiento.nombre.is_empty() {
+        lanzamiento.version.clone()
+    } else {
+        format!("{} «{}»", lanzamiento.version, lanzamiento.nombre)
+    }
+}
+
+/// Cada vez que se monta Kaze OS sale una compilación con su número, aunque la
+/// versión no cambie (por ejemplo, con las mejoras diarias de Fedora):
+/// "2026-12-01T12:06:59Z" → "20261201.1206".
+pub fn compilacion(iso: &str) -> String {
+    let cifras: String = iso.chars().filter(char::is_ascii_digit).collect();
+    if cifras.len() < 12 {
+        return String::new();
+    }
+    format!("{}.{}", &cifras[..8], &cifras[8..12])
+}
+
+/// "2026-12-01" → "1 dic 2026".
+fn dia_legible(dia: &str) -> String {
+    glib::DateTime::from_iso8601(&format!("{dia}T12:00:00Z"), None)
+        .and_then(|fecha| fecha.format("%-d %b %Y"))
+        .map(|texto| texto.to_string())
+        .unwrap_or_else(|_| dia.to_string())
 }
 
 /// "2026-12-01T12:06:59Z" → "1 dic 2026, 13:06" (en tu hora).
@@ -149,22 +204,59 @@ fn pedir(que: &'static str) {
         .map(|mut hijo| std::thread::spawn(move || hijo.wait()));
 }
 
-async fn bajar_novedades() -> Vec<Novedad> {
+/// Las versiones que conoce el sistema que hay puesto: la primera es la suya.
+fn lanzamientos_puestos() -> Vec<Lanzamiento> {
+    let ruta = de_prueba().map(|p| p.join("puestas.json")).unwrap_or_else(|| PathBuf::from(NOVEDADES));
+    std::fs::read_to_string(ruta).map(|t| leer_lanzamientos(&t)).unwrap_or_default()
+}
+
+async fn bajar_lanzamientos() -> Vec<Lanzamiento> {
     if let Some(prueba) = de_prueba() {
-        return std::fs::read_to_string(prueba.join("novedades.json")).map(|t| leer_novedades(&t)).unwrap_or_default();
+        return std::fs::read_to_string(prueba.join("novedades.json")).map(|t| leer_lanzamientos(&t)).unwrap_or_default();
     }
-    let mut todas = Vec::new();
-    for proyecto in PROYECTOS {
-        let url = format!("https://api.github.com/repos/{proyecto}/commits?per_page=8");
-        let orden = ["curl", "-fsSL", "--max-time", "8", "-H", "Accept: application/vnd.github+json", url.as_str()];
-        if let Ok(texto) = crate::centro::servicios::ejecutar_con_tiempo(&orden, 10).await {
-            todas.extend(leer_novedades(&texto));
-        }
+    let orden = ["curl", "-fsSL", "--max-time", "8", NOVEDADES_PUBLICADAS];
+    match crate::centro::servicios::ejecutar_con_tiempo(&orden, 10).await {
+        Ok(texto) => leer_lanzamientos(&texto),
+        Err(_) => Vec::new(),
     }
-    todas.sort_by(|a, b| b.fecha.cmp(&a.fecha));
-    todas.dedup_by(|a, b| a.texto == b.texto);
-    todas.truncate(10);
-    todas
+}
+
+/// Qué versión de Kaze OS era cada compilación por la que ha pasado este equipo
+/// (para poder decir a cuál se vuelve con "versión anterior").
+fn archivo_historial() -> PathBuf {
+    de_prueba().unwrap_or_else(kaze_ui::sistema::carpeta_config).join("versiones.json")
+}
+
+fn leer_historial() -> std::collections::HashMap<String, String> {
+    std::fs::read_to_string(archivo_historial())
+        .ok()
+        .and_then(|texto| serde_json::from_str(&texto).ok())
+        .unwrap_or_default()
+}
+
+fn apuntar_en_historial(huella: &str, version: &str) {
+    let mut historial = leer_historial();
+    if historial.get(huella).is_some_and(|v| v == version) {
+        return;
+    }
+    historial.insert(huella.to_string(), version.to_string());
+    let ruta = archivo_historial();
+    if let Some(carpeta) = ruta.parent() {
+        let _ = std::fs::create_dir_all(carpeta);
+    }
+    if let Ok(texto) = serde_json::to_string(&historial) {
+        let _ = std::fs::write(ruta, texto);
+    }
+}
+
+/// Cómo se llama una compilación que no es la puesta: con su versión si se
+/// sabe, y siempre con su número de compilación.
+fn nombre_de(version: &Version, conocida: Option<&str>) -> String {
+    let numero = compilacion(&version.fecha);
+    match conocida {
+        Some(conocida) if !conocida.is_empty() => format!("Kaze OS {conocida} (compilación {numero})"),
+        _ => format!("Kaze OS, compilación {numero}"),
+    }
 }
 
 /// La función que vuelve a pintar la página (se la pasan los botones a sí mismos).
@@ -234,7 +326,7 @@ pub fn pagina() -> gtk::Box {
     let contenido = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pagina.append(&contenido);
 
-    let novedades: std::rc::Rc<std::cell::RefCell<Vec<Novedad>>> = Default::default();
+    let novedades: std::rc::Rc<std::cell::RefCell<Vec<Lanzamiento>>> = Default::default();
     // Lo último que se ha pedido desde aquí (para enseñar "un momento…" hasta que conteste)
     let pedido: std::rc::Rc<std::cell::Cell<Option<Pedido>>> = Default::default();
     let confirmar_volver = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -295,19 +387,42 @@ pub fn pagina() -> gtk::Box {
             };
 
             // La versión puesta
+            let puestos = lanzamientos_puestos();
+            let mia = puestos.first();
+            let publicados = novedades.borrow();
+            let ultima = publicados.first().filter(|ultima| {
+                mia.is_some_and(|mia| numeros(&ultima.version) > numeros(&mia.version))
+            });
+            let historial = leer_historial();
             if let Some(puesta) = &sistema.puesta {
+                if let Some(mia) = mia {
+                    apuntar_en_historial(&puesta.huella, &con_nombre(mia));
+                }
                 let caja = gtk::Box::new(gtk::Orientation::Horizontal, 14);
                 caja.add_css_class("ajustes-tarjeta");
                 caja.append(&kaze_ui::iconos::envuelto("actualizar", 24));
                 let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                let nombre = izquierda(gtk::Label::new(Some(&format!("Kaze OS {}", puesta.version))));
+                let version = mia.map(con_nombre).unwrap_or_default();
+                let nombre = izquierda(gtk::Label::new(Some(format!("Kaze OS {version}").trim())));
                 nombre.add_css_class("grafica-nombre");
                 textos.append(&nombre);
                 let variante = if puesta.nvidia { " · con los drivers de NVIDIA" } else { "" };
-                textos.append(&nota(&format!("Versión del {}{variante}", fecha_legible(&puesta.fecha))));
+                textos.append(&nota(&format!(
+                    "Compilación {} · {}{variante}",
+                    compilacion(&puesta.fecha),
+                    fecha_legible(&puesta.fecha)
+                )));
                 caja.append(&textos);
                 contenido.append(&caja);
             }
+            let conocida = |version: &Version| historial.get(&version.huella).cloned();
+            // La que hay publicada: si la lista ya anuncia una versión más nueva, es esa;
+            // si no, es la misma versión vuelta a montar con las mejoras del sistema base
+            let nombre_nueva = |version: &Version| match (conocida(version), ultima) {
+                (Some(sabida), _) => nombre_de(version, Some(&sabida)),
+                (None, Some(ultima)) => nombre_de(version, Some(&con_nombre(ultima))),
+                (None, None) => nombre_de(version, mia.map(|m| m.version.as_str())),
+            };
 
             // Qué toca
             let ocupado = pedido.get().is_some();
@@ -326,9 +441,8 @@ pub fn pagina() -> gtk::Box {
                 (_, Some(preparada), _) => tarjeta(
                     "La versión nueva está lista",
                     &format!(
-                        "Kaze OS {} ({}). Se activa al reiniciar; la de ahora se queda guardada por si hay que volver.",
-                        preparada.version,
-                        fecha_legible(&preparada.fecha)
+                        "{}. Se activa al reiniciar; la de ahora se queda guardada por si hay que volver.",
+                        nombre_nueva(preparada)
                     ),
                     Some(boton("Reiniciar ahora", true, reiniciar)),
                 ),
@@ -349,9 +463,9 @@ pub fn pagina() -> gtk::Box {
                 (_, _, Some(nueva)) => tarjeta(
                     "Hay una versión nueva",
                     &format!(
-                        "Kaze OS {} ({}). Se descarga mientras usas el equipo y se activa al reiniciar.",
-                        nueva.version,
-                        fecha_legible(&nueva.fecha)
+                        "{}{}. Se descarga mientras usas el equipo y se activa al reiniciar.",
+                        nombre_nueva(nueva),
+                        if ultima.is_some() { "" } else { ", con las últimas mejoras del sistema" }
                     ),
                     Some(boton("Descargar e instalar", true, pedir_y_pintar("aplicar"))),
                 ),
@@ -368,34 +482,46 @@ pub fn pagina() -> gtk::Box {
             };
             contenido.append(&fila);
 
-            // Novedades
-            let lista = novedades.borrow();
+            // Novedades: lo publicado si se ha podido bajar; si no, lo que trae el sistema
+            let lista: &[Lanzamiento] = if publicados.is_empty() { &puestos } else { &publicados };
             if !lista.is_empty() {
-                contenido.append(&subtitulo("Lo último que ha cambiado en Kaze"));
-                let caja = gtk::Box::new(gtk::Orientation::Vertical, 8);
-                caja.add_css_class("ajustes-tarjeta");
-                let desde = sistema.puesta.as_ref().map(|p| p.fecha.clone()).unwrap_or_default();
-                for novedad in lista.iter() {
-                    let fila = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-                    let texto = izquierda(gtk::Label::new(Some(&novedad.texto)));
-                    texto.set_wrap(true);
-                    texto.set_xalign(0.0);
-                    texto.set_hexpand(true);
-                    fila.append(&texto);
-                    // Lo que es posterior a tu versión llega con la siguiente
-                    if !desde.is_empty() && novedad.fecha.as_str() > desde.as_str() {
-                        let nueva = gtk::Label::new(Some("Nuevo"));
-                        nueva.add_css_class("actualizar-nuevo");
-                        nueva.set_valign(gtk::Align::Center);
-                        fila.append(&nueva);
+                contenido.append(&subtitulo("Novedades de cada versión"));
+                for lanzamiento in lista.iter().take(A_LA_VISTA) {
+                    let caja = gtk::Box::new(gtk::Orientation::Vertical, 6);
+                    caja.add_css_class("ajustes-tarjeta");
+                    let cabecera = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+                    let nombre = izquierda(gtk::Label::new(Some(&format!("Kaze OS {}", con_nombre(lanzamiento)))));
+                    nombre.add_css_class("actualizar-version");
+                    nombre.set_hexpand(true);
+                    cabecera.append(&nombre);
+                    let etiqueta = match mia.map(|mia| numeros(&lanzamiento.version).cmp(&numeros(&mia.version))) {
+                        Some(std::cmp::Ordering::Greater) => Some("Nueva"),
+                        Some(std::cmp::Ordering::Equal) => Some("La que tienes"),
+                        _ => None,
+                    };
+                    if let Some(texto) = etiqueta {
+                        let marca = gtk::Label::new(Some(texto));
+                        marca.add_css_class(if texto == "Nueva" { "actualizar-nuevo" } else { "actualizar-puesta" });
+                        marca.set_valign(gtk::Align::Center);
+                        cabecera.append(&marca);
                     }
-                    let fecha = gtk::Label::new(Some(&fecha_legible(&novedad.fecha)));
+                    let fecha = gtk::Label::new(Some(&dia_legible(&lanzamiento.fecha)));
                     fecha.add_css_class("ajustes-nota");
                     fecha.set_valign(gtk::Align::Center);
-                    fila.append(&fecha);
-                    caja.append(&fila);
+                    cabecera.append(&fecha);
+                    caja.append(&cabecera);
+                    if !lanzamiento.titulo.is_empty() {
+                        caja.append(&nota(&lanzamiento.titulo));
+                    }
+                    for cambio in &lanzamiento.cambios {
+                        let linea = izquierda(gtk::Label::new(Some(&format!("•  {cambio}"))));
+                        linea.set_wrap(true);
+                        linea.set_xalign(0.0);
+                        linea.add_css_class("actualizar-cambio");
+                        caja.append(&linea);
+                    }
+                    contenido.append(&caja);
                 }
-                contenido.append(&caja);
             }
 
             // Volver atrás
@@ -404,9 +530,9 @@ pub fn pagina() -> gtk::Box {
             {
                 contenido.append(&subtitulo("Versión anterior"));
                 let detalle = format!(
-                    "Kaze OS {} ({}). Si algo va peor desde la última actualización, puedes volver a ella: \
+                    "{}, del {}. Si algo va peor desde la última actualización, puedes volver a ella: \
                      tus archivos, tus apps y tus ajustes no cambian.",
-                    anterior.version,
+                    nombre_de(anterior, conocida(anterior).as_deref()),
                     fecha_legible(&anterior.fecha)
                 );
                 let fila = if confirmar_volver.get() {
@@ -457,7 +583,7 @@ pub fn pagina() -> gtk::Box {
         });
         let (pintar, novedades) = (al_ver.clone(), novedades_al_ver.clone());
         glib::spawn_future_local(async move {
-            let bajadas = bajar_novedades().await;
+            let bajadas = bajar_lanzamientos().await;
             if !bajadas.is_empty() {
                 novedades.replace(bajadas);
                 pintar();
@@ -510,14 +636,42 @@ mod pruebas {
     }
 
     #[test]
-    fn novedades_de_github() {
-        let json = r#"[{"sha":"a","commit":{"message":"Varias pantallas\n\nDetalles","committer":{"date":"2026-12-01T16:22:00Z"}}},
-                       {"sha":"b","commit":{"message":"Hz y PIN","committer":{"date":"2026-12-01T14:01:00Z"}}},
-                       {"sha":"c","commit":{"message":"","committer":{"date":"2026-12-01T10:00:00Z"}}}]"#;
-        let lista = leer_novedades(json);
-        assert_eq!(lista.len(), 2);
-        assert_eq!(lista[0].texto, "Varias pantallas");
-        assert_eq!(lista[1].fecha, "2026-12-01T14:01:00Z");
-        assert!(leer_novedades("{\"message\":\"rate limit\"}").is_empty());
+    fn versiones_con_su_numero_y_su_nombre() {
+        let json = r#"{"versiones":[
+            {"version":"0.5.0","nombre":"Mistral","titulo":"Actualizaciones","fecha":"2026-12-01","cambios":["Una","Dos"]},
+            {"version":"0.10.0","nombre":"Cierzo","titulo":"Futuro","fecha":"2027-01-01","cambios":[]},
+            {"version":"0.6.1","nombre":"","titulo":"","fecha":"2026-12-02"},
+            {"version":"rara","nombre":"x"}]}"#;
+        let lista = leer_lanzamientos(json);
+        let versiones: Vec<&str> = lista.iter().map(|l| l.version.as_str()).collect();
+        assert_eq!(versiones, ["0.10.0", "0.6.1", "0.5.0"]);
+        assert_eq!(con_nombre(&lista[0]), "0.10.0 «Cierzo»");
+        assert_eq!(con_nombre(&lista[1]), "0.6.1");
+        assert_eq!(lista[2].cambios, ["Una", "Dos"]);
+        assert!(leer_lanzamientos("[]").is_empty());
+        assert!(leer_lanzamientos("no es json").is_empty());
+        assert!(numeros("0.6.1") > numeros("0.6.0"));
+        assert!(numeros("0.10.0") > numeros("0.9.3"));
+        assert!(numeros("").is_empty());
+    }
+
+    #[test]
+    fn cada_compilacion_tiene_su_numero() {
+        assert_eq!(compilacion("2026-12-01T12:06:59Z"), "20261201.1206");
+        assert_eq!(compilacion("2026-12-01T14:01:56Z"), "20261201.1401");
+        assert_eq!(compilacion(""), "");
+        let version = Version { fecha: "2026-12-01T12:06:59Z".into(), ..Default::default() };
+        assert_eq!(nombre_de(&version, Some("0.6.0 «Tramontana»")), "Kaze OS 0.6.0 «Tramontana» (compilación 20261201.1206)");
+        assert_eq!(nombre_de(&version, None), "Kaze OS, compilación 20261201.1206");
+    }
+
+    #[test]
+    fn la_lista_que_viene_con_kaze_se_lee() {
+        let lista = leer_lanzamientos(include_str!("../../sistema/usr/share/kaze/novedades.json"));
+        assert!(lista.len() >= 2);
+        for lanzamiento in &lista {
+            assert!(!lanzamiento.nombre.is_empty() && !lanzamiento.titulo.is_empty() && !lanzamiento.cambios.is_empty());
+            assert_eq!(lanzamiento.fecha.len(), 10);
+        }
     }
 }

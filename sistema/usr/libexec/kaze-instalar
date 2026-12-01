@@ -156,6 +156,10 @@ argumentos=(install to-disk --wipe --filesystem btrfs
     # Lo que se escriba en el disco (actualizaciones, apps, tus archivos) se guarda
     # comprimido: ocupa bastante menos y no se nota en la velocidad
     --karg=rootflags=compress=zstd:1)
+# Lo que pida este modelo de equipo para funcionar bien (suspender, etc.)
+for karg in $(/usr/libexec/kaze-equipo kargs 2>/dev/null); do
+    argumentos+=("--karg=$karg")
+done
 # Disco externo (USB): que arranque en cualquier equipo, sin tocar el firmware
 if [ "$(lsblk -dno RM "$disco")" = 1 ] || [ "$(lsblk -dno TRAN "$disco")" = usb ]; then
     argumentos+=(--generic-image)

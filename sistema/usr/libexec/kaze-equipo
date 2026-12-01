@@ -1,0 +1,158 @@
+#!/bin/bash
+# Kaze OS: lo que necesita este equipo en concreto, y la suspensión vigilada.
+#
+#   kaze-equipo arranque    Al encender: poner lo que pide el modelo y mirar si
+#                           la última suspensión despertó
+#   kaze-equipo dormir      Justo antes de suspender
+#   kaze-equipo despertar   Al volver
+#   kaze-equipo probar      Volver a permitir la suspensión (Configuración → Energía)
+#   kaze-equipo kargs       Los parámetros del kernel de este modelo (el instalador)
+#
+# Los modelos conocidos están en /usr/share/kaze/equipos.conf. Para los demás:
+# si el equipo se suspende y lo siguiente que pasa es un arranque, no despertó.
+# La primera vez se ponen los parámetros que arreglan casi todos los casos; si
+# con ellos falla dos veces seguidas, se deja de suspender y se avisa.
+set -u
+
+raiz=${KAZE_EQUIPO_PRUEBA:-}
+dmi=$raiz/sys/class/dmi/id
+tabla=$raiz/usr/share/kaze/equipos.conf
+datos=$raiz/var/lib/kaze/equipo
+avisos=$raiz/run/kaze-equipo
+freno=$raiz/etc/systemd/sleep.conf.d/50-kaze-equipo.conf
+espera=$raiz/run/systemd/sleep.conf.d/50-kaze-equipo.conf
+general="pcie_aspm=off nvme_core.default_ps_max_latency_us=0"
+
+limpio() {
+    local texto=$1
+    texto=${texto#"${texto%%[![:space:]]*}"}
+    echo "${texto%"${texto##*[![:space:]]}"}"
+}
+
+del_modelo() {
+    [ -r "$tabla" ] || return 0
+    local fabricante nombre version marca modelo kargs
+    fabricante=$(cat "$dmi/sys_vendor" 2>/dev/null)
+    nombre=$(cat "$dmi/product_name" 2>/dev/null)
+    version=$(cat "$dmi/product_version" 2>/dev/null)
+    shopt -s nocasematch
+    while IFS='|' read -r marca modelo kargs; do
+        marca=$(limpio "$marca")
+        modelo=$(limpio "$modelo")
+        case "$marca" in '' | '#'*) continue ;; esac
+        # shellcheck disable=SC2053
+        [[ $fabricante == $marca ]] || continue
+        # shellcheck disable=SC2053
+        if [[ $nombre == $modelo || $version == $modelo ]]; then
+            limpio "$kargs"
+            break
+        fi
+    done <"$tabla"
+    shopt -u nocasematch
+}
+
+faltan() {
+    local puestos karg
+    puestos=" $(cat "$raiz/proc/cmdline" 2>/dev/null) "
+    for karg in "$@"; do
+        case "$puestos" in *" $karg "*) ;; *) echo "$karg" ;; esac
+    done
+}
+
+poner() {
+    local karg argumentos=()
+    for karg in "$@"; do
+        argumentos+=("--append-if-missing=$karg")
+    done
+    if [ -n "$raiz" ]; then
+        echo "$*" >"$raiz/kargs-pedidos"
+        return 0
+    fi
+    rpm-ostree kargs "${argumentos[@]}"
+}
+
+leer() {
+    cat "$datos/$1" 2>/dev/null || echo 0
+}
+
+avisar() {
+    mkdir -p "$avisos"
+    echo "$1" >"$avisos/aviso"
+    chmod 755 "$avisos"
+    chmod 644 "$avisos/aviso"
+    echo "Kaze: equipo: $1"
+}
+
+sin_suspender() {
+    mkdir -p "$(dirname "$1")"
+    printf '[Sleep]\nAllowSuspend=no\nAllowHybridSleep=no\nAllowSuspendThenHibernate=no\n' >"$1"
+}
+
+arranque() {
+    mkdir -p "$datos"
+    local etapa fallos quiere pendientes
+    etapa=$(leer etapa)
+    fallos=$(leer fallos)
+    quiere=$(del_modelo)
+    [ "$etapa" -ge 1 ] && quiere="$quiere $general"
+
+    if [ -e "$datos/durmiendo" ]; then
+        rm -f "$datos/durmiendo"
+        # shellcheck disable=SC2086
+        if [ -n "$(faltan $quiere)" ]; then
+            :
+        elif [ "$etapa" -eq 0 ] && [ -n "$(faltan $general)" ]; then
+            etapa=1
+            quiere="$quiere $general"
+            avisar arreglo
+        else
+            fallos=$((fallos + 1))
+            if [ "$fallos" -ge 2 ] && [ "$etapa" -lt 2 ]; then
+                etapa=2
+                sin_suspender "$freno"
+                avisar desactivada
+            fi
+        fi
+        echo "$etapa" >"$datos/etapa"
+        echo "$fallos" >"$datos/fallos"
+    fi
+
+    # shellcheck disable=SC2086
+    pendientes=$(faltan $quiere)
+    if [ -n "$pendientes" ]; then
+        # Hasta que se reinicie con ellos, mejor no suspender
+        sin_suspender "$espera"
+        [ -e "$avisos/aviso" ] || avisar reiniciar
+        # shellcheck disable=SC2086
+        poner $pendientes || echo "Kaze: equipo: no se han podido poner los parámetros ($pendientes)" >&2
+    fi
+}
+
+case "${1:-}" in
+    arranque)
+        arranque
+        ;;
+    dormir)
+        mkdir -p "$datos"
+        date +%s >"$datos/durmiendo"
+        sync "$datos/durmiendo" 2>/dev/null
+        ;;
+    despertar)
+        rm -f "$datos/durmiendo"
+        echo 0 >"$datos/fallos"
+        ;;
+    probar)
+        mkdir -p "$datos"
+        rm -f "$freno"
+        echo 1 >"$datos/etapa"
+        echo 0 >"$datos/fallos"
+        ;;
+    kargs)
+        del_modelo
+        ;;
+    *)
+        echo "Uso: kaze-equipo arranque | dormir | despertar | probar | kargs" >&2
+        exit 2
+        ;;
+esac
+exit 0

@@ -4,6 +4,7 @@
 //   kaze-grafica-ahora        descargar la versión de Kaze OS con drivers de NVIDIA
 //   kaze-windows              reiniciar en Windows
 //   kaze-actualizar@…         mirar si hay actualización, descargarla o volver a la anterior
+//   kaze-suspension-probar    volver a permitir la suspensión si Kaze la había quitado
 polkit.addRule(function (accion, sujeto) {
   if (accion.id !== "org.freedesktop.systemd1.manage-units" || accion.lookup("verb") !== "start") {
     return polkit.Result.NOT_HANDLED;
@@ -17,7 +18,8 @@ polkit.addRule(function (accion, sujeto) {
     "kaze-actualizar@info.service",
     "kaze-actualizar@comprobar.service",
     "kaze-actualizar@aplicar.service",
-    "kaze-actualizar@volver.service"
+    "kaze-actualizar@volver.service",
+    "kaze-suspension-probar.service"
   ];
   if (permitidos.indexOf(accion.lookup("unit")) >= 0) {
     return polkit.Result.YES;

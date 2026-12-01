@@ -15,6 +15,7 @@ mod bloqueo;
 mod captura;
 mod centro;
 mod energia;
+mod equipo;
 mod cuenta;
 mod escritorio;
 mod grafica;
@@ -24,6 +25,7 @@ mod menu;
 mod monitores;
 mod permisos;
 mod personalizar;
+mod precalentar;
 mod tareas;
 mod unidades;
 mod ventanas;
@@ -155,6 +157,8 @@ fn construir_barra(app: &gtk::Application) {
     let personalizar = personalizar::Personalizar::nuevo(app, canal.clone());
     let menu = menu::Menu::nuevo(app, canal.clone(), personalizar.clone());
     menu.precargar();
+    // Y las apps que más usas, leídas del disco para que abran rápido a la primera
+    precalentar::arrancar(tareas::leer_fijadas());
     let centro = centro::Centro::nuevo(app, canal.clone(), personalizar.clone());
     // USB y discos externos (en el centro de control y en la bandeja)
     let unidades = unidades::Unidades::nuevas(avisos.clone());
@@ -176,6 +180,9 @@ fn construir_barra(app: &gtk::Application) {
     // Los drivers de la gráfica NVIDIA: avisar de cómo va (y enseñar Configuración → Gráfica)
     let para_grafica = personalizar.clone();
     grafica::vigilar(avisos.clone(), move || para_grafica.mostrar(personalizar::Pagina::Grafica));
+    // Lo que Kaze ha ajustado en este equipo (la suspensión)
+    let para_equipo = personalizar.clone();
+    equipo::vigilar(avisos.clone(), move || para_equipo.mostrar(personalizar::Pagina::Energia));
     // El instalador en modo demostración (`kaze-shell --instalar`): no toca ningún disco
     {
         let instalador = instalador::Instalador::nuevo(app, canal.clone(), false);
@@ -383,6 +390,8 @@ fn estilo_apps_gtk(apariencia: &kaze_ipc::Apariencia) {
     let config = glib::user_config_dir();
     for version in ["gtk-3.0", "gtk-4.0"] {
         let archivo = config.join(version).join("gtk.css");
+        // GTK 3 no conoce "border-spacing" (y lo dice en cada app que se abre)
+        let css = if version == "gtk-3.0" { css.replace("  border-spacing: 0;\n", "") } else { css.clone() };
         let actual = std::fs::read_to_string(&archivo).ok();
         let es_de_kaze = actual.as_deref().is_none_or(|texto| texto.starts_with(kaze_ui::tema::MARCA_CSS_APPS));
         if !es_de_kaze || actual.as_deref() == Some(css.as_str()) {

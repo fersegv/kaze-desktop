@@ -126,6 +126,7 @@ pub fn abrir(app: &App, canal: &Canal, otra: bool) -> bool {
         return false;
     }
     app.abrir();
+    crate::precalentar::apuntar_uso(&app.id);
     true
 }
 

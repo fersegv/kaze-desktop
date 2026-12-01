@@ -346,21 +346,6 @@ use smithay::{
     wayland::shell::xdg::decoration::XdgDecorationHandler,
 };
 
-/// Apps que dibujan su propia barra con pestañas: si piden la suya, se la dejamos
-/// (como en Windows, donde Chrome o VS Code dibujan su barra).
-const CON_BARRA_PROPIA: &[&str] = &["chrome", "chromium", "brave", "edge", "vivaldi", "opera", "code", "codium", "firefox", "zen"];
-
-fn app_de(toplevel: &ToplevelSurface) -> String {
-    smithay::wayland::compositor::with_states(toplevel.wl_surface(), |estados| {
-        estados
-            .data_map
-            .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
-            .and_then(|d| d.lock().ok().and_then(|d| d.app_id.clone()))
-            .unwrap_or_default()
-            .to_lowercase()
-    })
-}
-
 fn poner_modo(toplevel: &ToplevelSurface, modo: ModoBarra) {
     toplevel.with_pending_state(|estado| estado.decoration_mode = Some(modo));
     if toplevel.is_initial_configure_sent() {
@@ -375,12 +360,8 @@ impl XdgDecorationHandler for Kaze {
     }
 
     fn request_mode(&mut self, toplevel: ToplevelSurface, modo: ModoBarra) {
-        let app = app_de(&toplevel);
-        let modo = if modo == ModoBarra::ClientSide && CON_BARRA_PROPIA.iter().any(|a| app.contains(a)) {
-            ModoBarra::ClientSide
-        } else {
-            ModoBarra::ServerSide
-        };
+        // La app que pide dibujar la suya (Chrome con sus pestañas, Discord,
+        // Spotify, VS Code…) la dibuja ella: si no, saldrían dos barras
         poner_modo(&toplevel, modo);
         self.pedir_fotograma();
     }

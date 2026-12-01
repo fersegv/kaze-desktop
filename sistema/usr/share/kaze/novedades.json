@@ -1,0 +1,78 @@
+{
+  "versiones": [
+    {
+      "version": "0.6.0",
+      "nombre": "Tramontana",
+      "titulo": "Suspensión fiable en cualquier equipo y un arranque más rápido",
+      "fecha": "2026-12-01",
+      "cambios": [
+        "Kaze reconoce el modelo de tu equipo y aplica solo los ajustes que necesita para despertar bien de la suspensión.",
+        "Si un equipo no despierta, Kaze lo detecta al volver a encender, pone el arreglo y, si aun así falla, deja de suspenderlo y te avisa.",
+        "Las apps que más usas se preparan al entrar para abrirse rápido desde el primer clic.",
+        "El menú de inicio queda listo nada más entrar.",
+        "Discord, Spotify y las demás apps que dibujan su propia barra ya no salen con dos barras de título.",
+        "Los botones de la barra de tareas se pueden reordenar arrastrándolos.",
+        "Cada versión tiene ahora su número, su nombre y su lista de cambios."
+      ]
+    },
+    {
+      "version": "0.5.0",
+      "nombre": "Mistral",
+      "titulo": "Actualizaciones desde Configuración y mejor uso de varias pantallas",
+      "fecha": "2026-12-01",
+      "cambios": [
+        "Página de Actualizaciones: buscar, descargar y volver a la versión anterior.",
+        "Reiniciar en Windows desde el menú de apagado.",
+        "Las ventanas se recolocan al cambiar de modo de pantallas.",
+        "El puntero se frena un instante en el borde entre pantallas para encajar ventanas."
+      ]
+    },
+    {
+      "version": "0.4.0",
+      "nombre": "Siroco",
+      "titulo": "Varias pantallas y gráficas NVIDIA sin parpadeos",
+      "fecha": "2026-12-01",
+      "cambios": [
+        "Duplicar, ampliar o usar solo una pantalla (Win+P), y colocarlas como en tu mesa.",
+        "Sincronización con las gráficas NVIDIA: se acabaron los parpadeos en Chrome.",
+        "Las apps GTK llevan el mismo estilo de ventana que Kaze.",
+        "Las actualizaciones ya no se pierden al reiniciar."
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "nombre": "Poniente",
+      "titulo": "Gráfica, cuenta y pantalla a tu medida",
+      "fecha": "2026-12-01",
+      "cambios": [
+        "Página Gráfica: estado de los drivers de NVIDIA e instalación con un botón.",
+        "Contraseña de la cuenta con PIN o con texto.",
+        "Elegir la frecuencia de la pantalla (Hz).",
+        "Cerrar ventanas llevando el ratón a la esquina, y la tapa del portátil con monitor externo."
+      ]
+    },
+    {
+      "version": "0.2.0",
+      "nombre": "Levante",
+      "titulo": "Un escritorio más pulido",
+      "fecha": "2026-12-01",
+      "cambios": [
+        "Punteros propios y Alt+Tab nuevo, con las ventanas minimizadas.",
+        "Las ventanas recuerdan su sitio y su tamaño.",
+        "Apps fijadas a la barra de tareas y menú de clic derecho.",
+        "Versión de Kaze OS con los drivers de NVIDIA."
+      ]
+    },
+    {
+      "version": "0.1.0",
+      "nombre": "Brisa",
+      "titulo": "La primera versión instalable",
+      "fecha": "2026-11-30",
+      "cambios": [
+        "Instalador propio, también sin Internet, y arranque junto a Windows.",
+        "Bienvenida en 9 idiomas para dejar el equipo a tu gusto.",
+        "Escritorio Kaze: barra de tareas, menú de inicio, centro de control, widgets y pantalla de bloqueo."
+      ]
+    }
+  ]
+}

@@ -121,6 +121,28 @@ pub fn crear() -> gtk::Box {
     pagina.append(&pantalla_red);
 
     pagina.append(&subtitulo("Suspender el equipo"));
+    if crate::equipo::suspension_quitada() {
+        let tarjeta = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        tarjeta.add_css_class("ajustes-tarjeta");
+        let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        textos.set_hexpand(true);
+        textos.append(&izquierda(gtk::Label::new(Some("Suspensión desactivada en este equipo"))));
+        textos.append(&nota(
+            "No despertaba al volver, así que Kaze dejó de suspenderlo. Puedes probar otra vez, \
+             por ejemplo después de una actualización: si vuelve a fallar, se desactivará sola.",
+        ));
+        let probar = gtk::Button::with_label("Volver a probar");
+        probar.add_css_class("ajustes-opcion");
+        probar.set_valign(gtk::Align::Center);
+        let para_quitar = tarjeta.clone();
+        probar.connect_clicked(move |_| {
+            crate::equipo::volver_a_probar();
+            para_quitar.set_visible(false);
+        });
+        tarjeta.append(&textos);
+        tarjeta.append(&probar);
+        pagina.append(&tarjeta);
+    }
     let suspender_bateria = fila_minutos(
         "Con batería",
         &SUSPENDER,

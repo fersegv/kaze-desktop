@@ -66,6 +66,10 @@ pub struct Tareas {
     lista: Rc<RefCell<Vec<InfoVentana>>>,
     tamano: Rc<Cell<i32>>,
     fijadas: Rc<RefCell<Vec<String>>>,
+    /// El orden de los botones, si se han movido arrastrándolos
+    orden: Rc<RefCell<Vec<String>>>,
+    /// El grupo que se está arrastrando ahora (y si ya se ha movido de verdad)
+    arrastre: Rc<RefCell<Option<(String, bool)>>>,
     /// Iconos que ya le hemos pasado al compositor (para Alt+Tab)
     enviados: Rc<RefCell<HashSet<(u64, String)>>>,
 }
@@ -75,7 +79,7 @@ fn archivo_fijadas() -> PathBuf {
 }
 
 /// Las apps fijadas a la barra. De serie, el explorador de archivos.
-fn leer_fijadas() -> Vec<String> {
+pub fn leer_fijadas() -> Vec<String> {
     std::fs::read_to_string(archivo_fijadas())
         .ok()
         .and_then(|texto| serde_json::from_str::<serde_json::Value>(&texto).ok())
@@ -83,12 +87,44 @@ fn leer_fijadas() -> Vec<String> {
         .unwrap_or_else(|| vec!["kaze:archivos".to_string()])
 }
 
-fn guardar_fijadas(fijadas: &[String]) {
+/// El orden en que has dejado los botones al arrastrarlos (vacío: el de serie).
+fn leer_orden() -> Vec<String> {
+    std::fs::read_to_string(archivo_fijadas())
+        .ok()
+        .and_then(|texto| serde_json::from_str::<serde_json::Value>(&texto).ok())
+        .and_then(|valor| serde_json::from_value(valor.get("orden")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+fn guardar_barra(fijadas: &[String], orden: &[String]) {
     let ruta = archivo_fijadas();
     if let Some(carpeta) = ruta.parent() {
         let _ = std::fs::create_dir_all(carpeta);
     }
-    let _ = std::fs::write(ruta, serde_json::json!({ "fijadas": fijadas }).to_string());
+    let _ = std::fs::write(ruta, serde_json::json!({ "fijadas": fijadas, "orden": orden }).to_string());
+}
+
+/// A qué grupo de la barra pertenece un botón: todas las ventanas de una app
+/// van juntas y se mueven juntas.
+fn grupo_de(ventana: Option<&InfoVentana>, app: Option<&App>) -> String {
+    match (app, ventana) {
+        (Some(app), _) => app.id.clone(),
+        (None, Some(ventana)) => format!("ventana:{}", ventana.app_id),
+        (None, None) => String::new(),
+    }
+}
+
+/// Lleva un grupo al sitio `destino` de la fila (contando sin él).
+fn mover_grupo(grupos: &[String], grupo: &str, destino: usize) -> Vec<String> {
+    let mut nuevos: Vec<String> = grupos.iter().filter(|g| g.as_str() != grupo).cloned().collect();
+    nuevos.insert(destino.min(nuevos.len()), grupo.to_string());
+    nuevos
+}
+
+/// En qué sitio cae un grupo que se arrastra hasta `x`: detrás de todos los
+/// que tienen su centro a la izquierda del puntero.
+fn sitio_en(centros: &[(String, f64)], grupo: &str, x: f64) -> usize {
+    centros.iter().filter(|(otro, centro)| otro != grupo && *centro < x).count()
 }
 
 /// La app de una ventana, si la conocemos.
@@ -123,8 +159,15 @@ fn icono_de(ventana: &InfoVentana, app: Option<&App>) -> String {
 }
 
 /// En qué orden van los botones: primero las apps fijadas (con sus ventanas, si
-/// tienen), después el resto de ventanas por orden de apertura.
-fn ordenar(lista: &[InfoVentana], apps: &[App], fijadas: &[String]) -> Vec<(Clave, Option<InfoVentana>, Option<App>)> {
+/// tienen), después el resto de ventanas por orden de apertura. Si has movido
+/// alguno arrastrándolo, manda el orden en que los dejaste (`movidos`); lo
+/// nuevo va al final.
+fn ordenar(
+    lista: &[InfoVentana],
+    apps: &[App],
+    fijadas: &[String],
+    movidos: &[String],
+) -> Vec<(Clave, Option<InfoVentana>, Option<App>)> {
     let con_app: Vec<(&InfoVentana, Option<App>)> = lista.iter().map(|v| (v, duena(v, apps))).collect();
     let mut orden = Vec::new();
     for id in fijadas {
@@ -142,6 +185,12 @@ fn ordenar(lista: &[InfoVentana], apps: &[App], fijadas: &[String]) -> Vec<(Clav
             continue;
         }
         orden.push((Clave::Ventana(ventana.id), Some((*ventana).clone()), app.clone()));
+    }
+    if !movidos.is_empty() {
+        orden.sort_by_key(|(_, ventana, app)| {
+            let grupo = grupo_de(ventana.as_ref(), app.as_ref());
+            movidos.iter().position(|movido| *movido == grupo).unwrap_or(usize::MAX)
+        });
     }
     orden
 }
@@ -179,8 +228,11 @@ impl Tareas {
             lista: Rc::default(),
             tamano: Rc::new(Cell::new(24)),
             fijadas: Rc::new(RefCell::new(leer_fijadas())),
+            orden: Rc::new(RefCell::new(leer_orden())),
+            arrastre: Rc::default(),
             enviados: Rc::default(),
         };
+        tareas.conectar_arrastre();
         tareas.pintar(Vec::new());
         tareas
     }
@@ -205,7 +257,7 @@ impl Tareas {
     fn repintar(&self) {
         let apps = ventanas::instaladas();
         let lista = self.lista.borrow().clone();
-        let orden = ordenar(&lista, &apps, &self.fijadas.borrow());
+        let orden = ordenar(&lista, &apps, &self.fijadas.borrow(), &self.orden.borrow());
 
         // Fuera los botones de lo que ya no está
         let quedan: HashSet<&Clave> = orden.iter().map(|(clave, _, _)| clave).collect();
@@ -356,9 +408,97 @@ impl Tareas {
             if fijar {
                 fijadas.push(id.to_string());
             }
-            guardar_fijadas(&fijadas);
+            guardar_barra(&fijadas, &self.orden.borrow());
         }
         self.repintar();
+    }
+
+    /// Los grupos de la fila, de izquierda a derecha, con el centro de cada uno.
+    fn centros(&self) -> Vec<(String, f64)> {
+        let mut centros: Vec<(String, f64, f64)> = Vec::new();
+        let botones = self.botones.borrow();
+        let mut hijo = self.apps.first_child();
+        while let Some(widget) = hijo {
+            hijo = widget.next_sibling();
+            let Some(boton) = botones.iter().find(|b| b.boton.upcast_ref::<gtk::Widget>() == &widget) else { continue };
+            let Some(caja) = widget.compute_bounds(&self.apps) else { continue };
+            let estado = boton.estado.borrow();
+            let grupo = grupo_de(estado.ventana.as_ref(), estado.app.as_ref());
+            let (izquierda, derecha) = (caja.x() as f64, (caja.x() + caja.width()) as f64);
+            match centros.last_mut() {
+                Some((ultimo, _, fin)) if *ultimo == grupo => *fin = derecha,
+                _ => centros.push((grupo, izquierda, derecha)),
+            }
+        }
+        centros.into_iter().map(|(grupo, inicio, fin)| (grupo, (inicio + fin) / 2.0)).collect()
+    }
+
+    fn marcar_arrastre(&self, grupo: &str, si: bool) {
+        for boton in self.botones.borrow().iter() {
+            let estado = boton.estado.borrow();
+            if grupo_de(estado.ventana.as_ref(), estado.app.as_ref()) == grupo {
+                if si {
+                    boton.boton.add_css_class("moviendo");
+                } else {
+                    boton.boton.remove_css_class("moviendo");
+                }
+            }
+        }
+    }
+
+    /// Arrastrar un botón a un lado u otro lo cambia de sitio (con todas las
+    /// ventanas de su app). El orden se recuerda.
+    fn conectar_arrastre(&self) {
+        const UMBRAL: f64 = 12.0;
+        let gesto = gtk::GestureDrag::builder()
+            .button(gdk::BUTTON_PRIMARY)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let tareas = self.clone();
+        gesto.connect_drag_begin(move |_, x, _| {
+            let grupo = tareas.botones.borrow().iter().find_map(|boton| {
+                let caja = boton.boton.compute_bounds(&tareas.apps)?;
+                let dentro = x >= caja.x() as f64 && x <= (caja.x() + caja.width()) as f64;
+                let estado = boton.estado.borrow();
+                dentro.then(|| grupo_de(estado.ventana.as_ref(), estado.app.as_ref()))
+            });
+            tareas.arrastre.replace(grupo.filter(|g| !g.is_empty()).map(|g| (g, false)));
+        });
+        let tareas = self.clone();
+        gesto.connect_drag_update(move |gesto, dx, _| {
+            let Some((grupo, movido)) = tareas.arrastre.borrow().clone() else { return };
+            if !movido {
+                if dx.abs() < UMBRAL {
+                    return;
+                }
+                // Ya no es un clic: el botón no se pulsa al soltar
+                gesto.set_state(gtk::EventSequenceState::Claimed);
+                tareas.arrastre.replace(Some((grupo.clone(), true)));
+                tareas.marcar_arrastre(&grupo, true);
+            }
+            let Some((inicio, _)) = gesto.start_point() else { return };
+            let centros = tareas.centros();
+            let grupos: Vec<String> = centros.iter().map(|(g, _)| g.clone()).collect();
+            let nuevos = mover_grupo(&grupos, &grupo, sitio_en(&centros, &grupo, inicio + dx));
+            if nuevos != grupos {
+                tareas.orden.replace(nuevos);
+                tareas.repintar();
+            }
+        });
+        let tareas = self.clone();
+        gesto.connect_drag_end(move |_, _, _| {
+            let Some((grupo, movido)) = tareas.arrastre.take() else { return };
+            if !movido {
+                return;
+            }
+            tareas.marcar_arrastre(&grupo, false);
+            // Las fijadas, en el orden en que han quedado
+            let orden = tareas.orden.borrow().clone();
+            let mut fijadas = tareas.fijadas.borrow_mut();
+            fijadas.sort_by_key(|fijada| orden.iter().position(|g| g == fijada).unwrap_or(usize::MAX));
+            guardar_barra(&fijadas, &orden);
+        });
+        self.apps.add_controller(gesto);
     }
 
     fn abrir_menu(&self, boton: &gtk::Widget, estado: &Estado) {
@@ -467,7 +607,7 @@ mod pruebas {
     fn primero_las_fijadas_y_luego_por_orden_de_apertura() {
         let lista = vec![ventana(1, "org.kde.dolphin"), ventana(2, "una-rara"), ventana(3, "org.kde.konsole"), ventana(4, "org.kde.konsole")];
         let fijadas = vec!["com.spotify.Client".to_string(), "org.kde.konsole".to_string()];
-        let claves: Vec<Clave> = ordenar(&lista, &apps(), &fijadas).into_iter().map(|(c, _, _)| c).collect();
+        let claves: Vec<Clave> = ordenar(&lista, &apps(), &fijadas, &[]).into_iter().map(|(c, _, _)| c).collect();
         assert_eq!(
             claves,
             vec![
@@ -483,8 +623,43 @@ mod pruebas {
     }
 
     #[test]
+    fn los_botones_se_quedan_donde_los_dejas() {
+        let lista = vec![ventana(1, "org.kde.dolphin"), ventana(2, "una-rara"), ventana(3, "org.kde.konsole")];
+        let fijadas = vec!["com.spotify.Client".to_string()];
+        // Arrastras la ventana rara al principio y Spotify detrás de Dolphin
+        let movidos: Vec<String> =
+            ["ventana:una-rara", "org.kde.dolphin", "com.spotify.Client"].into_iter().map(String::from).collect();
+        let claves: Vec<Clave> = ordenar(&lista, &apps(), &fijadas, &movidos).into_iter().map(|(c, _, _)| c).collect();
+        assert_eq!(
+            claves,
+            vec![
+                Clave::Ventana(2),
+                Clave::Ventana(1),
+                Clave::Fijada("com.spotify.Client".into()),
+                // Konsole no estaba cuando se ordenó: al final
+                Clave::Ventana(3),
+            ]
+        );
+    }
+
+    #[test]
+    fn arrastrar_un_grupo_lo_cambia_de_sitio() {
+        let grupos: Vec<String> = ["a", "b", "c", "d"].into_iter().map(String::from).collect();
+        let centros: Vec<(String, f64)> = grupos.iter().cloned().zip([20.0, 60.0, 100.0, 140.0]).collect();
+        // "a" hasta pasar el centro de "c": queda detrás de "c"
+        assert_eq!(sitio_en(&centros, "a", 110.0), 2);
+        assert_eq!(mover_grupo(&grupos, "a", 2), ["b", "c", "a", "d"]);
+        // "d" al principio
+        assert_eq!(sitio_en(&centros, "d", 5.0), 0);
+        assert_eq!(mover_grupo(&grupos, "d", 0), ["d", "a", "b", "c"]);
+        // Sin moverse apenas, se queda donde estaba
+        assert_eq!(mover_grupo(&grupos, "b", sitio_en(&centros, "b", 65.0)), grupos);
+        assert_eq!(mover_grupo(&grupos, "c", 99), ["a", "b", "d", "c"]);
+    }
+
+    #[test]
     fn una_app_fijada_que_ya_no_esta_instalada_no_sale() {
         let fijadas = vec!["desinstalada".to_string()];
-        assert!(ordenar(&[], &apps(), &fijadas).is_empty());
+        assert!(ordenar(&[], &apps(), &fijadas, &[]).is_empty());
     }
 }
