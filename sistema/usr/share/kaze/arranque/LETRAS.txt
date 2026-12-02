@@ -1,0 +1,7 @@
+Las letras del menú de arranque (kaze-*.pf2) son Inter, de The Inter Project
+Authors (https://rsms.me/inter), convertidas al formato de GRUB.
+
+Copyright 2016-2023 The Inter Project Authors (https://github.com/rsms/inter)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is available with a FAQ at: https://openfontlicense.org

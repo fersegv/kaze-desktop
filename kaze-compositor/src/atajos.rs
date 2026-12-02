@@ -419,7 +419,7 @@ impl Kaze {
         let Some(destino) = self.zona_de(colocacion, salida) else { return };
         // Si Kaze le pone barra de título, la barra también tiene que caber
         let destino = self.zona_contenido(ventana, destino);
-        if ventana.es_suelta() {
+        if ventana.es_suelta() || ventana.de_tamano_fijo() {
             return;
         }
 

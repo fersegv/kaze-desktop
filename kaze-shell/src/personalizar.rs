@@ -151,6 +151,7 @@ impl Personalizar {
 
     /// Abre la ventana en esa página (o la trae al frente si ya está abierta).
     pub fn mostrar(&self, pagina: Pagina) {
+        crate::vigia::paso("abrir Configuración");
         if self.i.partes.borrow().is_none() {
             let partes = self.construir();
             self.i.partes.replace(Some(partes));

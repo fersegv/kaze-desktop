@@ -313,7 +313,22 @@ impl Kaze {
         let Some(pantalla) = self.space.output_geometry(&salida) else { return false };
         let mapa = layer_map_for_output(&salida);
         let local = pos - pantalla.loc.to_f64();
-        mapa.layer_under(Layer::Overlay, local).is_some() || mapa.layer_under(Layer::Top, local).is_some()
+        mapa.layer_under(Layer::Overlay, local).is_some()
+            || (self.completa_arriba(&salida).is_none() && mapa.layer_under(Layer::Top, local).is_some())
+    }
+
+    /// La ventana a pantalla completa que tapa las barras de esta pantalla: la
+    /// que está arriba del todo (sin contar sus menús sueltos), si lo está.
+    pub fn completa_arriba(&self, salida: &smithay::output::Output) -> Option<Window> {
+        use crate::ventana::Ventana;
+        let zona = self.space.output_geometry(salida)?;
+        self.space
+            .elements()
+            .rev()
+            .filter(|ventana| !ventana.es_suelta())
+            .find(|ventana| self.space.element_bbox(ventana).is_some_and(|caja| caja.overlaps(zona)))
+            .filter(|ventana| ventana.a_pantalla_completa())
+            .cloned()
     }
 
     /// La capa de abajo (el escritorio) que hay bajo el ratón, si quiere teclado.
@@ -384,7 +399,9 @@ impl Kaze {
         };
         // Encima de una barra de título de Kaze no hay ninguna app
         let sobre_barra = || self.decoracion_en(pos).is_some();
-        en_capa(Layer::Overlay).or_else(|| en_capa(Layer::Top)).or_else(|| {
+        // Debajo de un juego o un vídeo a pantalla completa, la barra de tareas no se toca
+        let barras_tapadas = self.completa_arriba(&salida).is_some();
+        en_capa(Layer::Overlay).or_else(|| if barras_tapadas { None } else { en_capa(Layer::Top) }).or_else(|| {
             if sobre_barra() {
                 return None;
             }

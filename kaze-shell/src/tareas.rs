@@ -252,6 +252,7 @@ impl Tareas {
 
     /// El compositor ha contado qué ventanas hay: la barra se pone al día.
     pub fn pintar(&self, lista: Vec<InfoVentana>) {
+        crate::vigia::paso("pintar la barra");
         ventanas::actualizar(&lista);
         self.lista.replace(lista);
         self.repintar();

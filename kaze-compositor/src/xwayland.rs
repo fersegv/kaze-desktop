@@ -180,6 +180,24 @@ impl Kaze {
     }
 }
 
+/// Deja en el registro de la sesión cómo se presenta cada ventana X11: cuando una
+/// sale rara (sin barra, con barra de más, mal colocada), aquí está el porqué.
+fn apuntar_ventana(x11: &X11Surface) {
+    let decoracion = x11.motif_hints().decorations;
+    println!(
+        "Kaze: ventana X11 «{}» de «{}»: tipo {:?}, {}x{}, mínimo {:?}, máximo {:?}, decoración {:?}, de otra ventana: {}",
+        x11.title(),
+        x11.class(),
+        x11.window_type(),
+        x11.last_configure().size.w,
+        x11.last_configure().size.h,
+        x11.min_size().map(|t| (t.w, t.h)),
+        x11.max_size().map(|t| (t.w, t.h)),
+        decoracion,
+        x11.is_transient_for().is_some(),
+    );
+}
+
 impl XWaylandShellHandler for Kaze {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
         &mut self.xwayland_shell_state
@@ -200,6 +218,7 @@ impl XwmHandler for Kaze {
         if x11.set_mapped(true).is_err() {
             return;
         }
+        apuntar_ventana(&x11);
         let ventana = Window::new_x11_window(x11.clone());
         let raton = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
         let zona = self.salida_en(raton).and_then(|s| self.space.output_geometry(&s)).unwrap_or_default();
@@ -212,7 +231,7 @@ impl XwmHandler for Kaze {
 
     /// Menús y avisos de X11: van exactamente donde diga la app, por encima de todo.
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, x11: X11Surface) {
-        let donde = x11.geometry().loc;
+        let donde = x11.last_configure().loc;
         self.space.map_element(Window::new_x11_window(x11), donde, false);
         self.pedir_fotograma();
     }
@@ -300,7 +319,9 @@ impl XwmHandler for Kaze {
     }
 
     fn maximize_request(&mut self, _xwm: XwmId, x11: X11Surface) {
-        if let Some(ventana) = self.ventana_x11(&x11) {
+        if let Some(ventana) = self.ventana_x11(&x11)
+            && !ventana.de_tamano_fijo()
+        {
             self.colocar_ventana(&ventana, crate::atajos::Colocacion::Maximizada);
         }
     }

@@ -72,22 +72,25 @@ fn leer_aparte() {
     if LEYENDO.replace(true) {
         return;
     }
-    glib::spawn_future_local(async {
-        let leidas = gio::spawn_blocking(|| {
+    // Lo que el otro hilo no puede preguntar por sí mismo
+    let antes: Option<Vec<App>> = INSTALADAS.with(|instaladas| instaladas.borrow().as_ref().map(|(_, apps)| apps.clone()));
+    let tema = crate::iconos_apps::tema_actual();
+    let tamanos = [crate::menu::LADO_ICONO, kaze_ui::tema::apariencia_actual().barra.tamano.icono()];
+    glib::spawn_future_local(async move {
+        let leidas = gio::spawn_blocking(move || {
             let apps = apps::todas();
-            calentar_iconos();
-            apps
+            let cambia = antes.as_ref().is_none_or(|antes| !mismas(antes, &apps));
+            let iconos: Vec<String> = apps.iter().map(|app| app.icono.clone()).collect();
+            crate::iconos_apps::preparar(&iconos, &tamanos, &tema, cambia && antes.is_some());
+            (apps, cambia)
         })
         .await
-        .unwrap_or_default();
+        .ok();
         LEYENDO.set(false);
-        let cambia = INSTALADAS.with(|instaladas| {
-            let mut instaladas = instaladas.borrow_mut();
-            let cambia = instaladas.as_ref().is_none_or(|(_, antes)| !mismas(antes, &leidas));
-            *instaladas = Some((Instant::now(), leidas));
-            cambia
-        });
+        let Some((leidas, cambia)) = leidas else { return };
+        INSTALADAS.with(|instaladas| instaladas.replace(Some((Instant::now(), leidas))));
         if cambia {
+            crate::vigia::paso("poner al día las apps instaladas");
             let avisar: Vec<AlLeer> = AL_LEER.with(|lista| lista.borrow().clone());
             for aviso in avisar {
                 aviso();
@@ -98,19 +101,6 @@ fn leer_aparte() {
 
 fn mismas(antes: &[App], ahora: &[App]) -> bool {
     antes.len() == ahora.len() && antes.iter().zip(ahora).all(|(a, b)| a.id == b.id && a.icono == b.icono && a.nombre == b.nombre)
-}
-
-/// Deja leídos del disco los índices de los temas de iconos: lo primero que
-/// hace GTK al pedirle un icono es abrirlos, y con el disco frío eso tarda.
-fn calentar_iconos() {
-    for carpeta in apps::carpetas_de_iconos() {
-        let Ok(temas) = std::fs::read_dir(&carpeta) else { continue };
-        for tema in temas.flatten() {
-            for archivo in ["index.theme", "icon-theme.cache"] {
-                let _ = std::fs::read(tema.path().join(archivo));
-            }
-        }
-    }
 }
 
 /// Cuánto se parece el nombre de una ventana a una app: 0 = nada que ver; cuanto

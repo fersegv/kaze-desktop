@@ -18,6 +18,8 @@ use crate::{
 
 /// Icono de apagar (dibujado por nosotros, en recursos/apagar.svg).
 const ICONO_APAGAR: &[u8] = include_bytes!("../recursos/apagar.png");
+/// Lado de los iconos de la cuadrícula.
+pub const LADO_ICONO: i32 = 40;
 /// Columnas de la cuadrícula de apps.
 const COLUMNAS: u32 = 6;
 /// Lo que tarda en esconderse (debe coincidir con la transición del CSS).
@@ -193,7 +195,7 @@ impl Menu {
             let indice = todas.iter().position(|a| std::ptr::eq(a, app)).unwrap_or(0);
             let ficha = gtk::Box::new(gtk::Orientation::Vertical, 6);
             ficha.add_css_class("menu-app");
-            let icono = crate::iconos_apps::imagen(&app.icono, 40);
+            let icono = crate::iconos_apps::imagen(&app.icono, LADO_ICONO);
             icono.set_halign(gtk::Align::Center);
             ficha.append(&icono);
             // Hasta dos líneas (los nombres largos no se cortan a la primera); todas
@@ -229,32 +231,22 @@ impl Menu {
         }
     }
 
-    /// En cuanto se sabe qué apps hay, deja cargados sus iconos (uno a uno, en
-    /// los ratos libres) y la cuadrícula montada: así el menú se abre al
-    /// instante desde la primera vez.
+    /// En cuanto se sabe qué apps hay (sus iconos llegan ya cargados), deja la
+    /// cuadrícula montada: así el menú se abre al instante desde la primera vez.
     pub fn precargar(&self) {
         let yo = self.clone();
         crate::ventanas::al_leer(move || {
-            let instaladas = crate::ventanas::instaladas();
-            let mut iconos: Vec<String> =
-                instaladas.iter().filter(|app| !app.secundaria).map(|app| app.icono.clone()).collect();
-            *yo.apps.borrow_mut() = instaladas;
+            *yo.apps.borrow_mut() = crate::ventanas::instaladas();
             // Abierto: lo que se ve se pone al día ya
             if yo.ventana.is_visible() {
                 yo.pintar(&yo.buscador.text());
                 return;
             }
             let yo = yo.clone();
-            glib::idle_add_local(move || match iconos.pop() {
-                Some(icono) => {
-                    let _ = crate::iconos_apps::textura(&icono, 40);
-                    glib::ControlFlow::Continue
-                }
-                None => {
-                    if !yo.ventana.is_visible() {
-                        yo.pintar("");
-                    }
-                    glib::ControlFlow::Break
+            glib::idle_add_local_once(move || {
+                if !yo.ventana.is_visible() {
+                    crate::vigia::paso("montar el menú");
+                    yo.pintar("");
                 }
             });
         });
@@ -270,14 +262,11 @@ impl Menu {
     }
 
     fn abrir(&self) {
+        crate::vigia::paso("abrir el menú");
         // Se vuelven a leer las apps por si hay alguna recién instalada: si la
         // lista cambia, el menú se pone al día solo (ver `precargar`)
         crate::ventanas::releer_apps();
-        let apps = crate::ventanas::instaladas();
-        if apps.len() != self.apps.borrow().len() {
-            crate::iconos_apps::olvidar();
-        }
-        *self.apps.borrow_mut() = apps;
+        *self.apps.borrow_mut() = crate::ventanas::instaladas();
         *self.activo_alguna_vez.borrow_mut() = false;
         self.buscador.set_text("");
         self.pintar("");

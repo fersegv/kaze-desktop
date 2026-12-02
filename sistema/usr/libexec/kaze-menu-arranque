@@ -11,6 +11,11 @@
 # prefieres que el equipo siga arrancando lo de antes, crea el archivo
 # /etc/kaze/arranque-como-estaba.
 #
+# El menú lleva el aspecto de Kaze (fondo, logo, letra e iconos) y nombres
+# claros: "Kaze OS" y, si la hay, "Kaze OS anterior" (la versión de antes de la
+# última actualización, por si la nueva diera problemas). Si prefieres el menú
+# de texto de siempre, crea el archivo /etc/kaze/arranque-sin-tema.
+#
 # Funciona con un trozo de configuración de GRUB (custom.cfg) que el menú de
 # arranque de Kaze OS ya sabe leer. Uso: kaze-menu-arranque [carpeta de grub2]
 # (por defecto /boot/grub2). Lo pone el instalador y lo repasa en cada arranque
@@ -54,6 +59,66 @@ if ! [ -w "$carpeta" ]; then
   exit 0
 fi
 
+tema_origen="${KAZE_TEMA_ARRANQUE:-/usr/share/kaze/arranque}"
+con_tema=1
+[ -e /etc/kaze/arranque-sin-tema ] && con_tema=0
+[ -f "$tema_origen/theme.txt" ] || con_tema=0
+
+# El aspecto del menú: se copia donde GRUB puede leerlo (solo si ha cambiado)
+tema="$carpeta/themes/kaze"
+if [ "$con_tema" -eq 1 ]; then
+  if ! diff -rq "$tema_origen" "$tema" >/dev/null 2>&1; then
+    copia=$(mktemp -d "$carpeta/.tema.XXXXXX") || copia=""
+    if [ -n "$copia" ] && cp -r "$tema_origen/." "$copia/" && chmod -R u=rwX,go=rX "$copia"; then
+      mkdir -p "$carpeta/themes"
+      rm -rf "$tema.viejo"
+      [ -e "$tema" ] && mv "$tema" "$tema.viejo"
+      if mv "$copia" "$tema"; then
+        rm -rf "$tema.viejo"
+        echo "Kaze: aspecto del menú de arranque puesto en $tema"
+      else
+        [ -e "$tema.viejo" ] && mv "$tema.viejo" "$tema"
+      fi
+    fi
+    [ -n "$copia" ] && rm -rf "$copia"
+  fi
+  [ -f "$tema/theme.txt" ] || con_tema=0
+elif [ -d "$tema" ]; then
+  rm -rf "$tema"
+fi
+
+# Los nombres de las entradas de Kaze OS: la primera es la que arranca sola
+# ("Kaze OS") y las demás, versiones de antes. De cada entrada solo se cambian
+# el nombre y el icono; si algo no cuadra, se deja como estaba.
+entradas="$(dirname "$carpeta")/loader/entries"
+if [ -d "$entradas" ]; then
+  puesto=0
+  for entrada in $(grep -H '^version ' "$entradas"/ostree-*.conf 2>/dev/null | sed 's/:version */ /' | sort -k2,2nr -k1,1 | cut -d' ' -f1); do
+    puesto=$((puesto + 1))
+    [ -f "$entrada" ] && grep -q '^linux ' "$entrada" && grep -q '^options ' "$entrada" || continue
+    if [ "$con_tema" -eq 1 ]; then
+      if [ "$puesto" -eq 1 ]; then titulo="Kaze OS"; clase="kaze"; else titulo="Kaze OS anterior"; clase="kaze-anterior"; fi
+      grep -q '^title .*(ostree:[0-9]*)$' "$entrada" || grep -q '^title Kaze OS' "$entrada" || continue
+    else
+      # Sin tema: los que puso Kaze vuelven a decir qué versión son
+      grep -q '^grub_class kaze' "$entrada" || continue
+      titulo="Kaze OS (ostree:$((puesto - 1)))"; clase=""
+    fi
+    nueva=$(mktemp "$entradas/.kaze.XXXXXX") || continue
+    {
+      sed -e "s/^title .*/title $titulo/" -e '/^grub_class /d' "$entrada"
+      [ -n "$clase" ] && echo "grub_class $clase"
+    } >"$nueva"
+    resto_antes=$(grep -v -e '^title ' -e '^grub_class ' "$entrada")
+    resto_ahora=$(grep -v -e '^title ' -e '^grub_class ' "$nueva")
+    if [ -s "$nueva" ] && [ "$resto_antes" = "$resto_ahora" ] && ! cmp -s "$nueva" "$entrada"; then
+      chmod --reference="$entrada" "$nueva" 2>/dev/null || chmod 0644 "$nueva"
+      mv -f "$nueva" "$entrada" && echo "Kaze: $(basename "$entrada") se llama «$titulo» en el menú de arranque"
+    fi
+    rm -f "$nueva"
+  done
+fi
+
 # Si has escrito tu propio custom.cfg, no se toca
 if [ -e "$archivo" ] && ! head -n 1 "$archivo" | grep -qxF "$marca"; then
   echo "Kaze: $archivo es tuyo, no lo toco"
@@ -61,18 +126,45 @@ if [ -e "$archivo" ] && ! head -n 1 "$archivo" | grep -qxF "$marca"; then
 fi
 
 nuevo=$(mktemp "$carpeta/.custom.XXXXXX") || exit 0
-cat >"$nuevo" <<FIN
-$marca
-# Si hay un Windows en este equipo, se puede elegir al encender.
-search --no-floppy --file --set=kaze_windows /EFI/Microsoft/Boot/bootmgfw.efi
-if [ -n "\${kaze_windows}" ]; then
-  menuentry "Windows" --class windows --id kaze-windows {
-    chainloader (\${kaze_windows})/EFI/Microsoft/Boot/bootmgfw.efi
-  }
-  set timeout_style=menu
-  set timeout=6
+{
+  echo "$marca"
+  if [ "$con_tema" -eq 1 ]; then
+    cat <<'FIN'
+# El aspecto del menú. Si algo falla, GRUB sigue con su menú de texto.
+if [ -n "${config_directory}" ]; then
+  set kaze_grub="${config_directory}"
+else
+  set kaze_grub="${prefix}"
+fi
+if [ -f "${kaze_grub}/themes/kaze/theme.txt" ]; then
+  if [ "${grub_platform}" != "efi" ]; then
+    insmod all_video
+    insmod gfxterm
+    insmod gfxmenu
+    insmod png
+  fi
+  loadfont "${kaze_grub}/themes/kaze/kaze-medium-22.pf2"
+  loadfont "${kaze_grub}/themes/kaze/kaze-regular-16.pf2"
+  loadfont "${kaze_grub}/themes/kaze/kaze-regular-14.pf2"
+  set gfxmode=auto
+  terminal_output gfxterm
+  set theme="${kaze_grub}/themes/kaze/theme.txt"
+  export theme
 fi
 FIN
+  fi
+  cat <<'FIN'
+# Si hay un Windows en este equipo, se puede elegir al encender.
+search --no-floppy --file --set=kaze_windows /EFI/Microsoft/Boot/bootmgfw.efi
+if [ -n "${kaze_windows}" ]; then
+  menuentry "Windows" --class windows --id kaze-windows {
+    chainloader (${kaze_windows})/EFI/Microsoft/Boot/bootmgfw.efi
+  }
+  set timeout_style=menu
+  set timeout=3
+fi
+FIN
+} >"$nuevo"
 if [ -e "$archivo" ] && cmp -s "$nuevo" "$archivo"; then
   rm -f "$nuevo"
   exit 0

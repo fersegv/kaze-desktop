@@ -142,7 +142,12 @@ impl Kaze {
         let mut zona = meter_en(libre, zona);
         // Una ventana que llena toda la pantalla es una ventana maximizada: así la
         // app lo sabe (sus botones llegan a la esquina y no deja bordes para estirarla)
-        if padre.is_none() && zona.size.w >= libre.size.w && zona.size.h >= libre.size.h && !ventana.es_suelta() {
+        if padre.is_none()
+            && zona.size.w >= libre.size.w
+            && zona.size.h >= libre.size.h
+            && !ventana.es_suelta()
+            && !ventana.de_tamano_fijo()
+        {
             let comoda = smithay::utils::Size::from((libre.size.w * 2 / 3, libre.size.h * 3 / 4));
             let donde = libre.loc + Point::from(((libre.size.w - comoda.w) / 2, (libre.size.h - comoda.h) / 2));
             self.atajos.antes.retain(|(v, _)| v != ventana);
@@ -231,15 +236,16 @@ impl Kaze {
         let mut ventanas_normales: Vec<KazeElemento> = Vec::new();
         let mut completa: Vec<KazeElemento> = Vec::new();
 
+        // La de pantalla completa que está arriba va por encima de la barra (con
+        // sus menús sueltos); si otra ventana se le pone delante, vuelve a su sitio
+        let arriba = self.completa_arriba(salida);
+        let mut pasada = false;
         let ventanas: Vec<Window> = self.space.elements().rev().cloned().collect();
         for ventana in ventanas {
-            // La de pantalla completa que está arriba va por encima de la barra;
-            // si otra ventana se le pone delante, vuelve a su sitio normal
-            let destino = if ventana.a_pantalla_completa() && ventanas_normales.is_empty() {
-                &mut completa
-            } else {
-                &mut ventanas_normales
-            };
+            let es_la_completa = arriba.as_ref() == Some(&ventana);
+            let sobre_barras = es_la_completa || (arriba.is_some() && !pasada && ventana.es_suelta());
+            pasada |= es_la_completa;
+            let destino = if sobre_barras { &mut completa } else { &mut ventanas_normales };
             let Some(posicion) = self.space.element_location(&ventana) else { continue };
             let geometria = ventana.geometry();
             // Solo las que se ven en esta pantalla (con su barra de título, si lleva)
@@ -271,11 +277,7 @@ impl Kaze {
             // Su barra de título (si se la pone Kaze) y, detrás de todo, su sombra
             let (barra, sombra) =
                 self.elementos_decoracion(renderer, &ventana, local, escala, centro, escala_ventana, opacidad);
-            let destino = if ventana.a_pantalla_completa() && ventanas_normales.is_empty() {
-                &mut completa
-            } else {
-                &mut ventanas_normales
-            };
+            let destino = if sobre_barras { &mut completa } else { &mut ventanas_normales };
             destino.extend(barra);
             destino.extend(sombra);
 

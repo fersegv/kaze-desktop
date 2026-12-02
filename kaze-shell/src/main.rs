@@ -145,6 +145,7 @@ fn construir_barra(app: &gtk::Application) {
         }
     }
 
+    vigia::paso("notificaciones y bloqueo");
     let (canal, eventos) = ipc::conectar();
     // Notificaciones, pantalla de bloqueo y capturas
     let avisos = avisos::Avisos::nuevos(app);
@@ -156,11 +157,13 @@ fn construir_barra(app: &gtk::Application) {
         let avisos = avisos.clone();
         bloqueo.contar_avisos_con(move || if avisos::ajustes::actuales().en_bloqueo { avisos.cuantas() } else { 0 });
     }
+    vigia::paso("configuración y menú");
     let personalizar = personalizar::Personalizar::nuevo(app, canal.clone());
     let menu = menu::Menu::nuevo(app, canal.clone(), personalizar.clone());
     menu.precargar();
     // Y las apps que más usas, leídas del disco para que abran rápido a la primera
     precalentar::arrancar(tareas::leer_fijadas());
+    vigia::paso("centro de control");
     let centro = centro::Centro::nuevo(app, canal.clone(), personalizar.clone());
     // USB y discos externos (en el centro de control y en la bandeja)
     let unidades = unidades::Unidades::nuevas(avisos.clone());
@@ -175,6 +178,7 @@ fn construir_barra(app: &gtk::Application) {
             move || canal_bloquear.enviar(&Orden::Bloquear),
         );
     }
+    vigia::paso("energía y apps de inicio");
     // Las apps que se abren solas al entrar (una vez por sesión)
     autoarranque::arrancar_si_toca();
     // Las apps elegidas en la Bienvenida se instalan en segundo plano: avisar
@@ -185,6 +189,7 @@ fn construir_barra(app: &gtk::Application) {
     // Lo que Kaze ha ajustado en este equipo (la suspensión)
     let para_equipo = personalizar.clone();
     equipo::vigilar(avisos.clone(), move || para_equipo.mostrar(personalizar::Pagina::Energia));
+    vigia::paso("instalador y bienvenida");
     // El instalador en modo demostración (`kaze-shell --instalar`): no toca ningún disco
     {
         let instalador = instalador::Instalador::nuevo(app, canal.clone(), false);
@@ -221,10 +226,9 @@ fn construir_barra(app: &gtk::Application) {
             app.activate_action("bienvenida", None);
         }
     }
-    // El escritorio (iconos y click derecho), debajo de las ventanas
     let contextual = menu_contextual(app);
-    let _escritorio = escritorio::Escritorio::nuevo(app, contextual.clone(), personalizar.clone(), canal.clone());
 
+    vigia::paso("apariencia de las apps");
     // Al cambiar la apariencia (aquí o desde Configuración), el compositor también:
     // fondo de Kaze, Alt+Tab, barras de título, sombras…
     let canal_apariencia = canal.clone();
@@ -242,6 +246,7 @@ fn construir_barra(app: &gtk::Application) {
     apps_qt::avisar(&kaze_ui::tema::apariencia_actual());
     kaze_ui::tema::al_cambiar_apariencia(apps_qt::avisar);
 
+    vigia::paso("barra de tareas");
     let ventana = gtk::ApplicationWindow::new(app);
     ventana.add_css_class("barra");
 
@@ -259,7 +264,7 @@ fn construir_barra(app: &gtk::Application) {
     // control; y el reloj)
     let barra = gtk::CenterBox::new();
     barra.add_css_class("barra-fondo");
-    let tareas = Tareas::nuevas(&menu, canal.clone(), contextual, personalizar.clone());
+    let tareas = Tareas::nuevas(&menu, canal.clone(), contextual.clone(), personalizar.clone());
     // En el borde de abajo de la pantalla también se puede pulsar
     tareas::clic_en_el_borde(&barra);
     let derecha = gtk::Box::new(gtk::Orientation::Horizontal, 2);
@@ -283,6 +288,17 @@ fn construir_barra(app: &gtk::Application) {
     kaze_ui::tema::al_cambiar_apariencia(move |apariencia| poner(&apariencia.barra));
     ventana.present();
 
+    // El escritorio (iconos, widgets y click derecho), debajo de las ventanas:
+    // después de la barra, que es lo primero que se busca con la vista
+    {
+        let (app, contextual, personalizar, canal) = (app.clone(), contextual.clone(), personalizar.clone(), canal.clone());
+        glib::idle_add_local_once(move || {
+            vigia::paso("escritorio y widgets");
+            let _escritorio = escritorio::Escritorio::nuevo(&app, contextual, personalizar, canal);
+        });
+    }
+
+    vigia::paso("primer dibujo");
     // Al bloquear, todo lo abierto se cierra (y no salen avisos)
     {
         let (menu, centro, avisos) = (menu.clone(), centro.clone(), avisos.clone());

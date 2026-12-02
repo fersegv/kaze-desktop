@@ -1,43 +1,47 @@
 {
   "versiones": [
     {
+      "version": "0.7.0",
+      "nombre": "Cierzo",
+      "titulo": "Arranque más rápido, Steam y menú de arranque propio",
+      "fecha": "2026-12-02",
+      "cambios": [
+        "El escritorio está listo antes al entrar: la barra ya no se queda parada los primeros segundos.",
+        "Steam y las apps antiguas: los menús salen en su sitio y los juegos a pantalla completa tapan la barra de tareas.",
+        "El menú de arranque lleva el aspecto de Kaze y espera menos."
+      ]
+    },
+    {
       "version": "0.6.1",
       "nombre": "Tramontana",
       "titulo": "La barra de tareas ya no desaparece al arrancar",
       "fecha": "2026-12-01",
       "cambios": [
-        "La barra de tareas y los widgets ya no desaparecen unos segundos al iniciar sesión: las apps instaladas y sus iconos se leen sin dejar parada la barra.",
-        "El menú de inicio y las apps que más usas quedan preparados desde el arranque.",
-        "Al colocar los widgets desde Configuración se apartan todas las ventanas para ver el escritorio, y vuelven al terminar.",
-        "Los iconos de la lista de widgets quedan centrados.",
-        "La página Gráfica enseña el consumo en vatios y pregunta menos a la gráfica."
+        "La barra de tareas y los widgets ya no desaparecen al iniciar sesión.",
+        "Colocar los widgets es más cómodo: las ventanas se apartan solas.",
+        "La página Gráfica enseña el consumo en vatios."
       ]
     },
     {
       "version": "0.6.0",
       "nombre": "Tramontana",
-      "titulo": "Suspensión fiable en cualquier equipo y un arranque más rápido",
+      "titulo": "Suspensión fiable en cualquier equipo",
       "fecha": "2026-12-01",
       "cambios": [
-        "Kaze reconoce el modelo de tu equipo y aplica solo los ajustes que necesita para despertar bien de la suspensión.",
-        "Si un equipo no despierta, Kaze lo detecta al volver a encender, pone el arreglo y, si aun así falla, deja de suspenderlo y te avisa.",
-        "Las apps que más usas se preparan al entrar para abrirse rápido desde el primer clic.",
-        "El menú de inicio queda listo nada más entrar.",
-        "Discord, Spotify y las demás apps que dibujan su propia barra ya no salen con dos barras de título.",
-        "Los botones de la barra de tareas se pueden reordenar arrastrándolos.",
-        "Cada versión tiene ahora su número, su nombre y su lista de cambios."
+        "Kaze reconoce tu equipo y aplica lo que necesita para despertar bien de la suspensión.",
+        "Las apps que dibujan su propia barra (Discord, Spotify…) ya no salen con dos.",
+        "Los botones de la barra de tareas se reordenan arrastrándolos."
       ]
     },
     {
       "version": "0.5.0",
       "nombre": "Mistral",
-      "titulo": "Actualizaciones desde Configuración y mejor uso de varias pantallas",
+      "titulo": "Actualizaciones desde Configuración",
       "fecha": "2026-12-01",
       "cambios": [
         "Página de Actualizaciones: buscar, descargar y volver a la versión anterior.",
         "Reiniciar en Windows desde el menú de apagado.",
-        "Las ventanas se recolocan al cambiar de modo de pantallas.",
-        "El puntero se frena un instante en el borde entre pantallas para encajar ventanas."
+        "Mejor manejo de las ventanas con varias pantallas."
       ]
     },
     {
@@ -46,10 +50,9 @@
       "titulo": "Varias pantallas y gráficas NVIDIA sin parpadeos",
       "fecha": "2026-12-01",
       "cambios": [
-        "Duplicar, ampliar o usar solo una pantalla (Win+P), y colocarlas como en tu mesa.",
-        "Sincronización con las gráficas NVIDIA: se acabaron los parpadeos en Chrome.",
-        "Las apps GTK llevan el mismo estilo de ventana que Kaze.",
-        "Las actualizaciones ya no se pierden al reiniciar."
+        "Duplicar, ampliar o usar solo una pantalla (Win+P).",
+        "Se acabaron los parpadeos con las gráficas NVIDIA.",
+        "Las apps GTK llevan el mismo estilo de ventana que Kaze."
       ]
     },
     {
@@ -58,10 +61,9 @@
       "titulo": "Gráfica, cuenta y pantalla a tu medida",
       "fecha": "2026-12-01",
       "cambios": [
-        "Página Gráfica: estado de los drivers de NVIDIA e instalación con un botón.",
+        "Página Gráfica: los drivers de NVIDIA se instalan con un botón.",
         "Contraseña de la cuenta con PIN o con texto.",
-        "Elegir la frecuencia de la pantalla (Hz).",
-        "Cerrar ventanas llevando el ratón a la esquina, y la tapa del portátil con monitor externo."
+        "Elegir la frecuencia de la pantalla (Hz)."
       ]
     },
     {
@@ -70,10 +72,9 @@
       "titulo": "Un escritorio más pulido",
       "fecha": "2026-12-01",
       "cambios": [
-        "Punteros propios y Alt+Tab nuevo, con las ventanas minimizadas.",
+        "Punteros propios y Alt+Tab nuevo.",
         "Las ventanas recuerdan su sitio y su tamaño.",
-        "Apps fijadas a la barra de tareas y menú de clic derecho.",
-        "Versión de Kaze OS con los drivers de NVIDIA."
+        "Apps fijadas a la barra de tareas."
       ]
     },
     {
@@ -82,9 +83,9 @@
       "titulo": "La primera versión instalable",
       "fecha": "2026-11-30",
       "cambios": [
-        "Instalador propio, también sin Internet, y arranque junto a Windows.",
-        "Bienvenida en 9 idiomas para dejar el equipo a tu gusto.",
-        "Escritorio Kaze: barra de tareas, menú de inicio, centro de control, widgets y pantalla de bloqueo."
+        "Instalador propio y arranque junto a Windows.",
+        "Bienvenida en 9 idiomas.",
+        "Escritorio Kaze: barra de tareas, menú de inicio, centro de control y widgets."
       ]
     }
   ]

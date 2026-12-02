@@ -8,7 +8,10 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Rectangle},
-    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+    wayland::{
+        compositor::with_states,
+        shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData},
+    },
 };
 
 use smithay::wayland::seat::WaylandFocus;
@@ -43,6 +46,9 @@ pub trait Ventana {
     fn enviar_pendiente(&self);
     /// ¿Está a pantalla completa?
     fn a_pantalla_completa(&self) -> bool;
+    /// ¿Es de un tamaño que no se puede cambiar? (pantallas de carga, avisos,
+    /// ventanitas de progreso): ni se maximiza ni se recuerda cómo estaba.
+    fn de_tamano_fijo(&self) -> bool;
 }
 
 impl Ventana for Window {
@@ -176,6 +182,19 @@ impl Ventana for Window {
         if let Some(toplevel) = self.toplevel() {
             toplevel.send_pending_configure();
         }
+    }
+
+    fn de_tamano_fijo(&self) -> bool {
+        if let Some(x11) = self.x11_surface() {
+            return matches!((x11.min_size(), x11.max_size()), (Some(minimo), Some(maximo)) if minimo == maximo && minimo.w > 0 && minimo.h > 0);
+        }
+        self.toplevel().is_some_and(|t| {
+            with_states(t.wl_surface(), |estados| {
+                let mut guardado = estados.cached_state.get::<SurfaceCachedState>();
+                let datos = guardado.current();
+                datos.min_size == datos.max_size && datos.min_size.w > 0 && datos.min_size.h > 0
+            })
+        })
     }
 
     fn a_pantalla_completa(&self) -> bool {

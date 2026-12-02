@@ -32,7 +32,7 @@ use smithay::{
     desktop::Window,
     reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as ModoDecoracion,
     utils::{Logical, Physical, Point, Rectangle, Size, Transform},
-    xwayland::xwm::WmWindowType,
+    xwayland::xwm::{MwmDecorationsHint, WmWindowType},
 };
 
 use crate::{Kaze, render::KazeElemento, ventana::Ventana};
@@ -177,8 +177,19 @@ impl Kaze {
         if let Some(x11) = ventana.x11_surface() {
             // Las X11 que no traen la suya (y que son ventanas de verdad, no menús,
             // avisos o pantallas de carga)
+            // La app dice qué adornos quiere: sin título, sin barra
+            let sin_titulo = x11.motif_hints().decorations.is_some_and(|adornos| {
+                !adornos.intersects(MwmDecorationsHint::ALL | MwmDecorationsHint::TITLE)
+            });
+            // Una ventana que no dice qué es ni se deja cambiar de tamaño es una
+            // pantalla de carga (la de "Actualizando Steam…"): va sin barra
+            let de_carga = x11.window_type().is_none()
+                && x11.motif_hints().decorations.is_none()
+                && x11.is_transient_for().is_none()
+                && ventana.de_tamano_fijo();
             return !x11.is_override_redirect()
-                && !x11.is_decorated()
+                && !sin_titulo
+                && !de_carga
                 && matches!(
                     x11.window_type(),
                     None | Some(WmWindowType::Normal) | Some(WmWindowType::Dialog) | Some(WmWindowType::Utility)

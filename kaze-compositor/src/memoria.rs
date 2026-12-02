@@ -90,7 +90,7 @@ impl Memoria {
 /// Con qué nombre se recuerda una ventana. `None`: no se recuerda (no dice de qué
 /// app es, o es un diálogo de otra ventana).
 pub fn clave_de(ventana: &Window) -> Option<String> {
-    if ventana.es_suelta() || !ventana.en_barra() {
+    if ventana.es_suelta() || !ventana.en_barra() || ventana.de_tamano_fijo() {
         return None;
     }
     if ventana.toplevel().is_some_and(|t| t.parent().is_some()) {

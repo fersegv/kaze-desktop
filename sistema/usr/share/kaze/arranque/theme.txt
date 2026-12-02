@@ -1,0 +1,58 @@
+title-text: ""
+desktop-image: "fondo.png"
+desktop-image-scale-method: "crop"
+desktop-color: "#0c0c0f"
+terminal-font: "Kaze Regular 16"
+terminal-left: "10%"
+terminal-top: "10%"
+terminal-width: "80%"
+terminal-height: "80%"
+terminal-border: "0"
+
++ image {
+  left = 50%-180
+  top = 11%
+  width = 360
+  height = 170
+  file = "marca.png"
+}
+
++ boot_menu {
+  left = 50%-300
+  top = 36%
+  width = 600
+  height = 48%
+  item_font = "Kaze Regular 22"
+  item_color = "#d6d6dc"
+  selected_item_color = "#ffffff"
+  item_height = 36
+  item_padding = 22
+  item_spacing = 38
+  icon_width = 28
+  icon_height = 28
+  item_icon_space = 16
+  item_pixmap_style = "entrada_*.png"
+  selected_item_pixmap_style = "elegida_*.png"
+  scrollbar = false
+}
+
++ label {
+  id = "__timeout__"
+  left = 0
+  top = 86%
+  width = 100%
+  align = "center"
+  font = "Kaze Regular 16"
+  color = "#c2c2cc"
+  text = "Arranca solo en %d segundos"
+}
+
++ label {
+  left = 0
+  top = 100%-44
+  width = 100%
+  align = "center"
+  font = "Kaze Regular 14"
+  color = "#a9a9b4"
+  text = "↑ ↓ para elegir · Intro para arrancar"
+}

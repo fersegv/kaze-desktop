@@ -6,21 +6,23 @@
 //! los suyos en Breeze, por ejemplo). Todos salen al mismo tamaño.
 
 use std::{
-    cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use gtk::{gdk, gdk_pixbuf, prelude::*};
 
-thread_local! {
-    /// Dónde está cada icono fuera del tema (se rellena la primera vez que falta uno)
-    static INDICE: RefCell<Option<HashMap<String, PathBuf>>> = const { RefCell::new(None) };
-    /// Los iconos ya cargados, por nombre y tamaño
-    static CARGADOS: RefCell<HashMap<(String, i32), Option<gdk::Texture>>> = RefCell::new(HashMap::new());
-}
+type Indice = Arc<HashMap<String, PathBuf>>;
+type Cargados = HashMap<(String, i32), Option<gdk::Texture>>;
 
-/// Temas donde buscar lo que no esté en el tema actual, del mejor al peor.
+/// Dónde está cada icono. Recorrer los temas cuesta (Papirus trae decenas de
+/// miles de archivos), así que se hace aparte, junto con la lista de apps.
+static INDICE: Mutex<Option<Indice>> = Mutex::new(None);
+/// Los iconos ya cargados, por nombre y tamaño
+static CARGADOS: Mutex<Option<Cargados>> = Mutex::new(None);
+
+/// Temas donde buscar, del mejor al peor (antes de todos va el tema elegido).
 const TEMAS: &[&str] = &["hicolor", "Papirus", "breeze", "breeze-dark", "Adwaita", "AdwaitaLegacy", "gnome", "oxygen"];
 
 fn carpetas_base() -> Vec<PathBuf> {
@@ -57,53 +59,116 @@ fn valor(ruta: &Path, tema: usize) -> Option<i64> {
     Some(en_apps + tamano * 10 - tema as i64)
 }
 
-fn recorrer(carpeta: &Path, fondo: u32, tema: usize, indice: &mut HashMap<String, (i64, PathBuf)>) {
+/// Carpetas de un tema que nunca traen iconos de apps.
+const SIN_APPS: &[&str] = &["symbolic", "actions", "emblems", "emotes", "animations", "cursors", "status", "panel", "ui"];
+
+fn recorrer(carpeta: &Path, fondo: u32, tema: usize, premio: i64, indice: &mut HashMap<String, (i64, PathBuf)>) {
     let Ok(entradas) = std::fs::read_dir(carpeta) else { return };
     for entrada in entradas.flatten() {
-        let ruta = entrada.path();
-        if ruta.is_dir() {
-            if fondo > 0 {
-                recorrer(&ruta, fondo - 1, tema, indice);
+        let nombre = entrada.file_name();
+        let Some(nombre) = nombre.to_str() else { continue };
+        // El tipo viene con la propia lista de la carpeta: sin preguntar por cada archivo
+        if entrada.file_type().is_ok_and(|tipo| tipo.is_dir()) {
+            if fondo > 0 && !SIN_APPS.contains(&nombre) {
+                recorrer(&entrada.path(), fondo - 1, tema, premio, indice);
             }
             continue;
         }
-        let es_imagen = ruta.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "svg" | "png"));
-        let Some(nombre) = ruta.file_stem().and_then(|n| n.to_str()) else { continue };
-        if !es_imagen {
+        let Some((sin_extension, extension)) = nombre.rsplit_once('.') else { continue };
+        if !matches!(extension, "svg" | "png") {
             continue;
         }
+        let ruta = entrada.path();
         let Some(valor) = valor(&ruta, tema) else { continue };
-        if indice.get(nombre).is_none_or(|(mejor, _)| valor > *mejor) {
-            indice.insert(nombre.to_string(), (valor, ruta.clone()));
+        let valor = valor + premio;
+        if indice.get(sin_extension).is_none_or(|(mejor, _)| valor > *mejor) {
+            indice.insert(sin_extension.to_string(), (valor, ruta));
         }
     }
 }
 
-fn construir_indice() -> HashMap<String, PathBuf> {
+/// Como lo busca GTK: primero el tema elegido, luego hicolor (donde cada app
+/// deja el suyo) y después el resto de temas instalados.
+fn construir_indice(tema_actual: &str) -> HashMap<String, PathBuf> {
+    let mut temas: Vec<&str> = Vec::new();
+    if !tema_actual.is_empty() {
+        temas.push(tema_actual);
+    }
+    temas.extend(TEMAS.iter().filter(|tema| **tema != tema_actual));
     let mut indice = HashMap::new();
     for base in carpetas_base() {
-        for (orden, tema) in TEMAS.iter().enumerate() {
-            recorrer(&base.join(tema), 4, orden, &mut indice);
+        for (orden, tema) in temas.iter().enumerate() {
+            let premio = match *tema {
+                tema if tema == tema_actual => 2_000_000,
+                "hicolor" => 1_000_000,
+                _ => 0,
+            };
+            recorrer(&base.join(tema), 4, orden, premio, &mut indice);
         }
     }
     for pixmaps in ["/usr/share/pixmaps", "/run/host/usr/share/pixmaps"] {
-        recorrer(Path::new(pixmaps), 0, TEMAS.len(), &mut indice);
+        recorrer(Path::new(pixmaps), 0, temas.len(), 0, &mut indice);
     }
     indice.into_iter().map(|(nombre, (_, ruta))| (nombre, ruta)).collect()
 }
 
-/// La imagen de un icono fuera del tema actual.
-fn en_otros_temas(nombre: &str) -> Option<PathBuf> {
-    INDICE.with(|indice| {
-        let mut indice = indice.borrow_mut();
-        indice.get_or_insert_with(construir_indice).get(nombre).cloned()
-    })
+fn indice() -> Option<Indice> {
+    INDICE.lock().ok().and_then(|indice| indice.clone())
 }
 
-/// Se han instalado o quitado apps: los iconos pueden haber cambiado.
-pub fn olvidar() {
-    INDICE.with(|indice| indice.replace(None));
-    CARGADOS.with(|cargados| cargados.borrow_mut().clear());
+fn guardado(clave: &(String, i32)) -> Option<Option<gdk::Texture>> {
+    CARGADOS.lock().ok().and_then(|cargados| cargados.as_ref().and_then(|c| c.get(clave).cloned()))
+}
+
+fn guardar(clave: (String, i32), textura: Option<gdk::Texture>) {
+    if let Ok(mut cargados) = CARGADOS.lock() {
+        cargados.get_or_insert_with(HashMap::new).insert(clave, textura);
+    }
+}
+
+/// El tema de iconos elegido (hay que preguntarlo desde la shell, no desde otro hilo).
+pub fn tema_actual() -> String {
+    gtk::Settings::default().and_then(|ajustes| ajustes.gtk_icon_theme_name()).map(|tema| tema.to_string()).unwrap_or_default()
+}
+
+/// Deja listos los iconos de estas apps a estos tamaños. Se llama desde otro
+/// hilo (lee y descomprime cientos de imágenes): la shell luego solo los coge.
+/// Con `de_nuevo`, se han instalado o quitado apps y se empieza de cero.
+pub fn preparar(iconos: &[String], tamanos: &[i32], tema_actual: &str, de_nuevo: bool) {
+    if de_nuevo || indice().is_none() {
+        let nuevo = Arc::new(construir_indice(tema_actual));
+        if let Ok(mut indice) = INDICE.lock() {
+            *indice = Some(nuevo);
+        }
+        if let Ok(mut cargados) = CARGADOS.lock() {
+            *cargados = None;
+        }
+    }
+    let Some(indice) = indice() else { return };
+    for nombre in iconos {
+        if nombre.is_empty() || nombre.starts_with("kaze:") {
+            continue;
+        }
+        for tamano in tamanos {
+            let clave = (nombre.clone(), *tamano);
+            if guardado(&clave).is_some() {
+                continue;
+            }
+            // Los que no estén en ningún tema se le dejan a GTK (ver `textura`)
+            if let Some(ruta) = ruta_de(nombre, &indice) {
+                guardar(clave, de_archivo(&ruta, *tamano));
+            }
+        }
+    }
+}
+
+fn ruta_de(nombre: &str, indice: &HashMap<String, PathBuf>) -> Option<PathBuf> {
+    if nombre.starts_with('/') {
+        return Some(PathBuf::from(nombre));
+    }
+    // Algunas fichas ponen "icono.png" en vez de "icono"
+    let sin_extension = nombre.trim_end_matches(".png").trim_end_matches(".svg").trim_end_matches(".xpm");
+    indice.get(nombre).or_else(|| indice.get(sin_extension)).cloned()
 }
 
 fn de_archivo(ruta: &Path, tamano: i32) -> Option<gdk::Texture> {
@@ -111,6 +176,17 @@ fn de_archivo(ruta: &Path, tamano: i32) -> Option<gdk::Texture> {
     let lado = tamano * 2;
     let imagen = gdk_pixbuf::Pixbuf::from_file_at_scale(ruta, lado, lado, true).ok()?;
     Some(gdk::Texture::for_pixbuf(&imagen))
+}
+
+/// Lo que GTK encuentre por su cuenta (temas que no conocemos).
+fn del_tema(nombre: &str, tamano: i32) -> Option<gdk::Texture> {
+    let pantalla = gdk::Display::default()?;
+    let tema = gtk::IconTheme::for_display(&pantalla);
+    if !tema.has_icon(nombre) {
+        return None;
+    }
+    let icono = tema.lookup_icon(nombre, &[], tamano, 2, gtk::TextDirection::None, gtk::IconLookupFlags::empty());
+    icono.file().and_then(|archivo| archivo.path()).and_then(|ruta| de_archivo(&ruta, tamano))
 }
 
 /// El icono de una app listo para pintar, o `None` si no hay manera de encontrarlo.
@@ -122,34 +198,19 @@ pub fn textura(nombre: &str, tamano: i32) -> Option<gdk::Texture> {
         return kaze_ui::iconos::textura_app(propia);
     }
     let clave = (nombre.to_string(), tamano);
-    if let Some(guardada) = CARGADOS.with(|c| c.borrow().get(&clave).cloned()) {
+    if let Some(guardada) = guardado(&clave) {
         return guardada;
     }
-    let textura = if nombre.starts_with('/') {
-        de_archivo(Path::new(nombre), tamano)
-    } else {
-        let del_tema = gdk::Display::default().and_then(|pantalla| {
-            let tema = gtk::IconTheme::for_display(&pantalla);
-            if !tema.has_icon(nombre) {
-                return None;
-            }
-            let icono = tema.lookup_icon(
-                nombre,
-                &[],
-                tamano,
-                2,
-                gtk::TextDirection::None,
-                gtk::IconLookupFlags::empty(),
-            );
-            icono.file().and_then(|archivo| archivo.path()).and_then(|ruta| de_archivo(&ruta, tamano))
-        });
-        del_tema.or_else(|| {
-            // Algunas fichas ponen "icono.png" en vez de "icono"
-            let sin_extension = nombre.trim_end_matches(".png").trim_end_matches(".svg").trim_end_matches(".xpm");
-            en_otros_temas(sin_extension).and_then(|ruta| de_archivo(&ruta, tamano))
-        })
+    let indice = indice();
+    let ruta = match &indice {
+        Some(indice) => ruta_de(nombre, indice),
+        None => nombre.starts_with('/').then(|| PathBuf::from(nombre)),
     };
-    CARGADOS.with(|c| c.borrow_mut().insert(clave, textura.clone()));
+    let textura = ruta.and_then(|ruta| de_archivo(&ruta, tamano)).or_else(|| del_tema(nombre, tamano));
+    // Sin el índice todavía, puede que luego sí aparezca: no se da por perdido
+    if textura.is_some() || indice.is_some() {
+        guardar(clave, textura.clone());
+    }
     textura
 }
 
@@ -184,5 +245,30 @@ mod pruebas {
         assert_eq!(v("/usr/share/icons/Adwaita/symbolic/apps/x-symbolic.svg"), None);
         // A igualdad, el tema que va antes en la lista
         assert!(valor(Path::new("/i/hicolor/48x48/apps/x.png"), 0) > valor(Path::new("/i/breeze/apps/48/x.png"), 2));
+    }
+
+    #[test]
+    fn el_tema_elegido_va_antes_y_no_se_miran_carpetas_sin_apps() {
+        let raiz = std::env::temp_dir().join(format!("kaze-iconos-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&raiz);
+        for archivo in [
+            "icons/hicolor/48x48/apps/editor.png",
+            "icons/Papirus/64x64/apps/editor.svg",
+            "icons/Mio/32x32/apps/editor.png",
+            "icons/Papirus/64x64/apps/solo-papirus.svg",
+            "icons/Papirus/64x64/actions/accion.svg",
+        ] {
+            let ruta = raiz.join(archivo);
+            std::fs::create_dir_all(ruta.parent().unwrap()).unwrap();
+            std::fs::write(ruta, b"").unwrap();
+        }
+        let mut indice = std::collections::HashMap::new();
+        for (orden, (tema, premio)) in [("Mio", 2_000_000), ("hicolor", 1_000_000), ("Papirus", 0)].into_iter().enumerate() {
+            super::recorrer(&raiz.join("icons").join(tema), 4, orden, premio, &mut indice);
+        }
+        assert!(indice["editor"].1.starts_with(raiz.join("icons/Mio")));
+        assert!(indice.contains_key("solo-papirus"));
+        assert!(!indice.contains_key("accion"));
+        let _ = std::fs::remove_dir_all(&raiz);
     }
 }
