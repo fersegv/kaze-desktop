@@ -112,6 +112,9 @@ thread_local! {
     static AJUSTES: RefCell<Option<Ajustes>> = const { RefCell::new(None) };
     static AVISOS: RefCell<Vec<Aviso>> = const { RefCell::new(Vec::new()) };
     static EDITAR: RefCell<Vec<Rc<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
+    /// Se han apartado las ventanas para colocar los widgets: al terminar, vuelven
+    static APARTADAS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static AL_TERMINAR: RefCell<Vec<Rc<dyn Fn()>>> = const { RefCell::new(Vec::new()) };
 }
 
 fn archivo() -> PathBuf {
@@ -172,6 +175,27 @@ pub fn pedir_edicion() {
     for aviso in avisos {
         aviso();
     }
+}
+
+/// Para colocar los widgets desde Configuración se apartan las ventanas.
+pub fn apartar_ventanas() {
+    APARTADAS.set(true);
+}
+
+/// Se ha terminado de colocar: si se habían apartado las ventanas, se avisa
+/// para que vuelvan.
+pub fn terminar_edicion() {
+    if !APARTADAS.replace(false) {
+        return;
+    }
+    let avisos: Vec<Rc<dyn Fn()>> = AL_TERMINAR.with(|a| a.borrow().clone());
+    for aviso in avisos {
+        aviso();
+    }
+}
+
+pub fn al_terminar_edicion(funcion: impl Fn() + 'static) {
+    AL_TERMINAR.with(|a| a.borrow_mut().push(Rc::new(funcion)));
 }
 
 pub fn al_pedir_edicion(funcion: impl Fn() + 'static) {

@@ -274,10 +274,18 @@ impl Kaze {
                 // Inside the callback, you should insert the client into the display.
                 //
                 // You may also associate some data with the client when inserting the client.
-                state
+                let cliente = state
                     .display_handle
                     .insert_client(client_stream, Arc::new(ClientState::default()))
                     .unwrap();
+                if let Ok(credenciales) = cliente.get_credentials(&state.display_handle)
+                    && let Some(datos) = cliente.get_data::<ClientState>()
+                {
+                    let programa = std::fs::read_to_string(format!("/proc/{}/comm", credenciales.pid))
+                        .map(|t| t.trim().to_string())
+                        .unwrap_or_default();
+                    let _ = datos.programa.set(programa);
+                }
             })
             .expect("Failed to init the wayland event source.");
 
@@ -438,9 +446,16 @@ mod pruebas_teclado {
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    /// El programa que se ha conectado (para el registro)
+    pub programa: std::sync::OnceLock<String>,
 }
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
-    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+    fn disconnected(&self, _client_id: ClientId, motivo: DisconnectReason) {
+        // Si la barra se va, que quede apuntado por qué
+        if self.programa.get().is_some_and(|p| p == "kaze-shell") {
+            println!("Kaze: kaze-shell se ha desconectado ({motivo:?})");
+        }
+    }
 }

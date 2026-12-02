@@ -194,13 +194,16 @@ pub fn arrancar(fijadas: Vec<String>) {
     if marca.exists() {
         return;
     }
-    let _ = std::fs::write(marca, "");
     glib::timeout_add_local_once(Duration::from_secs(8), move || {
         let elegidas = elegir(&fijadas, &leer_usos(), MAS_USADAS);
         let instaladas = crate::ventanas::instaladas();
         let apps: Vec<App> =
             elegidas.iter().filter_map(|id| instaladas.iter().find(|app| &app.id == id).cloned()).collect();
-        std::thread::spawn(move || leer(apps));
+        std::thread::spawn(move || {
+            leer(apps);
+            // Hecho: si la barra se reinicia, no se repite
+            let _ = std::fs::write(marca, "");
+        });
     });
 }
 

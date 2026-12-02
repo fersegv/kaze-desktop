@@ -1,6 +1,19 @@
 {
   "versiones": [
     {
+      "version": "0.6.1",
+      "nombre": "Tramontana",
+      "titulo": "La barra de tareas ya no desaparece al arrancar",
+      "fecha": "2026-12-01",
+      "cambios": [
+        "La barra de tareas y los widgets ya no desaparecen unos segundos al iniciar sesión: las apps instaladas y sus iconos se leen sin dejar parada la barra.",
+        "El menú de inicio y las apps que más usas quedan preparados desde el arranque.",
+        "Al colocar los widgets desde Configuración se apartan todas las ventanas para ver el escritorio, y vuelven al terminar.",
+        "Los iconos de la lista de widgets quedan centrados.",
+        "La página Gráfica enseña el consumo en vatios y pregunta menos a la gráfica."
+      ]
+    },
+    {
       "version": "0.6.0",
       "nombre": "Tramontana",
       "titulo": "Suspensión fiable en cualquier equipo y un arranque más rápido",

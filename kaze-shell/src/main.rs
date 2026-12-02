@@ -29,6 +29,7 @@ mod precalentar;
 mod tareas;
 mod unidades;
 mod ventanas;
+mod vigia;
 mod instalador;
 mod vivo;
 mod widgets;
@@ -135,6 +136,7 @@ fn solo_instalador(app: &gtk::Application) {
 }
 
 fn construir_barra(app: &gtk::Application) {
+    vigia::vigilar();
     // Para ver también los iconos de las apps del sistema (fuera de la caja de desarrollo)
     if let Some(pantalla) = gdk::Display::default() {
         let tema = gtk::IconTheme::for_display(&pantalla);

@@ -233,6 +233,9 @@ impl Tareas {
             enviados: Rc::default(),
         };
         tareas.conectar_arrastre();
+        // Cuando se sabe qué apps hay instaladas, cada botón coge su icono
+        let al_leer = tareas.clone();
+        ventanas::al_leer(move || al_leer.repintar());
         tareas.pintar(Vec::new());
         tareas
     }

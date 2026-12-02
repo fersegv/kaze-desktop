@@ -229,23 +229,28 @@ impl Menu {
         }
     }
 
-    /// Poco después de arrancar, deja leídas las apps y sus iconos (uno a uno, en
-    /// los ratos libres): así el menú se abre al instante desde la primera vez.
+    /// En cuanto se sabe qué apps hay, deja cargados sus iconos (uno a uno, en
+    /// los ratos libres) y la cuadrícula montada: así el menú se abre al
+    /// instante desde la primera vez.
     pub fn precargar(&self) {
         let yo = self.clone();
-        glib::timeout_add_local_once(Duration::from_millis(1500), move || {
-            crate::ventanas::releer_apps();
+        crate::ventanas::al_leer(move || {
             let instaladas = crate::ventanas::instaladas();
             let mut iconos: Vec<String> =
                 instaladas.iter().filter(|app| !app.secundaria).map(|app| app.icono.clone()).collect();
             *yo.apps.borrow_mut() = instaladas;
+            // Abierto: lo que se ve se pone al día ya
+            if yo.ventana.is_visible() {
+                yo.pintar(&yo.buscador.text());
+                return;
+            }
+            let yo = yo.clone();
             glib::idle_add_local(move || match iconos.pop() {
                 Some(icono) => {
                     let _ = crate::iconos_apps::textura(&icono, 40);
                     glib::ControlFlow::Continue
                 }
                 None => {
-                    // Y la cuadrícula ya montada, aunque el menú siga escondido
                     if !yo.ventana.is_visible() {
                         yo.pintar("");
                     }
@@ -253,6 +258,7 @@ impl Menu {
                 }
             });
         });
+        crate::ventanas::releer_apps();
     }
 
     pub fn alternar(&self) {
@@ -264,10 +270,10 @@ impl Menu {
     }
 
     fn abrir(&self) {
-        // Releemos las apps cada vez: así salen las recién instaladas
+        // Se vuelven a leer las apps por si hay alguna recién instalada: si la
+        // lista cambia, el menú se pone al día solo (ver `precargar`)
         crate::ventanas::releer_apps();
         let apps = crate::ventanas::instaladas();
-        // Si se ha instalado o quitado alguna, sus iconos pueden ser nuevos
         if apps.len() != self.apps.borrow().len() {
             crate::iconos_apps::olvidar();
         }

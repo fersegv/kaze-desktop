@@ -192,6 +192,7 @@ impl Kaze {
                     ventana.cerrar();
                 }
             }
+            Orden::VerEscritorio { ver } => self.ver_escritorio(ver),
             Orden::Bloquear => self.bloquear(),
             Orden::Desbloquear => self.desbloquear(),
             Orden::AjustesBloqueo { minutos } => self.bloqueo.minutos = minutos.filter(|m| *m > 0),

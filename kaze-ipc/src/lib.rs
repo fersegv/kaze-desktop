@@ -421,6 +421,9 @@ pub enum Orden {
     ActivarVentana { id: u64 },
     /// El icono de una ventana (un PNG), para el selector de Alt+Tab
     IconoVentana { id: u64, ruta: String },
+    /// Apartar todas las ventanas para ver el escritorio (`ver`), o devolverlas
+    /// a donde estaban
+    VerEscritorio { ver: bool },
     /// Cerrar la sesión de Kaze (botón de apagar del menú inicio)
     CerrarSesion,
     /// Poner otro fondo de pantalla (se guarda para la próxima vez)

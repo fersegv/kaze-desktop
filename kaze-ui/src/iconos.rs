@@ -156,7 +156,17 @@ pub fn envuelto(nombre: &str, tamano: i32) -> gtk::Box {
     let caja = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     caja.set_halign(gtk::Align::Center);
     caja.set_valign(gtk::Align::Center);
-    caja.append(&imagen(nombre, tamano));
+    // Si a la caja se le da más sitio (un fondo redondo, un botón), el dibujo
+    // queda en el centro
+    let dibujo = imagen(nombre, tamano);
+    dibujo.set_hexpand(true);
+    dibujo.set_vexpand(true);
+    dibujo.set_halign(gtk::Align::Center);
+    dibujo.set_valign(gtk::Align::Center);
+    caja.append(&dibujo);
+    // …pero la caja no pide más sitio del suyo
+    caja.set_hexpand(false);
+    caja.set_vexpand(false);
     caja
 }
 

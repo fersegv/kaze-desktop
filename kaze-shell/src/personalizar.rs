@@ -417,12 +417,14 @@ impl Personalizar {
         let (pagina_raton, nota_raton) = self.pagina_raton();
         pila.add_named(&desplazable(&pagina_raton), Some("raton"));
 
-        // Página Widgets: "Colocar" aparta Configuración para que se vea el escritorio
-        let para_minimizar = ventana.downgrade();
+        // Página Widgets: "Colocar" aparta todas las ventanas para que se vea el
+        // escritorio; al terminar de colocar, vuelven
+        let canal_colocar = self.i.canal.clone();
+        let canal_terminar = self.i.canal.clone();
+        crate::widgets::ajustes::al_terminar_edicion(move || canal_terminar.enviar(&Orden::VerEscritorio { ver: false }));
         let pagina_widgets = crate::widgets::pagina::crear(move || {
-            if let Some(ventana) = para_minimizar.upgrade() {
-                ventana.minimize();
-            }
+            crate::widgets::ajustes::apartar_ventanas();
+            canal_colocar.enviar(&Orden::VerEscritorio { ver: true });
         });
         pila.add_named(&desplazable(&pagina_widgets), Some("widgets"));
         pila.add_named(&desplazable(&crate::avisos::pagina::crear(crate::avisos::principales())), Some("notificaciones"));

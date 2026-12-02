@@ -161,10 +161,15 @@ pub struct Medidas {
     pub uso: Option<i32>,
     pub memoria_usada: Option<i32>,
     pub memoria_total: Option<i32>,
+    /// Vatios que gasta ahora (no todas las gráficas lo dicen)
+    pub consumo: Option<i32>,
+    /// Velocidad a la que va ahora, en MHz: en reposo la baja mucho
+    pub velocidad: Option<i32>,
 }
 
 /// Una línea de `nvidia-smi --query-gpu=name,driver_version,temperature.gpu,
-/// utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits`.
+/// utilization.gpu,memory.used,memory.total,power.draw,clocks.current.graphics
+/// --format=csv,noheader,nounits`.
 pub fn leer_medidas(linea: &str) -> Option<Medidas> {
     let campos: Vec<&str> = linea.split(',').map(str::trim).collect();
     if campos.len() < 6 || campos[0].is_empty() {
@@ -178,13 +183,15 @@ pub fn leer_medidas(linea: &str) -> Option<Medidas> {
         uso: numero(campos[3]),
         memoria_usada: numero(campos[4]),
         memoria_total: numero(campos[5]),
+        consumo: campos.get(6).and_then(|t| numero(t)),
+        velocidad: campos.get(7).and_then(|t| numero(t)),
     })
 }
 
 fn medir() -> Option<Medidas> {
     let salida = std::process::Command::new("nvidia-smi")
         .args([
-            "--query-gpu=name,driver_version,temperature.gpu,utilization.gpu,memory.used,memory.total",
+            "--query-gpu=name,driver_version,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw,clocks.current.graphics",
             "--format=csv,noheader,nounits",
         ])
         .output()
@@ -433,9 +440,18 @@ pub fn pagina() -> gtk::Box {
                         memoria.set_text(&format!("{:.1} de {:.0} GB", usada as f64 / 1024.0, total as f64 / 1024.0));
                     }
                     fila.append(&caja_uso);
+                    if let Some(valor) = m.consumo {
+                        let (caja_consumo, consumo) = dato("Consumo");
+                        consumo.set_text(&format!("{valor} W"));
+                        fila.append(&caja_consumo);
+                    }
                     fila.append(&caja_temperatura);
                     fila.append(&caja_memoria);
                     caja.append(&fila);
+                    caja.append(&nota(
+                        "«Trabajando» es el tiempo que la gráfica ha estado ocupada, no la potencia que usa: \
+                         en reposo baja mucho su velocidad, así que una animación corta ya da porcentajes altos.",
+                    ));
                 }
                 contenido.append(&caja);
             }
@@ -539,7 +555,7 @@ pub fn pagina() -> gtk::Box {
         })
     };
 
-    // Mientras la página se ve: medidas nuevas cada dos segundos (en otro hilo,
+    // Mientras la página se ve: medidas nuevas cada tres segundos (en otro hilo,
     // `nvidia-smi` tarda un momento) y el estado de los drivers
     let viva = std::rc::Rc::new(std::cell::Cell::new(false));
     let (al_ver, viva_al_ver, medidas_al_ver) = (pintar.clone(), viva.clone(), medidas.clone());
@@ -557,7 +573,7 @@ pub fn pagina() -> gtk::Box {
                 }
                 medidas.replace(nuevas);
                 pintar();
-                glib::timeout_future(Duration::from_secs(2)).await;
+                glib::timeout_future(Duration::from_secs(3)).await;
             }
         });
     });
@@ -626,7 +642,12 @@ mod pruebas {
         assert_eq!((m.temperatura, m.uso), (Some(47), Some(12)));
         assert_eq!((m.memoria_usada, m.memoria_total), (Some(1532), Some(8188)));
         assert!(leer_medidas("").is_none());
+        assert_eq!((m.consumo, m.velocidad), (None, None));
         let rara = leer_medidas("GPU, 1.0, [N/A], [N/A], 10, 20").unwrap();
         assert_eq!(rara.temperatura, None);
+        let completa = leer_medidas("NVIDIA GeForce RTX 4060 Laptop GPU, 620.73.04, 47, 12, 1532, 8188, 14.52, 210").unwrap();
+        assert_eq!((completa.consumo, completa.velocidad), (Some(14), Some(210)));
+        let sin_vatios = leer_medidas("GPU, 1.0, 40, 3, 10, 20, [N/A], 300").unwrap();
+        assert_eq!((sin_vatios.consumo, sin_vatios.velocidad), (None, Some(300)));
     }
 }

@@ -289,21 +289,41 @@ impl Kaze {
 
     /// Win+D: minimiza todo para ver el escritorio; otra vez, lo devuelve.
     fn mostrar_escritorio(&mut self) {
+        if !self.devolver_escondidas() {
+            self.esconder_todas();
+        }
+    }
+
+    /// Lo mismo, pero diciendo qué se quiere (lo pide la shell, por ejemplo para
+    /// colocar los widgets): ver el escritorio o dejar las ventanas como estaban.
+    pub fn ver_escritorio(&mut self, ver: bool) {
+        if ver {
+            if self.atajos.escondidas.is_empty() {
+                self.esconder_todas();
+            }
+        } else {
+            self.devolver_escondidas();
+        }
+    }
+
+    /// Devuelve las ventanas apartadas para ver el escritorio. `false` si no había.
+    fn devolver_escondidas(&mut self) -> bool {
         let escondidas = std::mem::take(&mut self.atajos.escondidas);
         let por_volver: Vec<Window> = escondidas
             .into_iter()
             .filter(|v| self.ipc.minimizadas.iter().any(|(m, _)| m == v))
             .collect();
-        if !por_volver.is_empty() {
-            // Vuelven en el mismo orden en que estaban (la de arriba, la última)
-            for ventana in &por_volver {
-                self.sacar_de_minimizadas(ventana);
-            }
-            if let Some(ventana) = por_volver.last() {
-                self.enfocar(ventana);
-            }
-            return;
+        // Vuelven en el mismo orden en que estaban (la de arriba, la última)
+        for ventana in &por_volver {
+            self.sacar_de_minimizadas(ventana);
         }
+        if let Some(ventana) = por_volver.last() {
+            self.enfocar(ventana);
+        }
+        !por_volver.is_empty()
+    }
+
+    fn esconder_todas(&mut self) {
         let visibles: Vec<Window> = self.space.elements().filter(|v| !v.es_suelta()).cloned().collect();
         for ventana in &visibles {
             if let Some(posicion) = self.space.element_location(ventana) {

@@ -6,17 +6,31 @@
 //! enseñe el icono de verdad, que abrir una app que ya está abierta traiga su
 //! ventana en vez de abrir otra, y poder fijar apps a la barra.
 
-use std::{cell::RefCell, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use gtk::{gio, glib};
 
 use kaze_ipc::{InfoVentana, Orden};
 
 use crate::{apps, apps::App, ipc::Canal};
 
+/// Cada cuánto se vuelven a leer las apps instaladas por si hay alguna nueva.
+const CADUCAN: Duration = Duration::from_secs(60);
+
+type AlLeer = Rc<dyn Fn()>;
+
 thread_local! {
     /// Las ventanas abiertas, tal como las cuenta el compositor
     static ABIERTAS: RefCell<Vec<InfoVentana>> = const { RefCell::new(Vec::new()) };
-    /// Las apps instaladas (se releen de vez en cuando)
+    /// Las apps instaladas y cuándo se leyeron
     static INSTALADAS: RefCell<Option<(Instant, Vec<App>)>> = const { RefCell::new(None) };
+    static LEYENDO: Cell<bool> = const { Cell::new(false) };
+    /// A quién avisar cuando la lista cambia
+    static AL_LEER: RefCell<Vec<AlLeer>> = const { RefCell::new(Vec::new()) };
 }
 
 /// El compositor ha contado qué ventanas hay.
@@ -28,24 +42,75 @@ pub fn abiertas() -> Vec<InfoVentana> {
     ABIERTAS.with(|a| a.borrow().clone())
 }
 
-/// Las apps instaladas. Leerlas todas cuesta un poco, así que se guardan un rato.
+/// Las apps instaladas, tal como se leyeron la última vez. Leerlas del disco
+/// cuesta (más con el disco recién arrancado), así que se hace aparte, sin
+/// dejar parada la barra: nada más arrancar la lista está vacía, y quien la
+/// necesite completa se apunta con `al_leer`.
 pub fn instaladas() -> Vec<App> {
-    INSTALADAS.with(|instaladas| {
-        let mut instaladas = instaladas.borrow_mut();
-        match instaladas.as_ref() {
-            Some((cuando, apps)) if cuando.elapsed().as_secs() < 20 => apps.clone(),
-            _ => {
-                let apps = apps::todas();
-                *instaladas = Some((Instant::now(), apps.clone()));
-                apps
-            }
-        }
-    })
+    let (apps, caducadas) = INSTALADAS.with(|instaladas| match instaladas.borrow().as_ref() {
+        Some((cuando, apps)) => (apps.clone(), cuando.elapsed() >= CADUCAN),
+        None => (Vec::new(), true),
+    });
+    if caducadas {
+        leer_aparte();
+    }
+    apps
 }
 
-/// Olvida las apps guardadas (se acaba de instalar o quitar alguna).
+/// Avisa cada vez que la lista de apps instaladas cambia (y la primera vez que se lee).
+pub fn al_leer(avisar: impl Fn() + 'static) {
+    AL_LEER.with(|lista| lista.borrow_mut().push(Rc::new(avisar)));
+}
+
+/// Vuelve a leer las apps (se acaba de instalar o quitar alguna, o se va a
+/// enseñar la lista). Mientras tanto sigue valiendo la que había.
 pub fn releer_apps() {
-    INSTALADAS.with(|instaladas| instaladas.replace(None));
+    leer_aparte();
+}
+
+fn leer_aparte() {
+    if LEYENDO.replace(true) {
+        return;
+    }
+    glib::spawn_future_local(async {
+        let leidas = gio::spawn_blocking(|| {
+            let apps = apps::todas();
+            calentar_iconos();
+            apps
+        })
+        .await
+        .unwrap_or_default();
+        LEYENDO.set(false);
+        let cambia = INSTALADAS.with(|instaladas| {
+            let mut instaladas = instaladas.borrow_mut();
+            let cambia = instaladas.as_ref().is_none_or(|(_, antes)| !mismas(antes, &leidas));
+            *instaladas = Some((Instant::now(), leidas));
+            cambia
+        });
+        if cambia {
+            let avisar: Vec<AlLeer> = AL_LEER.with(|lista| lista.borrow().clone());
+            for aviso in avisar {
+                aviso();
+            }
+        }
+    });
+}
+
+fn mismas(antes: &[App], ahora: &[App]) -> bool {
+    antes.len() == ahora.len() && antes.iter().zip(ahora).all(|(a, b)| a.id == b.id && a.icono == b.icono && a.nombre == b.nombre)
+}
+
+/// Deja leídos del disco los índices de los temas de iconos: lo primero que
+/// hace GTK al pedirle un icono es abrirlos, y con el disco frío eso tarda.
+fn calentar_iconos() {
+    for carpeta in apps::carpetas_de_iconos() {
+        let Ok(temas) = std::fs::read_dir(&carpeta) else { continue };
+        for tema in temas.flatten() {
+            for archivo in ["index.theme", "icon-theme.cache"] {
+                let _ = std::fs::read(tema.path().join(archivo));
+            }
+        }
+    }
 }
 
 /// Cuánto se parece el nombre de una ventana a una app: 0 = nada que ver; cuanto

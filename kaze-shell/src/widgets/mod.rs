@@ -379,6 +379,7 @@ impl Widgets {
         }
         self.i.barra.set_reveal_child(si);
         if !si {
+            ajustes::terminar_edicion();
             self.i.galeria.set_reveal_child(false);
             marcar(&self.i.boton_anadir, "abierto", false);
             self.i.lineas.borrow_mut().clear();

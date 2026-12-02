@@ -289,16 +289,17 @@ fn lanzar_shell() -> Option<std::process::Child> {
         .ok()
 }
 
-/// Arranca la shell y la vigila: si se cierra o se cae, se vuelve a arrancar (como
-/// mucho 5 veces en un minuto, por si falla nada más empezar).
+/// Arranca la shell y la vigila: si se cierra o se cae, se vuelve a arrancar al
+/// momento (como mucho 5 veces en un minuto, por si falla nada más empezar).
 fn vigilar_shell(event_loop: &mut EventLoop<Kaze>) {
     use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
     use std::time::{Duration, Instant};
+    const VIGILANCIA: Duration = Duration::from_millis(250);
     let mut shell = lanzar_shell();
     let mut arranques: Vec<Instant> = vec![Instant::now()];
     let _ = event_loop
         .handle()
-        .insert_source(Timer::from_duration(Duration::from_secs(2)), move |_, _, _| {
+        .insert_source(Timer::from_duration(VIGILANCIA), move |_, _, _| {
             let caida = shell.as_mut().is_some_and(|hijo| !matches!(hijo.try_wait(), Ok(None)));
             if caida {
                 arranques.retain(|cuando| cuando.elapsed() < Duration::from_secs(60));
@@ -311,6 +312,6 @@ fn vigilar_shell(event_loop: &mut EventLoop<Kaze>) {
                     shell = None;
                 }
             }
-            TimeoutAction::ToDuration(Duration::from_secs(2))
+            TimeoutAction::ToDuration(VIGILANCIA)
         });
 }
