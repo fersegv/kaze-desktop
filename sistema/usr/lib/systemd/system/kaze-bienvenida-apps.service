@@ -1,8 +1,7 @@
 [Unit]
 Description=Bienvenida de Kaze: instalar las apps elegidas
 Documentation=https://github.com/fersegv/kaze-desktop
-Wants=network-online.target
-After=network-online.target
+# Sin esperar a la red al arrancar: si hay apps que instalar, espera él a que conecte
 ConditionPathExists=/var/lib/kaze/bienvenida-apps.txt
 StartLimitIntervalSec=0
 

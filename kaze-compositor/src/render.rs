@@ -76,6 +76,8 @@ impl Kaze {
         // Una ventana minimizada puede cerrarse sin avisar (su app se ha cerrado)
         self.ipc.minimizadas.retain(|(v, _)| smithay::utils::IsAlive::alive(v));
         self.reajustar_encajadas();
+        self.sueltas_arriba();
+        self.refrescar_puntero();
 
         let ventanas: Vec<Window> = self.space.elements().cloned().collect();
         for ventana in ventanas {

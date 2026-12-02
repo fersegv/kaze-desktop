@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.7.1",
+      "nombre": "Cierzo",
+      "titulo": "Un arranque más corto",
+      "fecha": "2026-12-02",
+      "cambios": [
+        "El menú de arranque sale antes y responde al momento.",
+        "El equipo arranca con menos esperas: solo carga el driver de su gráfica y no espera a Internet.",
+        "Más arreglos en los menús de Steam y de las apps antiguas."
+      ]
+    },
+    {
       "version": "0.7.0",
       "nombre": "Cierzo",
       "titulo": "Arranque más rápido, Steam y menú de arranque propio",

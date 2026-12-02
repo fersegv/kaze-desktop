@@ -77,6 +77,7 @@ impl Kaze {
                             eprintln!("Kaze: XWayland no aceptó el puntero: {error}");
                         }
                         kaze.xwm = Some(wm);
+                        crate::espia::vigilar(pantalla_x.clone());
                     }
                     Err(error) => eprintln!("Kaze: no se pudo gestionar las ventanas X11: {error}"),
                 }
@@ -113,16 +114,74 @@ impl Kaze {
             let Some(donde) = self.space.element_location(ventana) else { continue };
             let ultima = x11.pending_configure().unwrap_or_else(|| x11.last_configure());
             if ultima.loc != donde {
+                crate::espia::nota(format_args!(
+                    "Kaze mueve «{}» de {},{} a {},{}",
+                    x11.class(),
+                    ultima.loc.x,
+                    ultima.loc.y,
+                    donde.x,
+                    donde.y
+                ));
                 let _ = x11.configure(Rectangle::new(donde, ultima.size));
             }
         }
     }
 
-    /// Las ventanas sueltas de X11 (menús, desplegables) siempre por encima del resto.
-    pub fn subir_sueltas(&mut self) {
+    /// Las ventanas sueltas de X11 (menús, desplegables) siempre por encima del
+    /// resto. `en_x11`: también para el servidor X, que decide con su propio
+    /// orden a qué ventana va cada clic (después de subir nosotros una ventana).
+    pub fn subir_sueltas(&mut self, en_x11: bool) {
         let sueltas: Vec<Window> = self.space.elements().filter(|v| v.es_suelta()).cloned().collect();
         for suelta in sueltas {
             self.space.raise_element(&suelta, false);
+            if en_x11
+                && let (Some(xwm), Some(x11)) = (self.xwm.as_mut(), suelta.x11_surface())
+            {
+                let _ = xwm.raise_window(x11);
+            }
+        }
+    }
+
+    /// Si alguna ventana ha quedado por encima de un menú suelto (al recolocarla),
+    /// los menús vuelven arriba. Se mira en cada fotograma.
+    pub fn sueltas_arriba(&mut self) {
+        let mut hay_ventana_encima = false;
+        let mut desordenadas = false;
+        for ventana in self.space.elements().rev() {
+            if ventana.es_suelta() {
+                desordenadas |= hay_ventana_encima;
+            } else {
+                hay_ventana_encima = true;
+            }
+        }
+        if desordenadas {
+            self.subir_sueltas(false);
+        }
+    }
+
+    /// La ventana X11 que tiene el teclado, si lo tiene una.
+    fn x11_con_teclado(&self) -> Option<X11Surface> {
+        match self.seat.get_keyboard().and_then(|teclado| teclado.current_focus()) {
+            Some(Foco::X11(x11)) => Some(x11),
+            _ => None,
+        }
+    }
+
+    /// Clic en una ventana suelta. Los menús de una app que ya tiene el teclado
+    /// se lo reparten entre ellos (la app lo pide al servidor X y cierra el menú
+    /// si se lo quitan): ahí no se toca nada. Una suelta de otra app (un juego
+    /// antiguo a pantalla completa, por ejemplo) sí lo recibe al pulsarla.
+    pub fn pulsar_suelta(&mut self, ventana: &Window) {
+        let Some(x11) = ventana.x11_surface() else { return };
+        if self.bloqueo.activo || !suelta_con_teclado(x11) {
+            return;
+        }
+        if self.x11_con_teclado().is_some_and(|actual| misma_app(&actual, x11)) {
+            return;
+        }
+        crate::espia::nota(format_args!("Kaze da el teclado a la suelta «{}»", x11.class()));
+        if let Some(teclado) = self.seat.get_keyboard() {
+            teclado.set_focus(self, Some(Foco::X11(x11.clone())), SERIAL_COUNTER.next_serial());
         }
     }
 
@@ -180,6 +239,35 @@ impl Kaze {
     }
 }
 
+/// ¿Son de la misma app? El mismo proceso o la misma clase (hay apps que
+/// reparten sus ventanas entre varios procesos).
+fn misma_app(a: &X11Surface, b: &X11Surface) -> bool {
+    let mismo_proceso = matches!((a.pid(), b.pid()), (Some(uno), Some(otro)) if uno == otro);
+    mismo_proceso || (!a.class().is_empty() && a.class() == b.class())
+}
+
+/// ¿Es una suelta de las que usan el teclado? (no: avisos, globos de ayuda,
+/// menús desplegables… ni las que dicen que no lo quieren)
+fn suelta_con_teclado(x11: &X11Surface) -> bool {
+    use smithay::xwayland::xwm::{WmInputModel, WmWindowType as Tipo};
+    let sin_teclado = matches!(
+        x11.window_type(),
+        Some(
+            Tipo::Combo
+                | Tipo::Dnd
+                | Tipo::DropdownMenu
+                | Tipo::Menu
+                | Tipo::Notification
+                | Tipo::PopupMenu
+                | Tipo::Splash
+                | Tipo::Desktop
+                | Tipo::Tooltip
+                | Tipo::Utility
+        )
+    );
+    !sin_teclado && x11.input_model() != WmInputModel::None
+}
+
 /// Deja en el registro de la sesión cómo se presenta cada ventana X11: cuando una
 /// sale rara (sin barra, con barra de más, mal colocada), aquí está el porqué.
 fn apuntar_ventana(x11: &X11Surface) {
@@ -232,11 +320,23 @@ impl XwmHandler for Kaze {
     /// Menús y avisos de X11: van exactamente donde diga la app, por encima de todo.
     fn mapped_override_redirect_window(&mut self, _xwm: XwmId, x11: X11Surface) {
         let donde = x11.last_configure().loc;
+        crate::espia::interesa();
+        crate::espia::nota(format_args!(
+            "Kaze pone la suelta «{}» ({:?}) en {},{}; el teclado lo tiene {}",
+            x11.class(),
+            x11.window_type(),
+            donde.x,
+            donde.y,
+            self.x11_con_teclado().map(|actual| format!("«{}»", actual.class())).unwrap_or_else(|| "otra cosa".into()),
+        ));
         self.space.map_element(Window::new_x11_window(x11), donde, false);
         self.pedir_fotograma();
     }
 
     fn unmapped_window(&mut self, _xwm: XwmId, x11: X11Surface) {
+        if x11.is_override_redirect() {
+            crate::espia::nota(format_args!("Kaze quita la suelta «{}»", x11.class()));
+        }
         self.pedir_fotograma();
         if !x11.is_override_redirect() {
             // La "foto" para la animación de cierre, mientras todavía tiene imagen
@@ -279,8 +379,13 @@ impl XwmHandler for Kaze {
         y: Option<i32>,
         w: Option<u32>,
         h: Option<u32>,
-        _reorder: Option<Reorder>,
+        reorden: Option<Reorder>,
     ) {
+        crate::espia::nota(format_args!(
+            "«{}» pide colocarse: {x:?} {y:?} {w:?} {h:?}{}",
+            x11.class(),
+            if reorden.is_some() { " y cambiar de altura" } else { "" }
+        ));
         let mut zona = x11.last_configure();
         if let Some(w) = w {
             zona.size.w = w as i32;
@@ -368,6 +473,19 @@ impl XwmHandler for Kaze {
         _momento: u32,
         _activa_ahora: Option<X11Surface>,
     ) {
+        crate::espia::nota(format_args!("«{}» pide pasar al frente", x11.class()));
+        // Un menú suelto no es una ventana que activar: la app se apaña con él
+        if x11.is_override_redirect() {
+            return;
+        }
+        // Ya es la activa, o el teclado lo tiene uno de sus propios menús:
+        // quitárselo cerraría el menú
+        let suya = self.x11_con_teclado().is_some_and(|actual| {
+            actual == x11 || (actual.is_override_redirect() && misma_app(&actual, &x11))
+        });
+        if suya && self.en_pantalla(&x11).is_some() {
+            return;
+        }
         if let Some(ventana) = self.ventana_x11(&x11) {
             self.activar(&ventana);
         }

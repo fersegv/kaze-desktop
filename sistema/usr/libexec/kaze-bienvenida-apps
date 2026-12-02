@@ -27,6 +27,9 @@ if [ "$n" -gt 20 ]; then
   exit 0
 fi
 
+# Hace falta Internet: se espera un rato a que conecte
+command -v nm-online >/dev/null && nm-online -q -t 300
+
 flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || exit 1
 
 total=$(grep -cE '^[A-Za-z0-9._-]+$' "$apps")

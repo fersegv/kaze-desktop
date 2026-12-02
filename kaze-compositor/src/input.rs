@@ -229,7 +229,9 @@ impl Kaze {
                         .map(|(w, l)| (w.clone(), l))
                     {
                         // Un menú suelto de X11 se gestiona solo: no cambia la ventana activa
-                        if !crate::ventana::Ventana::es_suelta(&window) {
+                        if crate::ventana::Ventana::es_suelta(&window) {
+                            self.pulsar_suelta(&window);
+                        } else {
                             self.enfocar(&window);
                         }
                     } else if let Some(escritorio) = self.escritorio_bajo(pointer.current_location()) {
@@ -312,6 +314,32 @@ impl Kaze {
             debajo,
             &smithay::input::pointer::MotionEvent {
                 location: dentro,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: smithay::backend::input::InputTime::now(),
+            },
+        );
+        puntero.frame(self);
+    }
+
+    /// Lo que hay bajo el puntero puede cambiar sin que el ratón se mueva: sale
+    /// un menú justo debajo, se cierra una ventana… Si ya no es lo mismo, se le
+    /// dice a la app nueva que tiene el puntero encima (si no, el primer clic
+    /// sin mover el ratón se perdía). Se mira en cada fotograma.
+    pub fn refrescar_puntero(&mut self) {
+        let Some(puntero) = self.seat.get_pointer() else { return };
+        if puntero.is_grabbed() {
+            return;
+        }
+        let donde = puntero.current_location();
+        let debajo = self.surface_under(donde);
+        if debajo.as_ref().map(|(superficie, _)| superficie) == puntero.current_focus().as_ref() {
+            return;
+        }
+        puntero.motion(
+            self,
+            debajo,
+            &smithay::input::pointer::MotionEvent {
+                location: donde,
                 serial: SERIAL_COUNTER.next_serial(),
                 time: smithay::backend::input::InputTime::now(),
             },

@@ -125,37 +125,68 @@ if [ -e "$archivo" ] && ! head -n 1 "$archivo" | grep -qxF "$marca"; then
   exit 0
 fi
 
+# El menú se pinta a una resolución contenida (a la máxima, el arranque lo
+# dibuja muy despacio), con la misma forma que la pantalla del equipo. Solo
+# cuando hay algo que elegir: sin Windows, el menú no sale y nada cambia.
+modos_del_menu() {
+  local salida modo ancho alto
+  for salida in "${KAZE_DRM:-/sys/class/drm}"/card*-eDP-* "${KAZE_DRM:-/sys/class/drm}"/card*-LVDS-* \
+    "${KAZE_DRM:-/sys/class/drm}"/card*-DSI-* "${KAZE_DRM:-/sys/class/drm}"/card*-*; do
+    [ "$(cat "$salida/status" 2>/dev/null)" = connected ] || continue
+    modo=$(head -n 1 "$salida/modes" 2>/dev/null)
+    ancho=${modo%%x*}
+    alto=${modo#*x}
+    alto=${alto%%[!0-9]*}
+    case "$ancho$alto" in '' | *[!0-9]*) continue ;; esac
+    [ "$alto" -gt 0 ] || continue
+    case $((ancho * 100 / alto)) in
+      17[0-9]) echo "1280x720,1366x768,1600x900,1920x1080,auto" ;;
+      1[56][0-9]) echo "1280x800,1440x900,1680x1050,1920x1200,auto" ;;
+      13[0-9]) echo "1024x768,1280x960,1400x1050,auto" ;;
+      *) echo "auto" ;;
+    esac
+    return
+  done
+  echo "1280x720,1280x800,auto"
+}
+
 nuevo=$(mktemp "$carpeta/.custom.XXXXXX") || exit 0
 {
   echo "$marca"
+  cat <<'FIN'
+# Si hay un Windows en este equipo, se puede elegir al encender.
+search --no-floppy --file --set=kaze_windows /EFI/Microsoft/Boot/bootmgfw.efi
+FIN
   if [ "$con_tema" -eq 1 ]; then
-    cat <<'FIN'
+    cat <<FIN
 # El aspecto del menú. Si algo falla, GRUB sigue con su menú de texto.
-if [ -n "${config_directory}" ]; then
-  set kaze_grub="${config_directory}"
+if [ -n "\${config_directory}" ]; then
+  set kaze_grub="\${config_directory}"
 else
-  set kaze_grub="${prefix}"
+  set kaze_grub="\${prefix}"
 fi
-if [ -f "${kaze_grub}/themes/kaze/theme.txt" ]; then
-  if [ "${grub_platform}" != "efi" ]; then
+if [ -f "\${kaze_grub}/themes/kaze/theme.txt" ]; then
+  if [ "\${grub_platform}" != "efi" ]; then
     insmod all_video
     insmod gfxterm
     insmod gfxmenu
     insmod png
   fi
-  loadfont "${kaze_grub}/themes/kaze/kaze-medium-22.pf2"
-  loadfont "${kaze_grub}/themes/kaze/kaze-regular-16.pf2"
-  loadfont "${kaze_grub}/themes/kaze/kaze-regular-14.pf2"
-  set gfxmode=auto
+  loadfont "\${kaze_grub}/themes/kaze/kaze-medium-22.pf2"
+  loadfont "\${kaze_grub}/themes/kaze/kaze-regular-16.pf2"
+  loadfont "\${kaze_grub}/themes/kaze/kaze-regular-14.pf2"
+  if [ -n "\${kaze_windows}" ]; then
+    set gfxmode=$(modos_del_menu)
+  else
+    set gfxmode=auto
+  fi
   terminal_output gfxterm
-  set theme="${kaze_grub}/themes/kaze/theme.txt"
+  set theme="\${kaze_grub}/themes/kaze/theme.txt"
   export theme
 fi
 FIN
   fi
   cat <<'FIN'
-# Si hay un Windows en este equipo, se puede elegir al encender.
-search --no-floppy --file --set=kaze_windows /EFI/Microsoft/Boot/bootmgfw.efi
 if [ -n "${kaze_windows}" ]; then
   menuentry "Windows" --class windows --id kaze-windows {
     chainloader (${kaze_windows})/EFI/Microsoft/Boot/bootmgfw.efi

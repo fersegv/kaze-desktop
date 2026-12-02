@@ -17,6 +17,7 @@ mod cursor;
 mod decoracion;
 mod disposicion;
 mod energia;
+mod espia;
 mod foco;
 mod fondo;
 mod gpu;

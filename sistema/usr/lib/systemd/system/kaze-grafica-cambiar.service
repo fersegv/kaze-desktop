@@ -3,8 +3,7 @@ Description=Kaze OS: pasar a la versión con drivers de NVIDIA (si hay una gráf
 Documentation=https://github.com/fersegv/kaze-desktop
 ConditionPathExists=!/usr/share/kaze/nvidia
 ConditionPathExists=!/usr/share/kaze/vivo
-Wants=network-online.target
-After=network-online.target
+# Sin esperar a la red al arrancar: si hay algo que descargar, espera él a que conecte
 
 [Service]
 # En segundo plano y sin prisa: no retrasa el arranque ni molesta mientras usas el equipo

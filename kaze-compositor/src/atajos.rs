@@ -268,6 +268,9 @@ impl Kaze {
 
     /// Sube una ventana arriba del todo y le da el teclado.
     pub fn enfocar(&mut self, ventana: &Window) {
+        if let Some(x11) = ventana.x11_surface() {
+            crate::espia::nota(format_args!("Kaze enfoca «{}»", x11.class()));
+        }
         self.space.raise_element(ventana, true);
         // Con la pantalla bloqueada, el teclado no se mueve de la contraseña
         if self.bloqueo.activo {
@@ -280,7 +283,7 @@ impl Kaze {
             eprintln!("Kaze: no se pudo subir la ventana X11: {error}");
         }
         // Los menús sueltos de X11 siguen por encima
-        self.subir_sueltas();
+        self.subir_sueltas(true);
         if let (Some(teclado), Some(foco)) = (self.seat.get_keyboard(), ventana.foco()) {
             teclado.set_focus(self, Some(foco), SERIAL_COUNTER.next_serial());
         }

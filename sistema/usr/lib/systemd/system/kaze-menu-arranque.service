@@ -7,8 +7,11 @@ ConditionPathIsDirectory=/boot/grub2
 ConditionPathExists=!/usr/share/kaze/vivo
 
 [Service]
-Type=oneshot
+# En segundo plano y sin prisa: el arranque no lo espera
+Type=exec
 ExecStart=/usr/libexec/kaze-menu-arranque
+Nice=19
+IOSchedulingClass=idle
 
 [Install]
 WantedBy=multi-user.target

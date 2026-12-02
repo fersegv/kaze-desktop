@@ -88,6 +88,9 @@ struct Pantalla {
     enviado: Instant,
     /// Hay un pintado programado
     programado: Option<RegistrationToken>,
+    /// Lo que viene costando pintar un fotograma aquí (para pintar lo más tarde
+    /// posible sin llegar tarde al monitor)
+    coste: Duration,
     /// Modo seguro: una capa invisible que "cambia" en cada fotograma, para que
     /// se vuelva a pintar la pantalla entera (sin restos de fotogramas viejos)
     repintar: (Id, CommitCounter),
@@ -615,6 +618,7 @@ fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
         en_vuelo: false,
         enviado: Instant::now(),
         programado: None,
+        coste: COSTE_INICIAL,
         repintar: (Id::new(), CommitCounter::default()),
     });
     kaze.space.map_output(&salida, (0, 0));
@@ -922,6 +926,11 @@ pub fn encender_pantallas(kaze: &mut Kaze) {
     println!("Kaze: pantalla encendida");
 }
 
+/// Lo que se supone que cuesta pintar un fotograma hasta que se ha medido.
+const COSTE_INICIAL: Duration = Duration::from_millis(3);
+/// Colchón entre acabar de pintar y el momento en que el monitor coge la imagen.
+const MARGEN: Duration = Duration::from_millis(1);
+
 /// Lo que dura un fotograma en un monitor (16,7 ms a 60 Hz).
 fn duracion_fotograma(salida: &Output) -> Duration {
     let refresco = salida.current_mode().map(|m| m.refresh).unwrap_or(60_000).max(1);
@@ -942,6 +951,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
         return;
     }
 
+    let empieza = Instant::now();
     kaze.preparar_fotograma();
     let salida = s.pantallas[indice].salida.clone();
     let mut elementos = kaze.elementos_salida(&mut s.renderer, &salida);
@@ -1010,6 +1020,8 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
             Err(error) => eprintln!("Kaze: no se pudo mandar el fotograma a {}: {error:?}", salida.name()),
         }
     }
+    // Sube enseguida si un fotograma cuesta más y baja poco a poco
+    pantalla.coste = empieza.elapsed().max(pantalla.coste.mul_f64(0.9));
     let enviado = pantalla.en_vuelo;
     if reiniciar && let Err(error) = s.gestor.device_mut().reset_state() {
         eprintln!("Kaze: no se pudo reiniciar la tarjeta gráfica: {error:?}");
@@ -1055,8 +1067,11 @@ fn vblank(kaze: &mut Kaze, crtc: crtc::Handle) {
     pantalla.en_vuelo = false;
     if seguir && pantalla.programado.is_none() {
         // Esperamos un poco antes de pintar: así las apps tienen tiempo de mandarnos
-        // su imagen nueva y sale en este mismo fotograma (menos retardo)
-        let espera = duracion_fotograma(&pantalla.salida).mul_f64(0.6);
+        // su imagen nueva y sale en este mismo fotograma (menos retardo). Pero
+        // dejando sitio a lo que cuesta pintar: en un monitor de 240 Hz un
+        // fotograma dura 4 ms, y llegar tarde es enseñarlo un fotograma después.
+        let fotograma = duracion_fotograma(&pantalla.salida);
+        let espera = fotograma.saturating_sub(pantalla.coste.mul_f64(1.5) + MARGEN).min(fotograma.mul_f64(0.6));
         pantalla.programado = manejador
             .insert_source(Timer::from_duration(espera), move |_, _, kaze| {
                 pintar(kaze, crtc);
