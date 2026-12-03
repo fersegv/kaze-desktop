@@ -141,6 +141,10 @@ fn duena(ventana: &InfoVentana, apps: &[App]) -> Option<App> {
 /// El icono de una ventana: el de su app; si no la conocemos, lo que encontremos
 /// con su nombre.
 fn icono_de(ventana: &InfoVentana, app: Option<&App>) -> String {
+    // Los juegos de Steam, con el icono que Steam guarda de cada uno
+    if let Some(icono) = ventana.steam.and_then(crate::juegos::icono_steam) {
+        return icono;
+    }
     if let Some(app) = app {
         return app.icono.clone();
     }
@@ -597,7 +601,7 @@ mod pruebas {
     use super::*;
 
     fn ventana(id: u64, app_id: &str) -> InfoVentana {
-        InfoVentana { id, titulo: format!("v{id}"), app_id: app_id.into(), activa: false, minimizada: false }
+        InfoVentana { id, titulo: format!("v{id}"), app_id: app_id.into(), activa: false, minimizada: false, steam: None }
     }
 
     fn apps() -> Vec<App> {

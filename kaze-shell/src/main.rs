@@ -21,6 +21,7 @@ mod escritorio;
 mod grafica;
 mod iconos_apps;
 mod ipc;
+mod juegos;
 mod menu;
 mod monitores;
 mod permisos;
@@ -186,6 +187,8 @@ fn construir_barra(app: &gtk::Application) {
     // Los drivers de la gráfica NVIDIA: avisar de cómo va (y enseñar Configuración → Gráfica)
     let para_grafica = personalizar.clone();
     grafica::vigilar(avisos.clone(), move || para_grafica.mostrar(personalizar::Pagina::Grafica));
+    // El contador de FPS y el límite, por si el lanzador de juegos ha cambiado
+    juegos::al_arrancar();
     // Lo que Kaze ha ajustado en este equipo (la suspensión)
     let para_equipo = personalizar.clone();
     equipo::vigilar(avisos.clone(), move || para_equipo.mostrar(personalizar::Pagina::Energia));
@@ -338,6 +341,7 @@ fn construir_barra(app: &gtk::Application) {
                     capturas.recibir(ruta, modo, escala, ventanas, activa)
                 }
                 Evento::Pantalla { info } => personalizar.actualizar(info),
+                Evento::Juego { activo } => juegos::modo(activo),
             }
         }
     });

@@ -90,6 +90,7 @@ pub fn iniciar(event_loop: &mut EventLoop<Kaze>, nombre_wayland: &str) -> Option
                     kaze.ipc.clientes.push(para_escribir);
                     kaze.ipc.ultimo_enviado.clear();
                     kaze.ipc.ultima_pantalla.clear();
+                    kaze.juegos.contado = None;
                     // Si la pantalla sigue bloqueada (la shell se había caído), que la enseñe
                     if kaze.bloqueo.activo {
                         kaze.enviar_evento(&Evento::Bloquear);
@@ -104,22 +105,23 @@ pub fn iniciar(event_loop: &mut EventLoop<Kaze>, nombre_wayland: &str) -> Option
 
 impl Kaze {
     /// Lo que la barra ve de las ventanas ahora mismo.
-    fn lista_ventanas(&self) -> Vec<InfoVentana> {
+    fn lista_ventanas(&mut self) -> Vec<InfoVentana> {
         let foco = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus());
-        let visibles = self.space.elements().map(|v| (v, false));
-        let minimizadas = self.ipc.minimizadas.iter().map(|(v, _)| (v, true));
-        let mut lista: Vec<InfoVentana> = visibles
-            .chain(minimizadas)
-            // Ni los menús sueltos de X11 ni las ventanas auxiliares (invisibles) cuentan
-            .filter(|(ventana, _)| ventana.en_barra())
+        let visibles = self.space.elements().map(|v| (v.clone(), false));
+        let minimizadas = self.ipc.minimizadas.iter().map(|(v, _)| (v.clone(), true));
+        // Ni los menús sueltos de X11 ni las ventanas auxiliares (invisibles) cuentan
+        let ventanas: Vec<(Window, bool)> = visibles.chain(minimizadas).filter(|(ventana, _)| ventana.en_barra()).collect();
+        let mut lista: Vec<InfoVentana> = ventanas
+            .into_iter()
             .map(|(ventana, minimizada)| {
                 let (titulo, app_id) = ventana.titulo_y_app();
                 InfoVentana {
-                    id: id_de(ventana),
+                    id: id_de(&ventana),
                     titulo,
                     app_id,
                     activa: !minimizada && foco.is_some() && foco == ventana.foco(),
                     minimizada,
+                    steam: self.steam_de(&ventana),
                 }
             })
             .collect();
@@ -147,6 +149,12 @@ impl Kaze {
                 .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
             self.ipc.ultima_pantalla = linea;
         }
+        let jugando = self.juego_delante();
+        if self.juegos.contado != Some(jugando) {
+            self.juegos.contado = Some(jugando);
+            self.enviar_evento(&Evento::Juego { activo: jugando });
+        }
+        self.olvidar_juegos();
     }
 
     /// Manda un aviso a todas las shells conectadas (por ejemplo, "abre el menú").

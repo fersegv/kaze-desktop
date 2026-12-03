@@ -7,7 +7,31 @@ use smithay::{
     utils::{Logical, Point, SERIAL_COUNTER},
 };
 
-use crate::state::Kaze;
+use smithay::{
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    wayland::{
+        compositor::RegionAttributes,
+        pointer_constraints::{PointerConstraint, with_pointer_constraint},
+        seat::WaylandFocus,
+    },
+};
+
+use crate::{state::Kaze, ventana::Ventana};
+
+/// Lo que una app le ha pedido al ratón (lo piden los juegos).
+pub enum Restriccion {
+    Ninguna,
+    /// Quieto en el sitio: la app recibe solo cuánto se mueve (mover la cámara)
+    Fijo((WlSurface, Point<f64, Logical>)),
+    /// Sin salir de su ventana, o de un trozo de ella
+    Dentro(Zona),
+}
+
+pub struct Zona {
+    superficie: WlSurface,
+    origen: Point<f64, Logical>,
+    region: Option<RegionAttributes>,
+}
 
 impl Kaze {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
@@ -40,8 +64,25 @@ impl Kaze {
                 // Ratón y touchpad de verdad (sesión real): llegan movimientos relativos
                 let puntero = self.seat.get_pointer().unwrap();
                 let antes = puntero.current_location();
-                let pos = self.dentro_de_pantallas(antes + event.delta());
-                let pos = self.frenar_en_borde(antes, pos, event.delta());
+                let relativo = RelativeMotionEvent {
+                    delta: event.delta(),
+                    delta_unaccel: event.delta_unaccel(),
+                    time: event.time(),
+                };
+                let pos = match self.restriccion() {
+                    // Un juego se ha quedado con el ratón: el puntero no se mueve del
+                    // sitio y el juego recibe solo cuánto se ha movido la mano
+                    Restriccion::Fijo(foco) => {
+                        puntero.relative_motion(self, Some(foco), &relativo);
+                        puntero.frame(self);
+                        return;
+                    }
+                    Restriccion::Dentro(zona) => self.dentro_de_zona(&zona, antes, event.delta()),
+                    Restriccion::Ninguna => {
+                        let pos = self.dentro_de_pantallas(antes + event.delta());
+                        self.frenar_en_borde(antes, pos, event.delta())
+                    }
+                };
                 let serial = SERIAL_COUNTER.next_serial();
                 let under = self.surface_under(pos);
                 puntero.motion(
@@ -54,16 +95,9 @@ impl Kaze {
                     },
                 );
                 // Los juegos usan el movimiento "en crudo" (sin aceleración)
-                puntero.relative_motion(
-                    self,
-                    under,
-                    &RelativeMotionEvent {
-                        delta: event.delta(),
-                        delta_unaccel: event.delta_unaccel(),
-                        time: event.time(),
-                    },
-                );
+                puntero.relative_motion(self, under, &relativo);
                 puntero.frame(self);
+                self.activar_restriccion();
                 if !self.bloqueo.activo {
                     self.mover_sobre_barras(pos);
                     self.raton_en_selector(pos);
@@ -80,6 +114,16 @@ impl Kaze {
 
                 let pointer = self.seat.get_pointer().unwrap();
 
+                // En una ventana de desarrollo el ratón es el de tu escritorio y
+                // no se puede sujetar: al menos el juego recibe lo que se mueve
+                let movido = pos - self.raton_anterior.replace(pos).unwrap_or(pos);
+                if let Restriccion::Fijo(foco) = self.restriccion() {
+                    let relativo = RelativeMotionEvent { delta: movido, delta_unaccel: movido, time: event.time() };
+                    pointer.relative_motion(self, Some(foco), &relativo);
+                    pointer.frame(self);
+                    return;
+                }
+
                 let under = self.surface_under(pos);
 
                 pointer.motion(
@@ -92,6 +136,7 @@ impl Kaze {
                     },
                 );
                 pointer.frame(self);
+                self.activar_restriccion();
                 if !self.bloqueo.activo {
                     self.mover_sobre_barras(pos);
                     self.raton_en_selector(pos);
@@ -182,6 +227,9 @@ impl Kaze {
                     if button_state == ButtonState::Pressed && self.teclado_en_capa() {
                         self.enviar_evento(&kaze_ipc::Evento::CerrarMenu);
                     }
+                    if button_state == ButtonState::Pressed {
+                        self.cerrar_menus_x11();
+                    }
                     pointer.button(
                         self,
                         &ButtonEvent {
@@ -223,6 +271,7 @@ impl Kaze {
                     if sobre_capa {
                         // Clic en la barra o en un menú: la ventana activa sigue activa
                         // (como en Windows: pulsar la barra de tareas no le quita el foco)
+                        self.cerrar_menus_x11();
                     } else if let Some((window, _loc)) = self
                         .space
                         .element_under(pointer.current_location())
@@ -233,6 +282,7 @@ impl Kaze {
                             self.pulsar_suelta(&window);
                         } else {
                             self.enfocar(&window);
+                            self.cerrar_menus_x11();
                         }
                     } else if let Some(escritorio) = self.escritorio_bajo(pointer.current_location()) {
                         // Clic en el escritorio: él recibe el teclado (Supr, F2, Ctrl+A…)
@@ -327,7 +377,8 @@ impl Kaze {
     /// sin mover el ratón se perdía). Se mira en cada fotograma.
     pub fn refrescar_puntero(&mut self) {
         let Some(puntero) = self.seat.get_pointer() else { return };
-        if puntero.is_grabbed() {
+        // Si un juego se ha quedado con el ratón, es suyo aunque salga algo encima
+        if puntero.is_grabbed() || matches!(self.restriccion(), Restriccion::Fijo(_)) {
             return;
         }
         let donde = puntero.current_location();
@@ -345,6 +396,7 @@ impl Kaze {
             },
         );
         puntero.frame(self);
+        self.activar_restriccion();
     }
 
     /// Que el puntero no se salga de las pantallas: se queda en el último píxel de
@@ -366,5 +418,127 @@ impl Kaze {
                 da.total_cmp(&db)
             })
             .unwrap_or(pos)
+    }
+}
+
+impl Kaze {
+    /// Dónde está en el escritorio la esquina de la superficie de una ventana.
+    fn origen_de(&self, superficie: &WlSurface) -> Option<Point<f64, Logical>> {
+        let ventana = self.space.elements().find(|ventana| ventana.es(superficie))?;
+        Some((self.space.element_location(ventana)? - ventana.geometry().loc).to_f64())
+    }
+
+    /// Lo que la app de debajo del puntero le tiene pedido al ratón ahora mismo.
+    pub fn restriccion(&self) -> Restriccion {
+        let Some(puntero) = self.seat.get_pointer() else { return Restriccion::Ninguna };
+        let Some(superficie) = puntero.current_focus().filter(|s| s.is_alive()) else {
+            return Restriccion::Ninguna;
+        };
+        let donde = puntero.current_location();
+        let origen = self.origen_de(&superficie);
+        with_pointer_constraint(&superficie, &puntero, |pedido| {
+            let Some(pedido) = pedido.filter(|pedido| pedido.is_active()) else { return Restriccion::Ninguna };
+            // Si solo vale en un trozo de la ventana, fuera de él no cuenta
+            let fuera = match (pedido.region(), origen) {
+                (Some(region), Some(origen)) => !region.contains((donde - origen).to_i32_round()),
+                _ => false,
+            };
+            if fuera {
+                return Restriccion::Ninguna;
+            }
+            match (&*pedido, origen) {
+                (PointerConstraint::Locked(_), _) => Restriccion::Fijo((superficie.clone(), origen.unwrap_or(donde))),
+                (PointerConstraint::Confined(dentro), Some(origen)) => Restriccion::Dentro(Zona {
+                    superficie: superficie.clone(),
+                    origen,
+                    region: dentro.region().cloned(),
+                }),
+                (PointerConstraint::Confined(_), None) => Restriccion::Ninguna,
+            }
+        })
+    }
+
+    /// Mueve el puntero sin dejarlo salir de la zona pedida: si de frente no
+    /// cabe, resbala por el borde.
+    fn dentro_de_zona(&self, zona: &Zona, antes: Point<f64, Logical>, delta: Point<f64, Logical>) -> Point<f64, Logical> {
+        let cabe = |punto: Point<f64, Logical>| {
+            self.surface_under(punto).is_some_and(|(debajo, _)| debajo == zona.superficie)
+                && zona.region.as_ref().is_none_or(|region| region.contains((punto - zona.origen).to_i32_round()))
+        };
+        let quiere = self.dentro_de_pantallas(antes + delta);
+        [quiere, Point::from((quiere.x, antes.y)), Point::from((antes.x, quiere.y))]
+            .into_iter()
+            .find(|punto| cabe(*punto))
+            .unwrap_or(antes)
+    }
+
+    /// ¿Es esta superficie de la app que tiene el teclado? Todas las ventanas X11
+    /// llegan por el mismo sitio (XWayland), así que entre ellas se mira que sean
+    /// la misma ventana o del mismo programa.
+    pub fn es_de_quien_tiene_el_teclado(&self, foco: Option<&crate::foco::Foco>, superficie: &WlSurface) -> bool {
+        match foco {
+            Some(crate::foco::Foco::X11(con_teclado)) => {
+                con_teclado.wl_surface().as_ref() == Some(superficie)
+                    || self
+                        .space
+                        .elements()
+                        .find(|ventana| ventana.es(superficie))
+                        .and_then(|ventana| ventana.x11_surface())
+                        .is_some_and(|otra| crate::xwayland::misma_app(con_teclado, otra))
+            }
+            Some(foco) => foco.same_client_as(&superficie.id()),
+            None => false,
+        }
+    }
+
+    /// Si la app de debajo del puntero tiene pedido quedarse con el ratón y es
+    /// la que se está usando (tiene el teclado), se le concede.
+    pub fn activar_restriccion(&mut self) {
+        let foco = self.seat.get_keyboard().and_then(|teclado| teclado.current_focus());
+        self.conceder_raton(foco.as_ref());
+    }
+
+    /// Lo mismo, diciendo quién tiene el teclado (mientras el teclado cambia
+    /// de ventana no se le puede preguntar).
+    pub fn conceder_raton(&mut self, foco: Option<&crate::foco::Foco>) {
+        let Some(puntero) = self.seat.get_pointer() else { return };
+        let Some(superficie) = puntero.current_focus().filter(|s| s.is_alive()) else { return };
+        if self.bloqueo.activo || !self.es_de_quien_tiene_el_teclado(foco, &superficie) {
+            return;
+        }
+        let donde = puntero.current_location();
+        let origen = self.origen_de(&superficie);
+        let concedido = with_pointer_constraint(&superficie, &puntero, |pedido| {
+            let Some(pedido) = pedido.filter(|pedido| !pedido.is_active()) else { return false };
+            let en_su_zona = match (pedido.region(), origen) {
+                (Some(region), Some(origen)) => region.contains((donde - origen).to_i32_round()),
+                _ => true,
+            };
+            if en_su_zona {
+                pedido.activate();
+            }
+            en_su_zona
+        });
+        if concedido {
+            println!("Kaze: una app se queda con el ratón");
+            self.pedir_fotograma();
+        }
+    }
+
+    /// El ratón vuelve a ser libre (la app que lo tenía ya no es la que se usa).
+    pub fn soltar_raton(&mut self) {
+        let Some(puntero) = self.seat.get_pointer() else { return };
+        let Some(superficie) = puntero.current_focus().filter(|s| s.is_alive()) else { return };
+        let soltado = with_pointer_constraint(&superficie, &puntero, |pedido| match pedido {
+            Some(pedido) if pedido.is_active() => {
+                pedido.deactivate();
+                true
+            }
+            _ => false,
+        });
+        if soltado {
+            println!("Kaze: el ratón vuelve a estar libre");
+            self.pedir_fotograma();
+        }
     }
 }

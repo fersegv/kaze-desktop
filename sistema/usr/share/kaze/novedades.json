@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.8.0",
+      "nombre": "Levante",
+      "titulo": "Juegos",
+      "fecha": "2026-12-03",
+      "cambios": [
+        "Los juegos se quedan con el ratón: la cámara ya no se para cuando sale una notificación ni el puntero se escapa a la otra pantalla.",
+        "Configuración → Juegos: contador de FPS, límite de fotogramas y modo Rendimiento mientras juegas, sin tocar nada en Steam.",
+        "Los juegos salen con su icono en la barra de tareas y los menús de Steam se cierran al pulsar fuera."
+      ]
+    },
+    {
       "version": "0.7.1",
       "nombre": "Cierzo",
       "titulo": "Un arranque más corto",

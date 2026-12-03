@@ -76,6 +76,7 @@ pub enum Pagina {
     Colores,
     Pantalla,
     Grafica,
+    Juegos,
     Raton,
     Barra,
     Ventanas,
@@ -194,6 +195,7 @@ impl Personalizar {
             Pagina::Colores => "colores",
             Pagina::Pantalla => "pantalla",
             Pagina::Grafica => "grafica",
+            Pagina::Juegos => "juegos",
             Pagina::Raton => "raton",
             Pagina::Barra => "barra",
             Pagina::Ventanas => "ventanas",
@@ -434,6 +436,7 @@ impl Personalizar {
         pila.add_named(&desplazable(&crate::autoarranque::pagina::crear()), Some("autoarranque"));
         pila.add_named(&desplazable(&crate::cuenta::crear(&ventana)), Some("cuenta"));
         pila.add_named(&desplazable(&crate::grafica::pagina()), Some("grafica"));
+        pila.add_named(&desplazable(&crate::juegos::pagina()), Some("juegos"));
         pila.add_named(&desplazable(&crate::actualizaciones::pagina()), Some("actualizaciones"));
 
         // Barra lateral
@@ -446,6 +449,7 @@ impl Personalizar {
             (Pagina::Colores, "Colores", "tema"),
             (Pagina::Pantalla, "Pantalla", "pantalla"),
             (Pagina::Grafica, "Gráfica", "chip"),
+            (Pagina::Juegos, "Juegos", "mando"),
             (Pagina::Raton, "Ratón y touchpad", "raton"),
             (Pagina::Barra, "Barra de tareas", "barra_tareas"),
             (Pagina::Ventanas, "Ventanas", "ventana"),
@@ -1273,7 +1277,7 @@ fn entrada_guardada() -> Entrada {
 }
 
 /// Una tarjeta con un nombre, una explicación y un interruptor.
-fn fila_interruptor(nombre: &str, detalle: &str, activo: bool) -> (gtk::Box, gtk::Switch) {
+pub(crate) fn fila_interruptor(nombre: &str, detalle: &str, activo: bool) -> (gtk::Box, gtk::Switch) {
     let fila = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     fila.add_css_class("ajustes-tarjeta");
     let textos = gtk::Box::new(gtk::Orientation::Vertical, 2);

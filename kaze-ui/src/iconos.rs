@@ -61,6 +61,7 @@ const ICONOS: &[(&str, &[u8])] = &[
     ("inicio", include_bytes!("../recursos/iconos/inicio.png")),
     ("lista", include_bytes!("../recursos/iconos/lista.png")),
     ("luna", include_bytes!("../recursos/iconos/luna.png")),
+    ("mando", include_bytes!("../recursos/iconos/mando.png")),
     ("marca", include_bytes!("../recursos/iconos/marca.png")),
     ("maximizar", include_bytes!("../recursos/iconos/maximizar.png")),
     ("microfono", include_bytes!("../recursos/iconos/microfono.png")),

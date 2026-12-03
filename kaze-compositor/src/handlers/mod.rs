@@ -9,13 +9,13 @@ use crate::Kaze;
 //
 
 use smithay::input::dnd::{DnDGrab, DndGrabHandler, GrabType, Source};
-use smithay::input::pointer::Focus;
+use smithay::input::pointer::{Focus, PointerHandle};
 use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::reexports::wayland_server::Resource;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::Serial;
 use smithay::wayland::output::OutputHandler;
-use smithay::wayland::pointer_constraints::PointerConstraintsHandler;
+use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
 use smithay::wayland::selection::SelectionHandler;
 use smithay::wayland::selection::data_device::{
     DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
@@ -42,10 +42,48 @@ impl SeatHandler for Kaze {
         let dh = &self.display_handle;
         let client = focused.and_then(|f| f.superficie()).and_then(|s| dh.get_client(s.id()).ok());
         set_data_device_focus(dh, seat, client);
+        // El ratón solo se lo queda la app que se está usando: al cambiar de
+        // ventana (Alt+Tab, el menú inicio…) queda libre, y al volver, suyo otra vez
+        let sigue = seat
+            .get_pointer()
+            .and_then(|puntero| puntero.current_focus())
+            .is_some_and(|bajo_el_raton| self.es_de_quien_tiene_el_teclado(focused, &bajo_el_raton));
+        if sigue {
+            self.conceder_raton(focused);
+        } else {
+            self.soltar_raton();
+        }
     }
 }
 
-impl PointerConstraintsHandler for Kaze {}
+impl PointerConstraintsHandler for Kaze {
+    fn new_constraint(&mut self, superficie: &WlSurface, _puntero: &PointerHandle<Self>) {
+        if let Some(ventana) = self.ventana_de_superficie(superficie) {
+            ventana.user_data().insert_if_missing(|| crate::juegos::PideRaton);
+        }
+        self.activar_restriccion();
+    }
+
+    /// Con el ratón fijo, la app dice dónde pinta ella su puntero: ahí se deja
+    /// el de verdad, para que al soltarlo no dé un salto.
+    fn cursor_position_hint(
+        &mut self,
+        superficie: &WlSurface,
+        puntero: &PointerHandle<Self>,
+        donde: smithay::utils::Point<f64, smithay::utils::Logical>,
+    ) {
+        let fijo = with_pointer_constraint(superficie, puntero, |pedido| pedido.is_some_and(|p| p.is_active()));
+        let origen = self
+            .space
+            .elements()
+            .find(|ventana| crate::ventana::Ventana::es(*ventana, superficie))
+            .and_then(|ventana| Some(self.space.element_location(ventana)? - ventana.geometry().loc));
+        if fijo && let Some(origen) = origen {
+            puntero.set_location(origen.to_f64() + donde);
+            self.pedir_fotograma();
+        }
+    }
+}
 
 /// No hay tabletas de dibujo todavía, pero el protocolo de formas de puntero lo pide.
 impl smithay::input::tablet::TabletSeatHandler for Kaze {

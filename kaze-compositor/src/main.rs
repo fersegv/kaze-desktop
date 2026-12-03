@@ -23,6 +23,7 @@ mod fondo;
 mod gpu;
 mod handlers;
 mod ipc;
+mod juegos;
 mod memoria;
 mod pantalla;
 mod render;

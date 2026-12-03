@@ -22,6 +22,9 @@ pub struct InfoVentana {
     pub activa: bool,
     /// ¿Está minimizada?
     pub minimizada: bool,
+    /// Si es un juego de Steam, su número (con él se encuentra su icono)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam: Option<u32>,
 }
 
 /// Qué hay de fondo de pantalla.
@@ -394,6 +397,9 @@ pub enum Evento {
     AlternarAvisos,
     /// Windows+P: elegir qué hacer con varias pantallas
     ElegirPantallas,
+    /// Hay (o ya no hay) un juego delante: mientras tanto la shell no gasta en
+    /// lo que no se ve. Se repite al conectar.
+    Juego { activo: bool },
     /// Se ha hecho una captura de pantalla. `ruta` es la imagen de la pantalla entera
     /// (PNG, en píxeles de verdad); `escala` pasa de píxeles lógicos a reales.
     /// `ventanas`: las ventanas visibles, de la de arriba a la de abajo (para elegir
@@ -525,6 +531,18 @@ mod pruebas {
         assert_eq!(vieja.acento, Acento::Azul);
         assert!(vieja.ventanas.sombras);
         assert_eq!(vieja.barra.tamano.alto(), 48);
+    }
+
+    #[test]
+    fn juegos() {
+        // Una lista de antes (sin juegos) se sigue leyendo, y lo normal no engorda el mensaje
+        let vieja = "{\"id\":1,\"titulo\":\"a\",\"app_id\":\"b\",\"activa\":true,\"minimizada\":false}";
+        let ventana: InfoVentana = serde_json::from_str(vieja).unwrap();
+        assert_eq!(ventana.steam, None);
+        assert_eq!(serde_json::to_string(&ventana).unwrap(), vieja);
+        let juego = InfoVentana { steam: Some(1030300), ..ventana };
+        assert!(a_linea(&juego).contains("\"steam\":1030300"));
+        assert_eq!(de_linea::<Evento>("{\"evento\":\"juego\",\"activo\":true}"), Some(Evento::Juego { activo: true }));
     }
 
     #[test]

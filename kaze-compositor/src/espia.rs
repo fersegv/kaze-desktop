@@ -8,7 +8,7 @@
 
 use std::{
     collections::HashMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicU32, AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -17,7 +17,9 @@ use smithay::reexports::x11rb::{
     connection::Connection,
     protocol::{
         Event,
-        xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, Window},
+        xproto::{
+            AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, NotifyDetail, NotifyMode, Window,
+        },
     },
     rust_connection::RustConnection,
 };
@@ -27,6 +29,18 @@ const RATO: Duration = Duration::from_secs(3);
 
 static INICIO: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 static HASTA: AtomicU64 = AtomicU64::new(0);
+/// La ventana suelta (un menú) que tiene ahora el teclado en el servidor X, o 0.
+/// Las apps se lo dan a sus menús sin pasar por Kaze, y solo así se sabe.
+static CON_TECLADO: AtomicU32 = AtomicU32::new(0);
+
+/// ¿Tiene el teclado un menú suelto de alguna app X11?
+pub fn menu_con_teclado() -> bool {
+    CON_TECLADO.load(Ordering::Relaxed) != 0
+}
+
+fn sin_teclado(ventana: Window) {
+    let _ = CON_TECLADO.compare_exchange(ventana, 0, Ordering::Relaxed, Ordering::Relaxed);
+}
 
 fn ahora() -> u64 {
     INICIO.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -99,6 +113,7 @@ fn mirar(pantalla: &str) -> Result<(), Box<dyn std::error::Error>> {
                 nota(format_args!("sale la suelta {} {zona}", nombre(mapa.window)));
             }
             Event::UnmapNotify(fuera) if fuera.event == raiz => {
+                sin_teclado(fuera.window);
                 if let Some(desde) = sueltas.remove(&fuera.window) {
                     nota(format_args!("se va la suelta {} a los {} ms", nombre(fuera.window), ahora().saturating_sub(desde)));
                 }
@@ -115,12 +130,19 @@ fn mirar(pantalla: &str) -> Result<(), Box<dyn std::error::Error>> {
                 ));
             }
             Event::FocusIn(foco) => {
+                if sueltas.contains_key(&foco.event) && !matches!(foco.detail, NotifyDetail::POINTER) {
+                    CON_TECLADO.store(foco.event, Ordering::Relaxed);
+                }
                 nota(format_args!("el teclado entra en {} ({:?}, {:?})", nombre(foco.event), foco.mode, foco.detail));
             }
             Event::FocusOut(foco) => {
+                if !matches!(foco.mode, NotifyMode::GRAB | NotifyMode::WHILE_GRABBED) {
+                    sin_teclado(foco.event);
+                }
                 nota(format_args!("el teclado sale de {} ({:?}, {:?})", nombre(foco.event), foco.mode, foco.detail));
             }
             Event::DestroyNotify(destruida) => {
+                sin_teclado(destruida.window);
                 sueltas.remove(&destruida.window);
                 clases.remove(&destruida.window);
             }

@@ -66,12 +66,12 @@ impl Tarjeta {
 }
 
 /// Repite algo cada cierto tiempo mientras el widget exista. Si no se ve (escondido
-/// o quitado), no hace nada: así no gasta.
+/// o quitado, o tapado por un juego), no hace nada: así no gasta.
 pub fn repetir<W: IsA<gtk::Widget>>(widget: &W, cada: Duration, funcion: impl Fn(&W) + 'static) {
     let debil = widget.downgrade();
     glib::timeout_add_local(cada, move || match debil.upgrade() {
         Some(widget) => {
-            if widget.is_mapped() {
+            if widget.is_mapped() && !crate::juegos::jugando() {
                 funcion(&widget);
             }
             glib::ControlFlow::Continue

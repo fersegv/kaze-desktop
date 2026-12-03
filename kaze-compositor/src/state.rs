@@ -106,6 +106,11 @@ pub struct Kaze {
     /// Para que una app pueda pedir pasar al frente (al abrir un enlace, al
     /// volver a lanzarla estando ya abierta…)
     pub activacion: smithay::wayland::xdg_activation::XdgActivationState,
+    /// Qué ventanas son juegos y si hay uno delante
+    pub juegos: crate::juegos::Juegos,
+    /// Modo ventana: dónde estaba el ratón de tu escritorio la última vez (para
+    /// saber cuánto se ha movido cuando un juego se queda con él)
+    pub raton_anterior: Option<Point<f64, Logical>>,
     /// Ventanas a pantalla completa y dónde estaban antes
     pub antes_completa: Vec<(Window, smithay::utils::Rectangle<i32, Logical>)>,
     /// La ventana de desarrollo y la GPU
@@ -147,6 +152,9 @@ impl Kaze {
             fraccional.then(|| smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(&dh));
         // Movimiento "en crudo" del ratón (lo usan los juegos)
         smithay::wayland::relative_pointer::RelativePointerManagerState::new::<Self>(&dh);
+        // Y quedarse con el ratón: fijo en el sitio (mover la cámara) o sin
+        // dejarlo salir de la ventana
+        smithay::wayland::pointer_constraints::PointerConstraintsState::new::<Self>(&dh);
 
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&dh);
         // Para asociar cada ventana X11 con su superficie Wayland
@@ -254,6 +262,8 @@ impl Kaze {
             xwm: None,
             xwayland_shell_state,
             antes_completa: Vec::new(),
+            juegos: Default::default(),
+            raton_anterior: None,
             memoria: Default::default(),
             activacion,
         }

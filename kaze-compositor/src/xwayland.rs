@@ -78,6 +78,7 @@ impl Kaze {
                         }
                         kaze.xwm = Some(wm);
                         crate::espia::vigilar(pantalla_x.clone());
+                        crate::juegos::vigilar(kaze, pantalla_x.clone());
                     }
                     Err(error) => eprintln!("Kaze: no se pudo gestionar las ventanas X11: {error}"),
                 }
@@ -185,6 +186,21 @@ impl Kaze {
         }
     }
 
+    /// Clic fuera de los menús de una app X11. La app le da el teclado a su menú
+    /// por su cuenta y lo cierra cuando lo pierde; para Kaze el teclado no se ha
+    /// movido de la ventana, así que pulsarla no cambiaba nada y el menú seguía
+    /// abierto. Se le vuelve a dar a la ventana: el menú lo pierde y se cierra.
+    pub fn cerrar_menus_x11(&mut self) {
+        if !crate::espia::menu_con_teclado() || self.bloqueo.activo {
+            return;
+        }
+        let Some(actual) = self.x11_con_teclado().filter(|actual| !actual.is_override_redirect()) else { return };
+        let Some(teclado) = self.seat.get_keyboard() else { return };
+        crate::espia::nota(format_args!("clic fuera del menú: el teclado vuelve a «{}»", actual.class()));
+        teclado.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        teclado.set_focus(self, Some(Foco::X11(actual)), SERIAL_COUNTER.next_serial());
+    }
+
     /// Pone o quita una ventana a pantalla completa (Wayland o X11).
     pub fn pantalla_completa(&mut self, ventana: &Window, activar: bool) {
         if activar {
@@ -241,7 +257,7 @@ impl Kaze {
 
 /// ¿Son de la misma app? El mismo proceso o la misma clase (hay apps que
 /// reparten sus ventanas entre varios procesos).
-fn misma_app(a: &X11Surface, b: &X11Surface) -> bool {
+pub(crate) fn misma_app(a: &X11Surface, b: &X11Surface) -> bool {
     let mismo_proceso = matches!((a.pid(), b.pid()), (Some(uno), Some(otro)) if uno == otro);
     mismo_proceso || (!a.class().is_empty() && a.class() == b.class())
 }

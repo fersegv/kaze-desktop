@@ -661,7 +661,7 @@ pub fn leer_bateria() -> Option<Bateria> {
 
 // ───────────────────────────── Ahorro de energía ─────────────────────────────
 
-const PERFILES: [(&str, &str, &str); 2] = [
+pub(crate) const PERFILES: [(&str, &str, &str); 2] = [
     ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"),
     (
         "org.freedesktop.UPower.PowerProfiles",
