@@ -509,6 +509,47 @@ impl Tareas {
         self.apps.add_controller(gesto);
     }
 
+    /// Clic derecho en un hueco de la barra: el Administrador de tareas, grabar
+    /// la pantalla, ver el escritorio y la configuración de la barra.
+    pub fn menu_de_barra(
+        &self,
+        barra: &impl IsA<gtk::Widget>,
+        administrador: crate::administrador::Administrador,
+        grabacion: crate::grabacion::Grabacion,
+    ) {
+        let derecho = gtk::GestureClick::builder().button(gdk::BUTTON_SECONDARY).build();
+        let (yo, raiz) = (self.clone(), barra.clone().upcast::<gtk::Widget>());
+        derecho.connect_pressed(move |_, _, x, y| {
+            // Sobre un botón (una app, el reloj…) manda el botón
+            let mut debajo = raiz.pick(x, y, gtk::PickFlags::DEFAULT);
+            while let Some(widget) = debajo {
+                if widget.is::<gtk::Button>() {
+                    return;
+                }
+                debajo = widget.parent();
+            }
+            let (administrador, canal_grabar, canal_escritorio, personalizar) =
+                (administrador.clone(), yo.canal.clone(), yo.canal.clone(), yo.personalizar.clone());
+            let grabar = if grabacion.grabando() { "Parar la grabación" } else { "Grabar la pantalla" };
+            let entradas = vec![
+                Entrada::accion("Administrador de tareas", Some("chip"), move || administrador.mostrar()),
+                Entrada::accion(grabar, Some("videos"), move || canal_grabar.enviar(&Orden::Grabar)).atajo("Win+Alt+R"),
+                Entrada::accion("Mostrar el escritorio", Some("pantalla"), move || {
+                    canal_escritorio.enviar(&Orden::AlternarEscritorio)
+                })
+                .atajo("Win+D"),
+                Entrada::Separador,
+                Entrada::accion("Configuración de la barra de tareas", Some("barra_tareas"), move || {
+                    personalizar.mostrar(Pagina::Barra)
+                }),
+            ];
+            let Some((ancho, alto)) = tamano_pantalla(&raiz) else { return };
+            let techo = alto - raiz.height() as f64 - 6.0;
+            yo.contextual.mostrar(x, techo, Some((ancho, techo)), entradas);
+        });
+        barra.add_controller(derecho);
+    }
+
     fn abrir_menu(&self, boton: &gtk::Widget, estado: &Estado) {
         let mut entradas = Vec::new();
         if let Some(app) = &estado.app {
@@ -549,7 +590,7 @@ impl Tareas {
 }
 
 /// El tamaño (en píxeles lógicos) de la pantalla donde está un widget.
-fn tamano_pantalla(widget: &gtk::Widget) -> Option<(f64, f64)> {
+pub(crate) fn tamano_pantalla(widget: &gtk::Widget) -> Option<(f64, f64)> {
     let pantalla = widget.display();
     let monitor = widget
         .native()

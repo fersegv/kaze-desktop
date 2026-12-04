@@ -397,6 +397,9 @@ pub enum Evento {
     AlternarAvisos,
     /// Windows+P: elegir qué hacer con varias pantallas
     ElegirPantallas,
+    /// Windows+Alt+R: empezar a grabar la pantalla donde está el ratón (se dice
+    /// su nombre), o parar si ya se estaba grabando
+    Grabar { pantalla: String },
     /// Hay (o ya no hay) un juego delante: mientras tanto la shell no gasta en
     /// lo que no se ve. Se repite al conectar.
     Juego { activo: bool },
@@ -430,6 +433,10 @@ pub enum Orden {
     /// Apartar todas las ventanas para ver el escritorio (`ver`), o devolverlas
     /// a donde estaban
     VerEscritorio { ver: bool },
+    /// Como Windows+D: aparta todas las ventanas, o las devuelve si ya lo estaban
+    AlternarEscritorio,
+    /// Empezar o parar de grabar la pantalla (lo mismo que Windows+Alt+R)
+    Grabar,
     /// Cerrar la sesión de Kaze (botón de apagar del menú inicio)
     CerrarSesion,
     /// Poner otro fondo de pantalla (se guarda para la próxima vez)
@@ -543,6 +550,14 @@ mod pruebas {
         let juego = InfoVentana { steam: Some(1030300), ..ventana };
         assert!(a_linea(&juego).contains("\"steam\":1030300"));
         assert_eq!(de_linea::<Evento>("{\"evento\":\"juego\",\"activo\":true}"), Some(Evento::Juego { activo: true }));
+    }
+
+    #[test]
+    fn grabar_y_escritorio() {
+        let evento = Evento::Grabar { pantalla: "HDMI-A-1".into() };
+        assert_eq!(a_linea(&evento), "{\"evento\":\"grabar\",\"pantalla\":\"HDMI-A-1\"}\n");
+        assert_eq!(de_linea::<Orden>("{\"orden\":\"alternar_escritorio\"}"), Some(Orden::AlternarEscritorio));
+        assert_eq!(de_linea::<Orden>("{\"orden\":\"grabar\"}"), Some(Orden::Grabar));
     }
 
     #[test]

@@ -63,6 +63,17 @@ impl Kaze {
         crate::sesion::despertar(self);
     }
 
+    /// Hay que pintar una vez, sin animaciones de por medio (lo pide quien graba
+    /// la pantalla).
+    pub fn pedir_un_fotograma(&mut self) {
+        let hasta = Instant::now() + Duration::from_millis(50);
+        if hasta > self.animar_hasta {
+            self.animar_hasta = hasta;
+        }
+        crate::winit::despertar(self);
+        crate::sesion::despertar(self);
+    }
+
     /// ¿Hay algo que pintar ahora mismo?
     pub fn hay_que_dibujar(&self) -> bool {
         Instant::now() < self.animar_hasta
@@ -106,11 +117,8 @@ impl Kaze {
         let barra = smithay::utils::Size::from((0, alto_barra));
         let actual = ventana.geometry().size;
 
-        let padre = ventana
-            .toplevel()
-            .and_then(|t| t.parent())
-            .and_then(|s| self.ventana_de_superficie(&s))
-            .and_then(|p| self.zona_entera(&p));
+        self.adoptar(ventana);
+        let padre = self.madre_de(ventana).and_then(|p| self.zona_entera(&p));
         let recuerdo = clave_de(ventana).and_then(|clave| self.memoria.de(&clave));
 
         let (zona, libre) = if let Some(padre) = padre {
@@ -263,7 +271,7 @@ impl Kaze {
             // Apertura × efecto de levantar/aterrizar al arrastrar
             let (opacidad_arrastre, escala_arrastre) = self.efecto_arrastre(&ventana);
             let opacidad = estado.opacidad * opacidad_arrastre;
-            let escala_ventana = estado.escala * escala_arrastre;
+            let escala_ventana = estado.escala * escala_arrastre * self.latido_de(&ventana);
 
             // Las ventanas crecen desde su centro (contando su barra de título)
             let local = posicion - zona.loc;
@@ -343,6 +351,8 @@ impl Kaze {
 
     /// Lo que se hace después de pintar: avisar a la shell, ordenar y mandar todo a las apps.
     pub fn despues_de_pintar(&mut self) {
+        self.atender_fotos();
+        self.apuntar_pantalla_del_raton();
         self.actualizar_escalas();
         self.publicar_ipc();
         self.space.refresh();

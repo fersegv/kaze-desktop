@@ -106,6 +106,10 @@ pub struct Kaze {
     /// Para que una app pueda pedir pasar al frente (al abrir un enlace, al
     /// volver a lanzarla estando ya abierta…)
     pub activacion: smithay::wayland::xdg_activation::XdgActivationState,
+    /// Los programas que están viendo la pantalla (grabar, compartir)
+    pub compartir: crate::compartir::Compartir,
+    /// Diálogos: de qué ventana es cada uno y cuáles palpitan
+    pub dialogos: crate::dialogos::Dialogos,
     /// Qué ventanas son juegos y si hay uno delante
     pub juegos: crate::juegos::Juegos,
     /// Modo ventana: dónde estaba el ratón de tu escritorio la última vez (para
@@ -141,7 +145,15 @@ impl Kaze {
             )
         };
         let capas_state = WlrLayerShellState::new::<Self>(&dh);
-        let shm_state = ShmState::new::<Self>(&dh, vec![]);
+        // Además de los formatos de siempre, el que usan las fotos de la pantalla
+        // (grabar y compartir), para que los programas puedan preparar dónde recibirlas
+        let shm_state = ShmState::new::<Self>(
+            &dh,
+            vec![
+                smithay::reexports::wayland_server::protocol::wl_shm::Format::Xbgr8888,
+                smithay::reexports::wayland_server::protocol::wl_shm::Format::Abgr8888,
+            ],
+        );
         let popups = PopupManager::default();
         // Escalado fraccionado (125 %, 150 %…): las apps pintan a la resolución justa.
         // Con KAZE_SIN_FRACCIONAL=1 no se ofrece (por si alguna app se ve mal con él)
@@ -152,6 +164,10 @@ impl Kaze {
             fraccional.then(|| smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(&dh));
         // Movimiento "en crudo" del ratón (lo usan los juegos)
         smithay::wayland::relative_pointer::RelativePointerManagerState::new::<Self>(&dh);
+        // Grabar y compartir la pantalla
+        crate::compartir::iniciar(&dh);
+        // Los diálogos pueden decir que hay que contestarlos antes de seguir
+        smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<Self>(&dh);
         // Y quedarse con el ratón: fijo en el sitio (mover la cámara) o sin
         // dejarlo salir de la ventana
         smithay::wayland::pointer_constraints::PointerConstraintsState::new::<Self>(&dh);
@@ -262,6 +278,8 @@ impl Kaze {
             xwm: None,
             xwayland_shell_state,
             antes_completa: Vec::new(),
+            compartir: Default::default(),
+            dialogos: Default::default(),
             juegos: Default::default(),
             raton_anterior: None,
             memoria: Default::default(),
@@ -295,6 +313,9 @@ impl Kaze {
                         .map(|t| t.trim().to_string())
                         .unwrap_or_default();
                     let _ = datos.programa.set(programa);
+                    let en_caja = std::fs::read_to_string(format!("/proc/{}/cgroup", credenciales.pid))
+                        .is_ok_and(|grupo| crate::compartir::en_caja(&grupo));
+                    let _ = datos.en_caja.set(en_caja);
                 }
             })
             .expect("Failed to init the wayland event source.");
@@ -475,6 +496,8 @@ pub struct ClientState {
     pub compositor_state: CompositorClientState,
     /// El programa que se ha conectado (para el registro)
     pub programa: std::sync::OnceLock<String>,
+    /// ¿Es una app de Flatpak (vive en su caja)?
+    pub en_caja: std::sync::OnceLock<bool>,
 }
 
 impl ClientData for ClientState {

@@ -5,11 +5,13 @@
 //! protocolo "layer-shell", que Kaze Compositor entiende.
 
 mod actualizaciones;
+mod administrador;
 mod apps;
 mod apps_pendientes;
 mod apps_qt;
 mod autoarranque;
 mod avisos;
+mod bandeja;
 mod bienvenida;
 mod bloqueo;
 mod captura;
@@ -19,6 +21,7 @@ mod equipo;
 mod cuenta;
 mod escritorio;
 mod grafica;
+mod grabacion;
 mod iconos_apps;
 mod ipc;
 mod juegos;
@@ -26,7 +29,9 @@ mod menu;
 mod monitores;
 mod permisos;
 mod personalizar;
+mod procesos;
 mod precalentar;
+mod sonido;
 mod tareas;
 mod unidades;
 mod ventanas;
@@ -272,10 +277,18 @@ fn construir_barra(app: &gtk::Application) {
     tareas::clic_en_el_borde(&barra);
     let derecha = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     derecha.set_valign(gtk::Align::Center);
+    // Mientras se graba la pantalla, un punto rojo con el tiempo; y la flechita
+    // de las apps que siguen abiertas sin ventana
+    let grabacion = grabacion::Grabacion::nueva();
+    derecha.append(&grabacion.boton());
+    let bandeja = bandeja::Bandeja::nueva(app, contextual.clone());
+    derecha.append(&bandeja.boton());
     derecha.append(&centro.bandeja());
     // El reloj abre el centro de notificaciones (y dice cuántas hay)
     derecha.append(&avisos.boton_reloj(&reloj()));
     barra.set_end_widget(Some(&derecha));
+
+    tareas.menu_de_barra(&barra, administrador::Administrador::nuevo(app), grabacion.clone());
 
     ventana.set_child(Some(&barra));
     // Alineación y tamaño elegidos en Configuración (y cada vez que cambien)
@@ -324,6 +337,7 @@ fn construir_barra(app: &gtk::Application) {
                 Evento::CerrarMenu => {
                     menu.cerrar();
                     centro.cerrar();
+                    bandeja.cerrar();
                     avisos.cerrar_centro();
                 }
                 Evento::AlternarCentro => {
@@ -342,6 +356,7 @@ fn construir_barra(app: &gtk::Application) {
                 }
                 Evento::Pantalla { info } => personalizar.actualizar(info),
                 Evento::Juego { activo } => juegos::modo(activo),
+                Evento::Grabar { pantalla } => grabacion.alternar(&pantalla),
             }
         }
     });

@@ -140,3 +140,12 @@ window.kaze-selector popover > contents {
   font-size: 12px;
   color: alpha(@kaze_texto, 0.6);
 }
+
+/* "¿Compartir la pantalla?" */
+.compartir-caja {
+  padding: 18px 22px 18px 22px;
+}
+
+.compartir-opcion {
+  padding: 4px 2px;
+}

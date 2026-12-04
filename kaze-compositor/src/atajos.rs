@@ -68,6 +68,8 @@ pub enum Accion {
     ElegirPantallas,
     /// Impr Pant y compañía: captura de pantalla
     Capturar(kaze_ipc::ModoCaptura),
+    /// Windows+Alt+R: grabar la pantalla (o parar)
+    Grabar,
 }
 
 /// Estado de los atajos que Kaze necesita recordar.
@@ -187,6 +189,8 @@ impl Kaze {
             Some(Accion::AlternarAvisos)
         } else if sym == Keysym::p {
             Some(Accion::ElegirPantallas)
+        } else if sym == Keysym::r && mods.alt {
+            Some(Accion::Grabar)
         } else if sym == Keysym::s && mods.shift {
             Some(Accion::Capturar(kaze_ipc::ModoCaptura::Recorte))
         } else if sym == Keysym::d {
@@ -257,6 +261,7 @@ impl Kaze {
             Accion::AlternarAvisos => self.enviar_evento(&kaze_ipc::Evento::AlternarAvisos),
             Accion::ElegirPantallas => self.enviar_evento(&kaze_ipc::Evento::ElegirPantallas),
             Accion::Capturar(modo) => self.capturar(modo),
+            Accion::Grabar => self.grabar(),
         }
     }
 
@@ -271,27 +276,36 @@ impl Kaze {
         if let Some(x11) = ventana.x11_surface() {
             crate::espia::nota(format_args!("Kaze enfoca «{}»", x11.class()));
         }
+        // Sus diálogos van siempre por encima; y si hay uno que contestar antes
+        // de seguir, el teclado es para él
+        let hijas = self.hijas_de(ventana);
+        let destino = self.dialogo_de(ventana).unwrap_or_else(|| ventana.clone());
         self.space.raise_element(ventana, true);
+        for hija in &hijas {
+            self.space.raise_element(hija, hija == &destino);
+        }
         // Con la pantalla bloqueada, el teclado no se mueve de la contraseña
         if self.bloqueo.activo {
             return;
         }
         // En X11, además, al frente también para su servidor X
-        if let (Some(xwm), Some(x11)) = (self.xwm.as_mut(), ventana.x11_surface())
-            && let Err(error) = xwm.raise_window(x11)
-        {
-            eprintln!("Kaze: no se pudo subir la ventana X11: {error}");
+        for subida in std::iter::once(ventana).chain(&hijas) {
+            if let (Some(xwm), Some(x11)) = (self.xwm.as_mut(), subida.x11_surface())
+                && let Err(error) = xwm.raise_window(x11)
+            {
+                eprintln!("Kaze: no se pudo subir la ventana X11: {error}");
+            }
         }
         // Los menús sueltos de X11 siguen por encima
         self.subir_sueltas(true);
-        if let (Some(teclado), Some(foco)) = (self.seat.get_keyboard(), ventana.foco()) {
+        if let (Some(teclado), Some(foco)) = (self.seat.get_keyboard(), destino.foco()) {
             teclado.set_focus(self, Some(foco), SERIAL_COUNTER.next_serial());
         }
         self.space.elements().for_each(|v| v.enviar_pendiente());
     }
 
     /// Win+D: minimiza todo para ver el escritorio; otra vez, lo devuelve.
-    fn mostrar_escritorio(&mut self) {
+    pub fn mostrar_escritorio(&mut self) {
         if !self.devolver_escondidas() {
             self.esconder_todas();
         }

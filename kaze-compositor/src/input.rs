@@ -283,6 +283,10 @@ impl Kaze {
                         } else {
                             self.enfocar(&window);
                             self.cerrar_menus_x11();
+                            // Tiene un diálogo esperando respuesta: palpita
+                            if let Some(dialogo) = self.dialogo_de(&window) {
+                                self.palpitar(&dialogo);
+                            }
                         }
                     } else if let Some(escritorio) = self.escritorio_bajo(pointer.current_location()) {
                         // Clic en el escritorio: él recibe el teclado (Supr, F2, Ctrl+A…)

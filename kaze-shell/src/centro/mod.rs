@@ -235,13 +235,22 @@ impl Centro {
         let entradas = lista();
         let microfono = Deslizador::nuevo("microfono", "Silenciar micrófono", false);
         let sonido = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // El volumen de cada app que está sonando
+        sonido.append(&titulo_seccion("Aplicaciones"));
+        let mezclador = crate::sonido::mezclador();
+        mezclador.add_css_class("centro-mezclador");
+        sonido.append(&mezclador);
         sonido.append(&titulo_seccion("Salida"));
         sonido.append(&salidas);
         sonido.append(&titulo_seccion("Entrada"));
         microfono.fila.add_css_class("centro-microfono");
         sonido.append(&microfono.fila);
         sonido.append(&entradas);
+        let mas_sonido = gtk::Button::with_label("Más opciones de sonido");
+        mas_sonido.add_css_class("boton-secundario");
+        mas_sonido.add_css_class("centro-boton-pie");
         let (pagina_sonido, sonido_volver) = subpagina("Sonido", &[], &aviso(), &sonido);
+        pagina_sonido.append(&mas_sonido);
         paginas.add_named(&pagina_sonido, Some("sonido"));
 
         // ── Página de apagar ──
@@ -322,6 +331,13 @@ impl Centro {
         centro.conectar_wifi(&wifi_actualizar);
         centro.conectar_bluetooth();
         centro.conectar_sonido();
+        mas_sonido.connect_clicked({
+            let yo = centro.clone();
+            move |_| {
+                yo.cerrar();
+                yo.i.personalizar.mostrar(Pagina::Sonido);
+            }
+        });
         centro.conectar_apagar(&opciones);
         for volver in [wifi_volver, bt_volver, sonido_volver, apagar_volver] {
             let yo = centro.clone();

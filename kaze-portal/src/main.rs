@@ -9,12 +9,14 @@
 //!   con el aspecto de Kaze. Solo lo que elijas queda al alcance de la app.
 //! - **Ajustes**: modo claro u oscuro y color de énfasis, para que las apps los sigan.
 //! - **No apagar la pantalla**: cuando una app lo pide (un vídeo, una llamada).
+//! - **Compartir la pantalla**: la pregunta de si se comparte y cuál (`compartir.rs`).
 //!
 //! Lo demás (abrir con…, imprimir…) lo hace el portal de GTK (ver
 //! `sistema/usr/share/xdg-desktop-portal/kaze-portals.conf`). D-Bus arranca este
 //! programa solo cuando una app lo necesita.
 
 mod ajustes;
+mod compartir;
 mod inhibir;
 mod selector;
 
@@ -41,6 +43,10 @@ fn main() -> glib::ExitCode {
     }
     kaze_ui::tema::iniciar(ESTILO);
     kaze_ui::sistema::anadir_iconos_del_sistema();
+    // "¿Compartir la pantalla?": se contesta y se acaba (no es el servicio)
+    if std::env::args().any(|argumento| argumento == "--compartir-pantalla") {
+        return compartir::preguntar();
+    }
     ofrecer();
     // D-Bus nos ha arrancado para atender: seguimos en marcha aunque no haya ventanas
     glib::MainLoop::new(None, false).run();

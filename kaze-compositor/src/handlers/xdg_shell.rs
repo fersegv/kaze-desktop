@@ -353,6 +353,8 @@ fn poner_modo(toplevel: &ToplevelSurface, modo: ModoBarra) {
     }
 }
 
+impl smithay::wayland::shell::xdg::dialog::XdgDialogHandler for Kaze {}
+
 impl XdgDecorationHandler for Kaze {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         // De serie, la barra la pone Kaze

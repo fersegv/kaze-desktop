@@ -1,0 +1,7 @@
+# Compartir la pantalla en Kaze (llamadas, directos, OBS).
+# Antes de compartir, Kaze pregunta: sale una ventana para decir que sí (y elegir
+# cuál, si hay varias pantallas). Sin esa respuesta no se comparte nada.
+[screencast]
+chooser_type=simple
+chooser_cmd=kaze-portal --compartir-pantalla
+max_fps=60

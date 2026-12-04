@@ -77,6 +77,7 @@ pub enum Pagina {
     Pantalla,
     Grafica,
     Juegos,
+    Sonido,
     Raton,
     Barra,
     Ventanas,
@@ -196,6 +197,7 @@ impl Personalizar {
             Pagina::Pantalla => "pantalla",
             Pagina::Grafica => "grafica",
             Pagina::Juegos => "juegos",
+            Pagina::Sonido => "sonido",
             Pagina::Raton => "raton",
             Pagina::Barra => "barra",
             Pagina::Ventanas => "ventanas",
@@ -437,6 +439,7 @@ impl Personalizar {
         pila.add_named(&desplazable(&crate::cuenta::crear(&ventana)), Some("cuenta"));
         pila.add_named(&desplazable(&crate::grafica::pagina()), Some("grafica"));
         pila.add_named(&desplazable(&crate::juegos::pagina()), Some("juegos"));
+        pila.add_named(&desplazable(&crate::sonido::pagina()), Some("sonido"));
         pila.add_named(&desplazable(&crate::actualizaciones::pagina()), Some("actualizaciones"));
 
         // Barra lateral
@@ -450,6 +453,7 @@ impl Personalizar {
             (Pagina::Pantalla, "Pantalla", "pantalla"),
             (Pagina::Grafica, "Gráfica", "chip"),
             (Pagina::Juegos, "Juegos", "mando"),
+            (Pagina::Sonido, "Sonido", "volumen_2"),
             (Pagina::Raton, "Ratón y touchpad", "raton"),
             (Pagina::Barra, "Barra de tareas", "barra_tareas"),
             (Pagina::Ventanas, "Ventanas", "ventana"),
