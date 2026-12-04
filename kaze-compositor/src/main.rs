@@ -130,7 +130,8 @@ fn anunciar_sesion() {
         std::env::set_var("MOZ_ENABLE_WAYLAND", "1");
         std::env::set_var("QT_QPA_PLATFORM", "wayland;xcb");
         std::env::set_var("ELECTRON_OZONE_PLATFORM_HINT", "auto");
-        std::env::set_var("SDL_VIDEODRIVER", "wayland,x11");
+        // A los juegos (SDL) no se les fuerza Wayland: el panel de Steam dentro del
+        // juego (Mayús+Tab) y su grabación solo funcionan si el juego usa X11
         // Las apps de KDE (Okular, Gwenview…) con su aspecto de siempre, y no el de GNOME
         if std::env::var_os("QT_QPA_PLATFORMTHEME").is_none() && hay_tema_kde() {
             std::env::set_var("QT_QPA_PLATFORMTHEME", "kde");
@@ -146,7 +147,6 @@ fn anunciar_sesion() {
         "QT_QPA_PLATFORM",
         "QT_QPA_PLATFORMTHEME",
         "ELECTRON_OZONE_PLATFORM_HINT",
-        "SDL_VIDEODRIVER",
         "XCURSOR_THEME",
         "XCURSOR_SIZE",
         kaze_ipc::VARIABLE_SOCKET,

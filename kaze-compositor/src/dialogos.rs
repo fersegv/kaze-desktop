@@ -35,7 +35,12 @@ pub struct Dialogos {
     /// Diálogos del sistema y la ventana que los pidió
     adoptados: Vec<(Window, Window)>,
     latidos: Vec<(Window, Instant)>,
+    /// Las últimas ventanas que han tenido el teclado (la más reciente, al final)
+    usadas: Vec<Window>,
 }
+
+/// De cuántas ventanas usadas se guarda memoria.
+const USADAS: usize = 4;
 
 /// Cuánto crece una ventana que palpita, según el tiempo que lleva: dos
 /// latidos seguidos, el segundo más suave.
@@ -127,7 +132,11 @@ impl Kaze {
         if !DEL_SISTEMA.contains(&app.as_str()) {
             return;
         }
-        let Some(activa) = self.ventana_activa().filter(|activa| activa != ventana) else { return };
+        // La que se estaba usando: la última que tuvo el teclado sin ser este
+        // diálogo (muchos piden el teclado nada más nacer, antes de colocarse)
+        let Some(activa) = self.dialogos.usadas.iter().rev().find(|usada| *usada != ventana && usada.alive()).cloned() else {
+            return;
+        };
         // Un diálogo del sistema no cuelga de otro: cuelga de la misma ventana
         let madre = self
             .dialogos
@@ -137,6 +146,19 @@ impl Kaze {
             .map(|(_, madre)| madre.clone())
             .unwrap_or(activa);
         self.dialogos.adoptados.push((ventana.clone(), madre));
+    }
+
+    /// El teclado ha pasado a esta ventana: se apunta como la que se está usando.
+    pub fn apuntar_usada(&mut self, foco: &crate::foco::Foco) {
+        let Some(ventana) = self.space.elements().find(|ventana| ventana.foco().as_ref() == Some(foco)).cloned() else {
+            return;
+        };
+        let usadas = &mut self.dialogos.usadas;
+        usadas.retain(|usada| usada != &ventana && usada.alive());
+        usadas.push(ventana);
+        if usadas.len() > USADAS {
+            usadas.remove(0);
+        }
     }
 
     /// Hace palpitar una ventana un momento.

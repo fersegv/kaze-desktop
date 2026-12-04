@@ -103,6 +103,7 @@ impl CompositorHandler for Kaze {
         self.commit_capa(surface);
         // Algo ha cambiado en pantalla: hay que pintar
         self.pedir_fotograma();
+        crate::sesion::imagen_nueva(self, surface);
     }
 }
 

@@ -430,8 +430,38 @@ fn fila_opciones<T: Copy + PartialEq + 'static>(
     tarjeta
 }
 
-/// La página "Juegos" de Configuración.
-pub fn pagina() -> gtk::Box {
+/// Lo que se cuenta de cada pantalla bajo el interruptor de la frecuencia variable.
+pub fn texto_variable(monitores: &[kaze_ipc::InfoMonitor]) -> String {
+    use kaze_ipc::Variable;
+    let encendidas: Vec<(usize, &kaze_ipc::InfoMonitor)> = crate::monitores::numeros(monitores)
+        .into_iter()
+        .zip(monitores)
+        .filter(|(_, monitor)| monitor.encendida)
+        .collect();
+    let una_sola = encendidas.len() == 1;
+    encendidas
+        .iter()
+        .map(|(numero, monitor)| {
+            let estado = match monitor.variable {
+                Variable::Si => "preparada",
+                Variable::No => "no la admite (o no por este cable)",
+                Variable::Rechazada => "la admite, pero la tarjeta gráfica no ha dejado encenderla",
+            };
+            if una_sola {
+                format!("Tu pantalla: {estado}.")
+            } else {
+                format!("Pantalla {numero} · {}: {estado}.", crate::monitores::nombre(monitor))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Pone al día la página con lo que cuenta el compositor de las pantallas.
+pub type AlDia = Rc<dyn Fn(&kaze_ipc::InfoPantalla)>;
+
+/// La página "Juegos" de Configuración y cómo ponerla al día.
+pub fn pagina(canal: crate::ipc::Canal) -> (gtk::Box, AlDia) {
     let pagina = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pagina.add_css_class("ajustes-pagina");
     pagina.append(&titulo("Juegos"));
@@ -593,6 +623,59 @@ pub fn pagina() -> gtk::Box {
     });
     pagina.append(&fila_rendimiento);
 
+    // Lo que hace Kaze con la imagen del juego (lo lleva el compositor)
+    let pintando = Rc::new(Cell::new(false));
+    let (fila_directo, directo) = crate::personalizar::fila_interruptor(
+        "Pintado directo",
+        "Un juego a pantalla completa va directo al monitor, sin que Kaze lo copie: menos retardo y \
+         menos trabajo para la gráfica. Si al jugar ves parpadeos o la pantalla en negro, apágalo.",
+        true,
+    );
+    directo.connect_active_notify({
+        let (canal, pintando) = (canal.clone(), pintando.clone());
+        move |interruptor| {
+            if !pintando.get() {
+                canal.enviar(&kaze_ipc::Orden::PintadoDirecto { activar: interruptor.is_active() });
+            }
+        }
+    });
+    pagina.append(&fila_directo);
+
+    let (fila_variable, variable) = crate::personalizar::fila_interruptor(
+        "Frecuencia variable (FreeSync, G-Sync)",
+        "Mientras hay un juego a pantalla completa, el monitor sigue su ritmo en vez de ir a una \
+         frecuencia fija: sin cortes en la imagen ni tirones cuando bajan los FPS. Si notas que la \
+         pantalla parpadea al jugar, apágalo.",
+        true,
+    );
+    variable.connect_active_notify({
+        let (canal, pintando) = (canal.clone(), pintando.clone());
+        move |interruptor| {
+            if !pintando.get() {
+                canal.enviar(&kaze_ipc::Orden::FrecuenciaVariable { activar: interruptor.is_active() });
+            }
+        }
+    });
+    pagina.append(&fila_variable);
+    let pantallas = nota("");
+    pantallas.set_margin_start(4);
+    pantallas.set_margin_bottom(8);
+    pantallas.set_visible(false);
+    pagina.append(&pantallas);
+
+    let al_dia: AlDia = Rc::new(move |info: &kaze_ipc::InfoPantalla| {
+        pintando.set(true);
+        directo.set_active(info.directo);
+        variable.set_active(info.variable);
+        pintando.set(false);
+        // En la ventana de desarrollo no hay monitores de verdad que llevar
+        fila_directo.set_sensitive(!info.en_ventana);
+        fila_variable.set_sensitive(!info.en_ventana);
+        let texto = texto_variable(&info.monitores);
+        pantallas.set_label(&texto);
+        pantallas.set_visible(!texto.is_empty());
+    });
+
     pagina.append(&aviso);
     let pie = nota(
         "El contador y el límite funcionan en los juegos de Windows (los que Steam abre con Proton) y en \
@@ -601,12 +684,43 @@ pub fn pagina() -> gtk::Box {
     );
     pie.set_margin_top(8);
     pagina.append(&pie);
-    pagina
+    (pagina, al_dia)
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn lo_que_se_cuenta_de_cada_pantalla() {
+        use kaze_ipc::{InfoMonitor, Modo, Variable};
+        let monitor = |nombre: &str, interna, encendida, variable| InfoMonitor {
+            nombre: nombre.into(),
+            interna,
+            encendida,
+            principal: !interna,
+            x: 0,
+            y: 0,
+            ancho: 1920,
+            alto: 1080,
+            actual: Modo { ancho: 1920, alto: 1080 },
+            modos: Vec::new(),
+            frecuencia: 60,
+            frecuencias: Vec::new(),
+            variable,
+        };
+        assert_eq!(texto_variable(&[]), "");
+        assert_eq!(texto_variable(&[monitor("eDP-1", true, true, Variable::Si)]), "Tu pantalla: preparada.");
+        let dos = texto_variable(&[
+            monitor("eDP-1", true, true, Variable::Si),
+            monitor("HDMI-A-1", false, true, Variable::No),
+            monitor("DP-1", false, false, Variable::Si),
+        ]);
+        assert_eq!(
+            dos,
+            "Pantalla 1 · Pantalla del portátil: preparada.\nPantalla 3 · Monitor (HDMI): no la admite (o no por este cable)."
+        );
+    }
 
     #[test]
     fn lo_que_se_le_dice_a_mangohud() {

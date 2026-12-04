@@ -145,6 +145,15 @@ impl Kaze {
         de_windows || (ventana.a_pantalla_completa() && ventana.user_data().get::<PideRaton>().is_some())
     }
 
+    /// El juego que ocupa entera una pantalla (el que tapa hasta la barra de tareas).
+    pub fn juego_completo_en(&mut self, salida: &smithay::output::Output) -> Option<Window> {
+        if self.bloqueo.activo {
+            return None;
+        }
+        let ventana = self.completa_arriba(salida)?;
+        self.es_juego(&ventana).then_some(ventana)
+    }
+
     /// ¿Hay un juego delante ahora mismo? (la ventana que tiene el teclado)
     pub fn juego_delante(&mut self) -> bool {
         if self.bloqueo.activo {

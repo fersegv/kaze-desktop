@@ -72,6 +72,37 @@ impl Kaze {
             }
         }
     }
+
+    /// Dice a las ventanas de una pantalla en qué formato conviene que manden su
+    /// imagen: a la que puede ir directa al monitor (un juego a pantalla
+    /// completa), en uno que el monitor admita; a las demás, en los de siempre.
+    pub fn pedir_formatos(
+        &self,
+        salida: &smithay::output::Output,
+        estados: &smithay::backend::renderer::element::RenderElementStates,
+        normales: &smithay::wayland::dmabuf::DmabufFeedback,
+        directos: &smithay::wayland::dmabuf::DmabufFeedback,
+    ) {
+        use smithay::backend::renderer::element::utils::select_dmabuf_feedback;
+        let completa = self.completa_arriba(salida);
+        for ventana in self.space.elements() {
+            if !self.space.outputs_for_element(ventana).contains(salida) {
+                continue;
+            }
+            let es_la_completa = completa.as_ref() == Some(ventana);
+            ventana.send_dmabuf_feedback(
+                salida,
+                |_, _| Some(salida.clone()),
+                |superficie, _| {
+                    if es_la_completa {
+                        select_dmabuf_feedback(superficie, estados, normales, directos)
+                    } else {
+                        normales
+                    }
+                },
+            );
+        }
+    }
 }
 
 impl DmabufHandler for Kaze {

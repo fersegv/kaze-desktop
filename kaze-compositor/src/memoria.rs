@@ -186,7 +186,8 @@ impl Kaze {
         if dentro.size != contenido.size {
             ventana.pedir_zona(dentro, false);
         }
-        self.space.map_element(ventana.clone(), dentro.loc, false);
+        // Sin subirla: quedaría encima de la que se está usando
+        self.space.relocate_element(ventana, dentro.loc);
         self.pedir_fotograma();
     }
 

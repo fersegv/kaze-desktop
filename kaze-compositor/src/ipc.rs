@@ -176,6 +176,8 @@ impl Kaze {
             Orden::PantallaCompleta { activar } => self.poner_pantalla_completa(activar),
             Orden::CambiarEscala { escala } => self.cambiar_escala(escala),
             Orden::CambiarFrecuencia { hz, pantalla } => self.cambiar_frecuencia(hz, pantalla),
+            Orden::PintadoDirecto { activar } => self.cambiar_directo(activar),
+            Orden::FrecuenciaVariable { activar } => self.cambiar_variable(activar),
             Orden::ModoPantallas { modo } => crate::sesion::cambiar_modo_pantallas(self, modo),
             Orden::ColocarPantallas { posiciones, principal } => {
                 crate::sesion::colocar_pantallas(self, posiciones, principal)

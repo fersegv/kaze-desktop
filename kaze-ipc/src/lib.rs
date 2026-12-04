@@ -256,6 +256,19 @@ pub enum ModoPantallas {
     Solo { pantalla: String },
 }
 
+/// Si una pantalla puede ir al ritmo del juego (frecuencia variable: FreeSync,
+/// G-Sync, VRR).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Variable {
+    /// No sabe, o no por este cable
+    #[default]
+    No,
+    Si,
+    /// Sabe, pero la tarjeta gráfica no ha dejado encenderla
+    Rechazada,
+}
+
 /// Una pantalla conectada al equipo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InfoMonitor {
@@ -278,6 +291,9 @@ pub struct InfoMonitor {
     /// Su frecuencia (Hz) y las que admite con esa resolución, de mayor a menor
     pub frecuencia: i32,
     pub frecuencias: Vec<i32>,
+    /// Si puede ir al ritmo del juego
+    #[serde(default)]
+    pub variable: Variable,
 }
 
 /// Cómo está la pantalla ahora mismo.
@@ -308,10 +324,20 @@ pub struct InfoPantalla {
     /// Qué se hace cuando hay varias
     #[serde(default)]
     pub modo_pantallas: ModoPantallas,
+    /// El juego a pantalla completa va directo al monitor, sin pasar por Kaze
+    #[serde(default = "encendido")]
+    pub directo: bool,
+    /// Con un juego a pantalla completa, el monitor va a su ritmo
+    #[serde(default = "encendido")]
+    pub variable: bool,
 }
 
 fn escala_normal() -> f64 {
     1.0
+}
+
+fn encendido() -> bool {
+    true
 }
 
 /// Escalas que se pueden elegir (como en Windows).
@@ -462,6 +488,10 @@ pub enum Orden {
         #[serde(default)]
         pantalla: Option<String>,
     },
+    /// Que el juego a pantalla completa vaya (o no) directo al monitor
+    PintadoDirecto { activar: bool },
+    /// Que el monitor vaya (o no) al ritmo del juego a pantalla completa
+    FrecuenciaVariable { activar: bool },
     /// Qué hacer con varias pantallas: ampliar, duplicar o usar solo una
     ModoPantallas { modo: ModoPantallas },
     /// Colocar las pantallas en el escritorio (nombre, x, y en píxeles lógicos) y

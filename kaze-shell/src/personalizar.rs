@@ -134,6 +134,8 @@ struct Partes {
     /// Con varias pantallas: el dibujo para colocarlas y elegir qué hacer con ellas
     monitores: crate::monitores::Monitores,
     nota_raton: gtk::Label,
+    /// Pone al día la página de Juegos con lo que cuenta el compositor
+    juegos: crate::juegos::AlDia,
 }
 
 impl Personalizar {
@@ -438,7 +440,8 @@ impl Personalizar {
         pila.add_named(&desplazable(&crate::autoarranque::pagina::crear()), Some("autoarranque"));
         pila.add_named(&desplazable(&crate::cuenta::crear(&ventana)), Some("cuenta"));
         pila.add_named(&desplazable(&crate::grafica::pagina()), Some("grafica"));
-        pila.add_named(&desplazable(&crate::juegos::pagina()), Some("juegos"));
+        let (pagina_juegos, juegos) = crate::juegos::pagina(self.i.canal.clone());
+        pila.add_named(&desplazable(&pagina_juegos), Some("juegos"));
         pila.add_named(&desplazable(&crate::sonido::pagina()), Some("sonido"));
         pila.add_named(&desplazable(&crate::actualizaciones::pagina()), Some("actualizaciones"));
 
@@ -547,6 +550,7 @@ impl Personalizar {
             titulo_frecuencias,
             monitores,
             nota_raton,
+            juegos,
         }
     }
 
@@ -983,6 +987,7 @@ impl Personalizar {
 
         // Varias pantallas: el dibujo, y a partir de aquí todo es de la elegida en él
         partes.monitores.pintar(&info.monitores, &info.modo_pantallas);
+        (partes.juegos)(&info);
         let elegido = partes.monitores.elegida().and_then(|n| info.monitores.iter().find(|m| m.nombre == n).cloned());
         let pantalla = elegido.as_ref().map(|m| m.nombre.clone());
         let (actual, modos, frecuencia, frecuencias) = match &elegido {

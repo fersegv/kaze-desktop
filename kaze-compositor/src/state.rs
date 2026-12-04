@@ -250,7 +250,7 @@ impl Kaze {
             atajos: Default::default(),
             modo_ventana: true,
             fondos: Default::default(),
-            pantalla: Default::default(),
+            pantalla: crate::pantalla::Pantalla::guardada(),
             foco_previo: None,
             tema: crate::fondo::tema_guardado(),
             ipc: Default::default(),

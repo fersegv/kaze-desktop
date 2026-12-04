@@ -34,7 +34,7 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_shm},
         },
     },
-    utils::{Physical, Point, Rectangle, Size, Transform},
+    utils::{Clock, Monotonic, Physical, Point, Rectangle, Size, Transform},
     wayland::{
         Dispatch2, GlobalDispatch2,
         shm::{BufferData, with_buffer_contents_mut},
@@ -407,7 +407,10 @@ impl Kaze {
                 .unwrap_or_else(|| Rectangle::from_size(zona.size));
             pendiente.foto.damage(cambiado.loc.x as u32, cambiado.loc.y as u32, cambiado.size.w as u32, cambiado.size.h as u32);
         }
-        let reloj = self.start_time.elapsed();
+        // La hora, del reloj del sistema que no salta (el mismo que usan los
+        // programas para casar el vídeo con el sonido): con otra, quien graba con
+        // sonido descarta todas las imágenes y el vídeo sale en negro
+        let reloj: Duration = Clock::<Monotonic>::new().now().into();
         let segundos = reloj.as_secs();
         pendiente.foto.ready((segundos >> 32) as u32, segundos as u32, reloj.subsec_nanos());
         Dada::Si

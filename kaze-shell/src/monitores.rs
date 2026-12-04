@@ -462,6 +462,7 @@ mod pruebas {
             modos: Vec::new(),
             frecuencia: 60,
             frecuencias: Vec::new(),
+            variable: kaze_ipc::Variable::No,
         };
         let lista = [monitor("HDMI-A-1", false), monitor("eDP-1", true)];
         assert_eq!(numeros(&lista), vec![2, 1]);

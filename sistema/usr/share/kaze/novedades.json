@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.9.1",
+      "nombre": "Mistral",
+      "titulo": "Grabaciones que se ven y juegos más directos",
+      "fecha": "2026-12-04",
+      "cambios": [
+        "Las grabaciones ya no salen en negro, y las comprime la tarjeta gráfica para no quitarle FPS al juego.",
+        "Configuración → Juegos: el juego a pantalla completa va directo al monitor y, si tu pantalla sabe, a su ritmo (FreeSync, G-Sync). Cada cosa con su interruptor.",
+        "La ventana de «abrir archivo» se queda delante de su app, y Configuración ya no se esconde al cambiar entre ampliar y duplicar pantallas."
+      ]
+    },
+    {
       "version": "0.9.0",
       "nombre": "Mistral",
       "titulo": "Grabar, compartir y tenerlo todo a mano",

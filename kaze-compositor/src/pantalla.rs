@@ -37,6 +37,18 @@ pub struct Pantalla {
     pub completa: bool,
     /// La pantalla principal (su nombre de conexión): la de la barra de tareas
     pub principal: Option<String>,
+    /// El juego a pantalla completa va directo al monitor
+    pub directo: bool,
+    /// Con un juego a pantalla completa, el monitor va a su ritmo
+    pub variable: bool,
+}
+
+impl Pantalla {
+    /// Con lo elegido en Configuración → Juegos.
+    pub fn guardada() -> Self {
+        let ajustes = guardados();
+        Pantalla { directo: ajustes.directo, variable: ajustes.variable, ..Default::default() }
+    }
 }
 
 impl Kaze {
@@ -106,6 +118,8 @@ impl Kaze {
             actual: self.modo_actual().unwrap_or(Modo { ancho: 0, alto: 0 }),
             modos: self.pantalla.modos.clone(),
             fondo: self.fondos.eleccion.clone(),
+            directo: self.pantalla.directo,
+            variable: self.pantalla.variable,
             en_ventana: self.modo_ventana,
             pantalla_completa: self.pantalla.completa,
         }
@@ -203,6 +217,23 @@ impl Kaze {
         }
     }
 
+    /// Que el juego a pantalla completa vaya (o no) directo al monitor.
+    pub fn cambiar_directo(&mut self, activar: bool) {
+        self.pantalla.directo = activar;
+        guardar(AjustesPantalla { directo: activar, ..guardados() });
+        println!("Kaze: pintado directo de los juegos {}", if activar { "encendido" } else { "apagado" });
+        self.pedir_fotograma();
+    }
+
+    /// Que el monitor vaya (o no) al ritmo del juego a pantalla completa.
+    pub fn cambiar_variable(&mut self, activar: bool) {
+        self.pantalla.variable = activar;
+        guardar(AjustesPantalla { variable: activar, ..guardados() });
+        println!("Kaze: frecuencia variable en los juegos {}", if activar { "encendida" } else { "apagada" });
+        crate::sesion::reintentar_variable(self);
+        self.pedir_fotograma();
+    }
+
     pub fn poner_pantalla_completa(&mut self, activar: bool) {
         if let Some(backend) = self.backend.as_ref() {
             backend
@@ -227,6 +258,16 @@ struct AjustesPantalla {
     /// La frecuencia elegida, en Hz (0: la más alta que admita el monitor)
     #[serde(default)]
     hz: i32,
+    /// El juego a pantalla completa va directo al monitor
+    #[serde(default = "encendido")]
+    directo: bool,
+    /// Con un juego a pantalla completa, el monitor va a su ritmo
+    #[serde(default = "encendido")]
+    variable: bool,
+}
+
+fn encendido() -> bool {
+    true
 }
 
 /// Lo guardado en `~/.config/kaze/pantalla.json` (100 % y la frecuencia más alta, si no hay).
@@ -234,8 +275,8 @@ fn guardados() -> AjustesPantalla {
     crate::fondo::carpeta_config()
         .and_then(|c| std::fs::read_to_string(c.join("pantalla.json")).ok())
         .and_then(|texto| serde_json::from_str::<AjustesPantalla>(&texto).ok())
-        .map(|a| AjustesPantalla { escala: limpiar_escala(a.escala), hz: a.hz.clamp(0, 1000) })
-        .unwrap_or(AjustesPantalla { escala: 1.0, hz: 0 })
+        .map(|a| AjustesPantalla { escala: limpiar_escala(a.escala), hz: a.hz.clamp(0, 1000), ..a })
+        .unwrap_or(AjustesPantalla { escala: 1.0, hz: 0, directo: true, variable: true })
 }
 
 pub fn escala_guardada() -> f64 {

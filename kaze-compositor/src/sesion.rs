@@ -16,26 +16,30 @@ use std::time::{Duration, Instant};
 /// Si un monitor tarda más que esto en avisar de un fotograma, ya no va a avisar.
 const FOTOGRAMA_PERDIDO: Duration = Duration::from_millis(1500);
 
-use kaze_ipc::{Entrada, InfoMonitor, Modo, ModoPantallas};
+use kaze_ipc::{Entrada, InfoMonitor, Modo, ModoPantallas, Variable};
 use smithay::{
     backend::{
         allocator::{
             Fourcc,
+            format::FormatSet,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
-            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType,
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmNode, NodeType, VrrSupport,
             compositor::{FrameFlags, PrimaryPlaneElement},
             exporter::gbm::GbmFramebufferExporter,
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
         },
-        egl::{EGLContext, EGLDisplay},
+        egl::{EGLContext, EGLDevice, EGLDisplay},
 
         input::{InputEvent, Switch, SwitchState, SwitchToggleEvent},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
-            ImportMemWl,
-            element::{Id, Kind, solid::SolidColorRenderElement},
+            ImportDma, ImportMemWl,
+            element::{
+                Id, Kind, RenderElementPresentationState, RenderElementStates, RenderingReason,
+                solid::SolidColorRenderElement,
+            },
             gles::GlesRenderer,
             utils::CommitCounter,
         },
@@ -52,9 +56,11 @@ use smithay::{
         drm::control::{Mode as ModoDrm, ModeFlags, ModeTypeFlags, connector, crtc},
         input::{AccelProfile, DeviceCapability, Libinput},
         rustix::fs::OFlags,
-        wayland_server::backend::GlobalId,
+        wayland_protocols::wp::linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
+        wayland_server::{backend::GlobalId, protocol::wl_surface::WlSurface},
     },
     utils::{DeviceFd, Logical, Point, Rectangle, Size},
+    wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder},
 };
 use smithay_drm_extras::drm_scanner::{DrmScanEvent, DrmScanner};
 
@@ -62,6 +68,7 @@ use crate::{
     Kaze,
     disposicion::{self, Conectada, Disposicion},
     render::{KAZE_FONDO, KazeElemento},
+    ventana::Ventana,
 };
 
 type Gestor = DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
@@ -94,6 +101,22 @@ struct Pantalla {
     /// Modo seguro: una capa invisible que "cambia" en cada fotograma, para que
     /// se vuelva a pintar la pantalla entera (sin restos de fotogramas viejos)
     repintar: (Id, CommitCounter),
+    /// Si este monitor puede ir al ritmo del juego (frecuencia variable)
+    variable: Variable,
+    /// El juego a pantalla completa al que sigue ahora mismo el monitor
+    a_su_ritmo: Option<WlSurface>,
+    /// Lo programado es solo volver a mirar dentro de un fotograma (no había nada nuevo)
+    de_guardia: bool,
+    /// Cuándo se avisó por última vez a las apps de que ya pueden pintar
+    avisado: Instant,
+    /// Lo último que se contó de si la imagen va directa al monitor, y cuándo
+    directo: (bool, Instant),
+    /// Desde cuándo hay un juego a pantalla completa que no consigue ir directo
+    /// (y si ya se ha contado por qué)
+    sin_directo: Option<(Instant, bool)>,
+    /// Los formatos de imagen que se piden a las apps: los de siempre y los que
+    /// además pueden ir directos al monitor
+    formatos: Option<(DmabufFeedback, DmabufFeedback)>,
 }
 
 pub struct Sesion {
@@ -552,7 +575,8 @@ fn mudar_ventanas(kaze: &mut Kaze, antes: &[(String, Rectangle<i32, Logical>)]) 
         let Some(donde) = kaze.space.element_location(&ventana) else { continue };
         let nueva = mudar(Rectangle::new(donde, ventana.geometry().size));
         if nueva != donde {
-            kaze.space.map_element(ventana, nueva, false);
+            // Cada una en su orden: la que se estaba usando sigue encima
+            kaze.space.relocate_element(&ventana, nueva);
         }
     }
     for (_, zona) in kaze.atajos.antes.iter_mut().chain(kaze.antes_completa.iter_mut()) {
@@ -603,12 +627,15 @@ fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
         }
     };
     let global = salida.create_global::<Kaze>(&kaze.display_handle);
+    let variable = variable_de(&drm, &conector);
     println!(
-        "🖥  Monitor {nombre}: {}×{} a {} Hz",
+        "🖥  Monitor {nombre}: {}×{} a {} Hz{}",
         modo.size().0,
         modo.size().1,
-        modo.vrefresh()
+        modo.vrefresh(),
+        if variable == Variable::Si { " · admite frecuencia variable" } else { "" }
     );
+    let formatos = if s.seguro { None } else { formatos_de(&drm, &s.renderer) };
     s.pantallas.push(Pantalla {
         crtc,
         conector,
@@ -620,8 +647,138 @@ fn conectar(kaze: &mut Kaze, conector: connector::Info, crtc: crtc::Handle) {
         programado: None,
         coste: COSTE_INICIAL,
         repintar: (Id::new(), CommitCounter::default()),
+        variable,
+        a_su_ritmo: None,
+        de_guardia: false,
+        avisado: Instant::now(),
+        directo: (false, Instant::now()),
+        sin_directo: None,
+        formatos,
     });
     kaze.space.map_output(&salida, (0, 0));
+}
+
+/// ¿Puede este monitor ir al ritmo del juego? Lo dice la tarjeta gráfica (depende
+/// del monitor y también del cable).
+fn variable_de(drm: &SalidaDrm, conector: &connector::Info) -> Variable {
+    match drm.with_compositor(|c| c.vrr_supported(conector.handle())) {
+        Ok(VrrSupport::Supported | VrrSupport::RequiresModeset) => Variable::Si,
+        _ => Variable::No,
+    }
+}
+
+/// Los formatos de imagen que se piden a las apps en este monitor: los que Kaze
+/// sabe pintar y, por delante, los que además el monitor puede enseñar tal cual
+/// (así un juego a pantalla completa va directo, sin que Kaze lo copie).
+fn formatos_de(drm: &SalidaDrm, renderer: &GlesRenderer) -> Option<(DmabufFeedback, DmabufFeedback)> {
+    let nodo = EGLDevice::device_for_display(renderer.egl_context().display()).ok()?.try_get_render_node().ok()??;
+    let de_pintar = renderer.dmabuf_formats();
+    let (del_monitor, tarjeta) = drm.with_compositor(|c| {
+        let superficie = c.surface();
+        let todos: FormatSet = superficie
+            .plane_info()
+            .formats
+            .iter()
+            .copied()
+            .chain(superficie.planes().overlay.iter().flat_map(|plano| plano.formats.iter().copied()))
+            .collect();
+        // Solo los que Kaze también sabe pintar: si no puede ir directo, se pinta como siempre
+        let comunes: FormatSet = todos.intersection(&de_pintar).copied().collect();
+        (comunes, superficie.device_fd().dev_id())
+    });
+    let base = DmabufFeedbackBuilder::new(nodo.dev_id(), de_pintar);
+    let normales = base.clone().build().ok()?;
+    let directos = base.add_preference_tranche(tarjeta.ok()?, TrancheFlags::Scanout, del_monitor, 4u32..=6).build().ok()?;
+    Some((normales, directos))
+}
+
+/// Hace que un monitor siga el ritmo de un juego (frecuencia variable) o, sin
+/// juego, que vuelva a su frecuencia fija.
+fn cambiar_ritmo(pantalla: &mut Pantalla, juego: Option<WlSurface>) {
+    let nombre = pantalla.salida.name();
+    let activar = juego.is_some();
+    let resultado = pantalla.drm.with_compositor(|c| {
+        // Con otro cambio a medias (de resolución, por ejemplo) se deja para el siguiente fotograma
+        if c.surface().commit_pending() {
+            return Ok(None);
+        }
+        c.use_vrr(activar).map_err(|error| format!("{error:?}"))?;
+        // Si para cambiar hay que apagar la imagen un momento, mejor no: la
+        // pantalla se quedaría en negro cada vez que se entra y se sale del juego
+        if activar && c.surface().commit_pending() {
+            let _ = c.use_vrr(false);
+            return Ok(Some(false));
+        }
+        Ok::<_, String>(Some(true))
+    });
+    match resultado {
+        Ok(None) => {}
+        Ok(Some(true)) => {
+            pantalla.a_su_ritmo = juego;
+            if activar {
+                println!("Kaze: {nombre}: el monitor va al ritmo del juego (frecuencia variable)");
+            } else {
+                println!("Kaze: {nombre}: el monitor vuelve a su frecuencia fija");
+            }
+        }
+        Ok(Some(false)) => {
+            pantalla.variable = Variable::Rechazada;
+            println!("Kaze: {nombre}: la frecuencia variable solo se enciende apagando la imagen un momento; no se usa");
+        }
+        Err(error) => {
+            pantalla.a_su_ritmo = None;
+            if activar {
+                pantalla.variable = Variable::Rechazada;
+            }
+            eprintln!("Kaze: {nombre}: la tarjeta gráfica no deja cambiar la frecuencia variable: {error}");
+        }
+    }
+}
+
+/// Se ha vuelto a encender la frecuencia variable en Configuración: los monitores
+/// que la rechazaron tienen otra oportunidad.
+pub fn reintentar_variable(kaze: &mut Kaze) {
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    for pantalla in &mut s.pantallas {
+        pantalla.variable = variable_de(&pantalla.drm, &pantalla.conector);
+    }
+}
+
+/// El juego al que sigue un monitor ha mandado una imagen nueva: no se espera al
+/// siguiente fotograma, el monitor la enseña en cuanto llega.
+pub fn imagen_nueva(kaze: &mut Kaze, superficie: &WlSurface) {
+    let manejador = kaze.handle.clone();
+    let Some(s) = kaze.sesion.as_mut() else { return };
+    for pantalla in &mut s.pantallas {
+        if pantalla.en_vuelo || !pantalla.de_guardia || pantalla.a_su_ritmo.as_ref() != Some(superficie) {
+            continue;
+        }
+        if let Some(token) = pantalla.programado.take() {
+            manejador.remove(token);
+        }
+        pantalla.de_guardia = false;
+        let crtc = pantalla.crtc;
+        pantalla.programado = manejador
+            .insert_source(Timer::immediate(), move |_, _, kaze| {
+                pintar(kaze, crtc);
+                TimeoutAction::Drop
+            })
+            .ok();
+    }
+}
+
+/// Por qué el juego a pantalla completa no está yendo directo al monitor.
+fn motivo_sin_directo(estados: &RenderElementStates, juego: &WlSurface) -> &'static str {
+    match estados.element_render_state(Id::from_wayland_resource(juego)).map(|estado| estado.presentation_state) {
+        Some(RenderElementPresentationState::Rendering { reason: Some(RenderingReason::FormatUnsupported) }) => {
+            "su imagen tiene un formato que el monitor no admite"
+        }
+        Some(RenderElementPresentationState::Rendering { reason: Some(RenderingReason::ScanoutFailed) }) => {
+            "la tarjeta gráfica no ha aceptado su imagen"
+        }
+        Some(RenderElementPresentationState::Skipped) | None => "no se está viendo",
+        _ => "hay algo dibujado encima o no ocupa toda la pantalla",
+    }
 }
 
 /// Un monitor desenchufado.
@@ -759,6 +916,7 @@ pub fn monitores(kaze: &Kaze) -> (Vec<InfoMonitor>, ModoPantallas) {
                 modos: modos_de(conector),
                 frecuencia: modo.2,
                 frecuencias: frecuencias_de(conector, (modo.0, modo.1)),
+                variable: encendida.map(|p| p.variable).unwrap_or_default(),
                 nombre,
             }
         })
@@ -946,6 +1104,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
         return;
     };
     s.pantallas[indice].programado = None;
+    s.pantallas[indice].de_guardia = false;
     if !s.activa || s.apagadas || s.pantallas[indice].en_vuelo || !kaze.hay_que_dibujar() {
         kaze.sesion = Some(s);
         return;
@@ -955,7 +1114,13 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     kaze.preparar_fotograma();
     let salida = s.pantallas[indice].salida.clone();
     let mut elementos = kaze.elementos_salida(&mut s.renderer, &salida);
+    let juego = if s.seguro { None } else { kaze.juego_completo_en(&salida).and_then(|juego| juego.superficie()) };
     let pantalla = &mut s.pantallas[indice];
+    // Con un juego a pantalla completa, el monitor va a su ritmo (si sabe y se quiere)
+    let a_su_ritmo = juego.clone().filter(|_| kaze.pantalla.variable && pantalla.variable == Variable::Si);
+    if a_su_ritmo != pantalla.a_su_ritmo {
+        cambiar_ritmo(pantalla, a_su_ritmo);
+    }
     if s.seguro && let Some(modo) = salida.current_mode() {
         // Justo debajo del puntero: una capa transparente del tamaño de la pantalla
         // que cuenta como "cambiada" en cada fotograma, así se repinta todo entero
@@ -978,10 +1143,14 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
         // Todo en una sola imagen, menos el puntero: va en su propia capa del monitor,
         // así en una máquina virtual lo pinta tu ordenador (uno solo y sin retraso)
         FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
-    } else {
+    } else if kaze.pantalla.directo {
         FrameFlags::DEFAULT
+    } else {
+        // Apagado en Configuración → Juegos: todo pasa por Kaze, menos el puntero
+        FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
     };
     let mut esperar_gpu = false;
+    let mut estados = None;
     let hay_cambios = match pantalla
         .drm
         .render_frame(&mut s.renderer, &elementos, KAZE_FONDO, opciones)
@@ -998,7 +1167,34 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
                 }
                 esperar_gpu = true;
             }
-            !resultado.is_empty
+            // ¿Va lo de pantalla completa directo al monitor? Se cuenta cuando cambia
+            let directo = matches!(resultado.primary_element, PrimaryPlaneElement::Element(_));
+            if directo != pantalla.directo.0 && pantalla.directo.1.elapsed() > Duration::from_secs(1) {
+                pantalla.directo = (directo, Instant::now());
+                if directo {
+                    println!("Kaze: {}: lo que está a pantalla completa va directo al monitor", salida.name());
+                } else {
+                    println!("Kaze: {}: la imagen vuelve a pasar por Kaze", salida.name());
+                }
+            }
+            // Un juego que lleva un rato sin poder ir directo: se cuenta por qué (una vez)
+            match &juego {
+                Some(juego) if !directo && kaze.pantalla.directo => {
+                    let (desde, contado) = pantalla.sin_directo.get_or_insert((Instant::now(), false));
+                    if !*contado && desde.elapsed() > Duration::from_secs(5) {
+                        *contado = true;
+                        println!(
+                            "Kaze: {}: el juego no va directo al monitor: {}",
+                            salida.name(),
+                            motivo_sin_directo(&resultado.states, juego)
+                        );
+                    }
+                }
+                _ => pantalla.sin_directo = None,
+            }
+            let hay_cambios = !resultado.is_empty;
+            estados = Some(resultado.states);
+            hay_cambios
         }
         Err(error) => {
             // Suele pasar al volver de otra terminal: la tarjeta quedó como la dejó otro programa
@@ -1023,6 +1219,9 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     // Sube enseguida si un fotograma cuesta más y baja poco a poco
     pantalla.coste = empieza.elapsed().max(pantalla.coste.mul_f64(0.9));
     let enviado = pantalla.en_vuelo;
+    let al_ritmo = pantalla.a_su_ritmo.is_some();
+    let avisado = pantalla.avisado;
+    let formatos = pantalla.formatos.clone().filter(|_| kaze.pantalla.directo);
     if reiniciar && let Err(error) = s.gestor.device_mut().reset_state() {
         eprintln!("Kaze: no se pudo reiniciar la tarjeta gráfica: {error:?}");
     }
@@ -1031,14 +1230,27 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     if enviado {
         // Las apps ya pueden preparar su siguiente fotograma mientras el monitor muestra este
         kaze.enviar_fotogramas(&salida);
+        if let (Some(estados), Some((normales, directos))) = (&estados, &formatos) {
+            kaze.pedir_formatos(&salida, estados, normales, directos);
+        }
+        if let Some(p) = kaze.sesion.as_mut().and_then(|s| s.pantallas.iter_mut().find(|p| p.crtc == crtc)) {
+            p.avisado = Instant::now();
+        }
     } else {
-        // Nada nuevo: dentro de un fotograma avisamos a las apps y volvemos a mirar
-        let duracion = duracion_fotograma(&salida);
+        // Nada nuevo: dentro de un fotograma avisamos a las apps y volvemos a mirar.
+        // Al ritmo de un juego se puede haber pintado antes de tiempo (al llegar su
+        // imagen): el aviso sigue tocando un fotograma después del anterior
+        let mut duracion = duracion_fotograma(&salida);
+        if al_ritmo {
+            duracion = duracion.saturating_sub(avisado.elapsed());
+        }
         let token = kaze
             .handle
             .insert_source(Timer::from_duration(duracion), move |_, _, kaze| {
                 if let Some(p) = kaze.sesion.as_mut().and_then(|s| s.pantallas.iter_mut().find(|p| p.crtc == crtc)) {
                     p.programado = None;
+                    p.de_guardia = false;
+                    p.avisado = Instant::now();
                 }
                 kaze.enviar_fotogramas(&salida);
                 if kaze.hay_que_dibujar() {
@@ -1050,6 +1262,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
             .ok();
         if let Some(p) = kaze.sesion.as_mut().and_then(|s| s.pantallas.iter_mut().find(|p| p.crtc == crtc)) {
             p.programado = token;
+            p.de_guardia = true;
         }
     }
     kaze.despues_de_pintar();
@@ -1071,7 +1284,11 @@ fn vblank(kaze: &mut Kaze, crtc: crtc::Handle) {
         // dejando sitio a lo que cuesta pintar: en un monitor de 240 Hz un
         // fotograma dura 4 ms, y llegar tarde es enseñarlo un fotograma después.
         let fotograma = duracion_fotograma(&pantalla.salida);
-        let espera = fotograma.saturating_sub(pantalla.coste.mul_f64(1.5) + MARGEN).min(fotograma.mul_f64(0.6));
+        let mut espera = fotograma.saturating_sub(pantalla.coste.mul_f64(1.5) + MARGEN).min(fotograma.mul_f64(0.6));
+        if pantalla.a_su_ritmo.is_some() {
+            // Al ritmo del juego no hay compás que esperar: lo que haya, sale ya
+            espera = Duration::ZERO;
+        }
         pantalla.programado = manejador
             .insert_source(Timer::from_duration(espera), move |_, _, kaze| {
                 pintar(kaze, crtc);

@@ -488,7 +488,7 @@ impl Kaze {
             let destino = self.zona_contenido(&ventana, zona);
             if destino != puesta {
                 ventana.pedir_encaje(destino, colocacion);
-                self.space.map_element(ventana, destino.loc, false);
+                self.space.relocate_element(&ventana, destino.loc);
                 self.atajos.encajes[i].2 = destino;
                 self.pedir_fotograma();
             }

@@ -42,6 +42,9 @@ impl SeatHandler for Kaze {
         let dh = &self.display_handle;
         let client = focused.and_then(|f| f.superficie()).and_then(|s| dh.get_client(s.id()).ok());
         set_data_device_focus(dh, seat, client);
+        if let Some(foco) = focused {
+            self.apuntar_usada(foco);
+        }
         // El ratón solo se lo queda la app que se está usando: al cambiar de
         // ventana (Alt+Tab, el menú inicio…) queda libre, y al volver, suyo otra vez
         let sigue = seat
