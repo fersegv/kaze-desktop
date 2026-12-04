@@ -37,7 +37,7 @@ use smithay::{
         renderer::{
             ImportDma, ImportMemWl,
             element::{
-                Id, Kind, RenderElementPresentationState, RenderElementStates, RenderingReason,
+                Element, Id, Kind, RenderElementPresentationState, RenderElementStates, RenderingReason,
                 solid::SolidColorRenderElement,
             },
             gles::GlesRenderer,
@@ -768,18 +768,59 @@ pub fn imagen_nueva(kaze: &mut Kaze, superficie: &WlSurface) {
 }
 
 /// Por qué el juego a pantalla completa no está yendo directo al monitor.
-fn motivo_sin_directo(estados: &RenderElementStates, juego: &WlSurface) -> &'static str {
-    match estados.element_render_state(Id::from_wayland_resource(juego)).map(|estado| estado.presentation_state) {
+fn motivo_sin_directo(
+    elementos: &[KazeElemento],
+    estados: &RenderElementStates,
+    juego: &WlSurface,
+    salida: &Output,
+) -> String {
+    let estado = |elemento: &KazeElemento| {
+        estados.element_render_state(elemento.id().clone()).map(|estado| estado.presentation_state)
+    };
+    let se_pinta =
+        |elemento: &KazeElemento| matches!(estado(elemento), Some(RenderElementPresentationState::Rendering { .. }));
+    let suyo = Id::from_wayland_resource(juego);
+    let Some(posicion) = elementos.iter().position(|elemento| elemento.id() == &suyo) else {
+        return "no se está viendo".into();
+    };
+    // Lo que Kaze tiene que pintar por encima obliga a juntarlo todo en una imagen
+    let mut encima: Vec<String> =
+        elementos[..posicion].iter().filter(|elemento| se_pinta(elemento)).map(|e| nombre_de_elemento(e, salida)).collect();
+    encima.dedup();
+    if !encima.is_empty() {
+        return format!("tiene encima {}", encima.join(", "));
+    }
+    if elementos[posicion + 1..].iter().any(se_pinta) {
+        return "no tapa la pantalla entera (se ve lo que hay detrás)".into();
+    }
+    match estado(&elementos[posicion]) {
         Some(RenderElementPresentationState::Rendering { reason: Some(RenderingReason::FormatUnsupported) }) => {
-            "su imagen tiene un formato que el monitor no admite"
+            "su imagen tiene un formato que el monitor no admite".into()
         }
         Some(RenderElementPresentationState::Rendering { reason: Some(RenderingReason::ScanoutFailed) }) => {
-            "la tarjeta gráfica no ha aceptado su imagen"
+            "la tarjeta gráfica no ha aceptado su imagen tal cual".into()
         }
-        Some(RenderElementPresentationState::Skipped) | None => "no se está viendo",
-        _ => "hay algo dibujado encima o no ocupa toda la pantalla",
+        Some(RenderElementPresentationState::Skipped) | None => "no se está viendo".into(),
+        _ => "su imagen no es del tamaño o la forma de la pantalla".into(),
     }
 }
+
+/// Cómo se llama, para contarlo, algo que Kaze pinta encima de un juego.
+fn nombre_de_elemento(elemento: &KazeElemento, salida: &Output) -> String {
+    match elemento {
+        KazeElemento::Cursor(_) => "el puntero".into(),
+        KazeElemento::Ventana(_) => "otra ventana".into(),
+        KazeElemento::Capa(_) => smithay::desktop::layer_map_for_output(salida)
+            .layers()
+            .find(|capa| &Id::from_wayland_resource(capa.wl_surface()) == elemento.id())
+            .map(|capa| format!("«{}»", capa.namespace()))
+            .unwrap_or_else(|| "un menú".into()),
+        _ => "un efecto de Kaze".into(),
+    }
+}
+
+/// Lo que se espera entre avisar de que una pantalla ya no está y quitarla del todo.
+const DESPEDIDA: Duration = Duration::from_secs(10);
 
 /// Un monitor desenchufado.
 fn desconectar(kaze: &mut Kaze, crtc: crtc::Handle) {
@@ -790,7 +831,13 @@ fn desconectar(kaze: &mut Kaze, crtc: crtc::Handle) {
         kaze.handle.remove(token);
     }
     if let Some(global) = pantalla.global.take() {
-        kaze.display_handle.remove_global::<Kaze>(global);
+        // Primero se avisa de que ya no está y solo al rato se quita del todo: una app
+        // que estuviera enganchándose justo ahora se cerraría de golpe
+        kaze.display_handle.disable_global::<Kaze>(global.clone());
+        let _ = kaze.handle.insert_source(Timer::from_duration(DESPEDIDA), move |_, _, kaze| {
+            kaze.display_handle.remove_global::<Kaze>(global.clone());
+            TimeoutAction::Drop
+        });
     }
     kaze.space.unmap_output(&pantalla.salida);
     println!("🖥  Monitor desconectado: {}", pantalla.salida.name());
@@ -1115,6 +1162,24 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     let salida = s.pantallas[indice].salida.clone();
     let mut elementos = kaze.elementos_salida(&mut s.renderer, &salida);
     let juego = if s.seguro { None } else { kaze.juego_completo_en(&salida).and_then(|juego| juego.superficie()) };
+    // Un juego que tapa la pantalla entera: lo de debajo no se ve y sobra (con el
+    // fondo o las ventanas de detrás en la lista, nunca iría directo al monitor)
+    let mut fondo = KAZE_FONDO;
+    if kaze.pantalla.directo
+        && let Some(juego) = &juego
+        && let Some(modo) = salida.current_mode()
+    {
+        let suyo = Id::from_wayland_resource(juego);
+        let escala = smithay::utils::Scale::from(salida.current_scale().fractional_scale());
+        let entera = smithay::utils::Rectangle::from_size(modo.size);
+        let tapa = elementos.iter().position(|elemento| {
+            elemento.id() == &suyo && elemento.alpha() >= 1.0 && elemento.geometry(escala).contains_rect(entera)
+        });
+        if let Some(posicion) = tapa {
+            elementos.truncate(posicion + 1);
+            fondo = [0.0, 0.0, 0.0, 1.0];
+        }
+    }
     let pantalla = &mut s.pantallas[indice];
     // Con un juego a pantalla completa, el monitor va a su ritmo (si sabe y se quiere)
     let a_su_ritmo = juego.clone().filter(|_| kaze.pantalla.variable && pantalla.variable == Variable::Si);
@@ -1143,6 +1208,10 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
         // Todo en una sola imagen, menos el puntero: va en su propia capa del monitor,
         // así en una máquina virtual lo pinta tu ordenador (uno solo y sin retraso)
         FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
+    } else if kaze.pantalla.directo && juego.is_some() {
+        // La imagen del juego puede ir directa aunque no tenga el mismo formato que
+        // la que pinta Kaze (casi nunca lo tiene)
+        FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY
     } else if kaze.pantalla.directo {
         FrameFlags::DEFAULT
     } else {
@@ -1153,7 +1222,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     let mut estados = None;
     let hay_cambios = match pantalla
         .drm
-        .render_frame(&mut s.renderer, &elementos, KAZE_FONDO, opciones)
+        .render_frame(&mut s.renderer, &elementos, fondo, opciones)
     {
         Ok(resultado) => {
             // Antes de mandar la imagen al monitor, hay que esperar a que la GPU (o el
@@ -1186,7 +1255,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
                         println!(
                             "Kaze: {}: el juego no va directo al monitor: {}",
                             salida.name(),
-                            motivo_sin_directo(&resultado.states, juego)
+                            motivo_sin_directo(&elementos, &resultado.states, juego, &salida)
                         );
                     }
                 }

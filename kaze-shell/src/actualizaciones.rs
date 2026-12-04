@@ -18,8 +18,8 @@ const CARPETA: &str = "/run/kaze-actualizar";
 const NOVEDADES: &str = "/usr/share/kaze/novedades.json";
 const NOVEDADES_PUBLICADAS: &str =
     "https://raw.githubusercontent.com/fersegv/kaze-desktop/main/sistema/usr/share/kaze/novedades.json";
-/// Cuántas versiones se enseñan en la lista.
-const A_LA_VISTA: usize = 6;
+/// Desde qué versión se enseñan enteras en la lista: las de antes van plegadas.
+const DESDE: [u32; 3] = [0, 8, 0];
 
 /// Una versión de Kaze OS (la puesta, la descargada, la anterior…).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -145,6 +145,16 @@ pub fn leer_lanzamientos(json: &str) -> Vec<Lanzamiento> {
 /// "0.6.1" → [0, 6, 1], para saber cuál es más nueva.
 pub fn numeros(version: &str) -> Vec<u32> {
     version.split('.').map(|parte| parte.trim().parse().ok()).collect::<Option<Vec<u32>>>().unwrap_or_default()
+}
+
+/// Cuántas versiones de la lista (de la más nueva a la más vieja) se enseñan
+/// enteras: desde la 0.8.0 y, si la que tienes es más vieja, hasta la tuya.
+pub fn a_la_vista(lista: &[Lanzamiento], mia: Option<&str>) -> usize {
+    let limite = match mia.map(numeros).filter(|mia| !mia.is_empty()) {
+        Some(mia) => mia.min(DESDE.to_vec()),
+        None => DESDE.to_vec(),
+    };
+    lista.iter().take_while(|lanzamiento| numeros(&lanzamiento.version) >= limite).count().max(1).min(lista.len())
 }
 
 /// "0.6.0 «Tramontana»"
@@ -330,15 +340,17 @@ pub fn pagina() -> gtk::Box {
     // Lo último que se ha pedido desde aquí (para enseñar "un momento…" hasta que conteste)
     let pedido: std::rc::Rc<std::cell::Cell<Option<Pedido>>> = Default::default();
     let confirmar_volver = std::rc::Rc::new(std::cell::Cell::new(false));
+    let anteriores_abiertas = std::rc::Rc::new(std::cell::Cell::new(false));
     let pintado: std::rc::Rc<std::cell::RefCell<String>> = Default::default();
     let repintar: Repintar = Default::default();
 
     let pintar: std::rc::Rc<dyn Fn()> = {
-        let (contenido, novedades, pedido, confirmar_volver, pintado, repintar) = (
+        let (contenido, novedades, pedido, confirmar_volver, anteriores_abiertas, pintado, repintar) = (
             contenido.clone(),
             novedades.clone(),
             pedido.clone(),
             confirmar_volver.clone(),
+            anteriores_abiertas.clone(),
             pintado.clone(),
             repintar.clone(),
         );
@@ -486,7 +498,7 @@ pub fn pagina() -> gtk::Box {
             let lista: &[Lanzamiento] = if publicados.is_empty() { &puestos } else { &publicados };
             if !lista.is_empty() {
                 contenido.append(&subtitulo("Novedades de cada versión"));
-                for lanzamiento in lista.iter().take(A_LA_VISTA) {
+                let tarjeta_de = |lanzamiento: &Lanzamiento| {
                     let caja = gtk::Box::new(gtk::Orientation::Vertical, 6);
                     caja.add_css_class("ajustes-tarjeta");
                     let cabecera = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -520,7 +532,25 @@ pub fn pagina() -> gtk::Box {
                         linea.add_css_class("actualizar-cambio");
                         caja.append(&linea);
                     }
-                    contenido.append(&caja);
+                    caja
+                };
+                let (recientes, anteriores) = lista.split_at(a_la_vista(lista, mia.map(|mia| mia.version.as_str())));
+                for lanzamiento in recientes {
+                    contenido.append(&tarjeta_de(lanzamiento));
+                }
+                // Las de antes, plegadas: están, pero no alargan la página
+                if !anteriores.is_empty() {
+                    let desplegable = gtk::Expander::new(Some("Versiones anteriores"));
+                    desplegable.add_css_class("actualizar-anteriores");
+                    desplegable.set_expanded(anteriores_abiertas.get());
+                    let abiertas = anteriores_abiertas.clone();
+                    desplegable.connect_expanded_notify(move |desplegable| abiertas.set(desplegable.is_expanded()));
+                    let caja = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                    for lanzamiento in anteriores {
+                        caja.append(&tarjeta_de(lanzamiento));
+                    }
+                    desplegable.set_child(Some(&caja));
+                    contenido.append(&desplegable);
                 }
             }
 
@@ -603,6 +633,26 @@ mod pruebas {
         "booted":{"image":{"image":{"image":"ghcr.io/fersegv/kaze-os-nvidia:latest","transport":"registry"},"version":"45.20261201","timestamp":"2026-12-01T12:06:59Z","imageDigest":"sha256:e77c"},
                   "cachedUpdate":{"image":{"image":"ghcr.io/fersegv/kaze-os-nvidia:latest","transport":"registry"},"version":"45.20261201","timestamp":"2026-12-01T14:01:56Z","imageDigest":"sha256:025b"}},
         "rollback":{"image":{"image":{"image":"ghcr.io/fersegv/kaze-os:latest","transport":"registry"},"version":"45.20261130","timestamp":"2026-11-30T21:50:10Z","imageDigest":"sha256:7128"}}}}"#;
+
+    #[test]
+    fn las_versiones_de_antes_van_plegadas() {
+        let lista: Vec<Lanzamiento> = ["0.9.2", "0.9.1", "0.9.0", "0.8.0", "0.7.1", "0.7.0", "0.6.1"]
+            .iter()
+            .map(|version| Lanzamiento {
+                version: version.to_string(),
+                nombre: String::new(),
+                titulo: String::new(),
+                fecha: String::new(),
+                cambios: Vec::new(),
+            })
+            .collect();
+        assert_eq!(a_la_vista(&lista, Some("0.9.1")), 4);
+        assert_eq!(a_la_vista(&lista, None), 4);
+        // Con una versión más vieja puesta, se ve hasta la tuya
+        assert_eq!(a_la_vista(&lista, Some("0.7.0")), 6);
+        assert_eq!(a_la_vista(&lista[4..], Some("0.9.1")), 1);
+        assert_eq!(a_la_vista(&[], Some("0.9.1")), 0);
+    }
 
     #[test]
     fn se_entiende_lo_que_cuenta_bootc() {

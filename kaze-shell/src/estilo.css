@@ -2376,6 +2376,20 @@ window.bienvenida {
   opacity: 0.86;
 }
 
+.actualizar-anteriores {
+  margin-top: 10px;
+}
+
+.actualizar-anteriores > box > title {
+  padding: 8px 4px;
+  font-weight: 600;
+  opacity: 0.86;
+}
+
+.actualizar-anteriores > box > title:hover {
+  opacity: 1;
+}
+
 /* Un botón de la barra mientras se arrastra a otro sitio */
 .boton-barra.moviendo {
   background-color: alpha(@kaze_texto, 0.16);

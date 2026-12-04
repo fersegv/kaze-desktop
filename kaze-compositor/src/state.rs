@@ -100,6 +100,9 @@ pub struct Kaze {
     pub xdg_decoration_state: smithay::wayland::shell::xdg::decoration::XdgDecorationState,
     /// Gestor de ventanas X11 (XWayland), cuando ya está en marcha
     pub xwm: Option<smithay::xwayland::X11Wm>,
+    /// Lo que vigila el arranque de XWayland, y cuándo se ha caído últimamente
+    pub xwayland_fuente: Option<smithay::reexports::calloop::RegistrationToken>,
+    pub xwayland_caidas: Vec<std::time::Instant>,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
     /// Dónde dejaste cada app la última vez (posición, tamaño, maximizada)
     pub memoria: crate::memoria::Memoria,
@@ -276,6 +279,8 @@ impl Kaze {
             decoraciones: crate::decoracion::Decoraciones::nuevas(),
             xdg_decoration_state,
             xwm: None,
+            xwayland_fuente: None,
+            xwayland_caidas: Vec::new(),
             xwayland_shell_state,
             antes_completa: Vec::new(),
             compartir: Default::default(),

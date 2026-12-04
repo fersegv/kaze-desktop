@@ -18,9 +18,11 @@ use smithay::{
         renderer::{
             Bind, ExportMem, Offscreen,
             damage::OutputDamageTracker,
+            element::{Element, Id},
             gles::{GlesRenderer, GlesTexture},
         },
     },
+    desktop::layer_map_for_output,
     output::Output,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
@@ -45,6 +47,9 @@ use crate::{
     Kaze,
     render::{KAZE_FONDO, KazeElemento},
 };
+
+/// La capa donde la shell enseña los avisos que van saliendo.
+const AVISOS: &str = "kaze-avisos";
 
 /// Entre foto y foto para un mismo programa pasa al menos esto (60 por segundo).
 const ENTRE_FOTOS: Duration = Duration::from_micros(16_000);
@@ -347,12 +352,19 @@ impl Kaze {
         pendiente: &Pendiente,
         zona: Rectangle<i32, Physical>,
     ) -> Dada {
+        // Los avisos no salen en lo que se graba o se comparte: son para ti
+        let avisos: Vec<Id> = layer_map_for_output(&camara.salida)
+            .layers()
+            .filter(|capa| capa.namespace() == AVISOS)
+            .map(|capa| Id::from_wayland_resource(capa.wl_surface()))
+            .collect();
         let elementos: Vec<KazeElemento> = self
             .elementos_salida(renderer, &camara.salida)
             .into_iter()
             .filter(|elemento| match elemento {
                 KazeElemento::Repintar(_) => false,
                 KazeElemento::Cursor(_) => camara.con_puntero,
+                KazeElemento::Capa(_) => !avisos.contains(elemento.id()),
                 _ => true,
             })
             .collect();

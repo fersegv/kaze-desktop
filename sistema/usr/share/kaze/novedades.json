@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.9.2",
+      "nombre": "Mistral",
+      "titulo": "Más firme al cambiar de pantalla y al jugar",
+      "fecha": "2026-12-04",
+      "cambios": [
+        "Cambiar de pantalla con un juego abierto ya no cierra tus apps, y si Steam o un juego antiguo se quedan sin su base, vuelve sola sin cerrar sesión.",
+        "Juegos: el pintado directo ya no se queda sin entrar por lo que hay detrás del juego, y un clic en la barra de Steam no hace parpadear la ventana.",
+        "Los avisos no salen en lo que grabas o compartes, entrar en la sesión no se queda esperando y las versiones antiguas van plegadas."
+      ]
+    },
+    {
       "version": "0.9.1",
       "nombre": "Mistral",
       "titulo": "Grabaciones que se ven y juegos más directos",

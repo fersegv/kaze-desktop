@@ -9,11 +9,15 @@
 //! Kaze hace también de "gestor de ventanas" de X11 (el X11Wm de Smithay): decide dónde
 //! va cada ventana, cuál está activa, y pasa el portapapeles entre X11 y Wayland.
 
-use std::os::fd::OwnedFd;
+use std::{
+    os::fd::OwnedFd,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     desktop::Window,
     input::pointer::Focus,
+    reexports::calloop::timer::{TimeoutAction, Timer},
     utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
     wayland::{
         selection::{
@@ -38,12 +42,20 @@ use crate::{
     ventana::Ventana,
 };
 
+/// Cuántas veces se vuelve a arrancar XWayland si se cae, y en cuánto tiempo.
+const CAIDAS: usize = 3;
+const CAIDAS_EN: Duration = Duration::from_secs(120);
+
 impl Kaze {
     /// Arranca XWayland. Si no está instalado, Kaze sigue funcionando sin él
     /// (solo con apps Wayland). Se puede desactivar con KAZE_SIN_X11=1.
     pub fn iniciar_xwayland(&mut self) {
         if std::env::var_os("KAZE_SIN_X11").is_some() {
             return;
+        }
+        // Si es una vuelta a arrancar, el anterior suelta primero su sitio (:0)
+        if let Some(anterior) = self.xwayland_fuente.take() {
+            self.handle.remove(anterior);
         }
         let (xwayland, cliente) = match XWayland::spawn(
             &self.display_handle,
@@ -63,8 +75,13 @@ impl Kaze {
         };
         // Las apps que lancemos a partir de ahora encontrarán este servidor X
         let pantalla_x = format!(":{}", xwayland.display_number());
+        let cambia = std::env::var("DISPLAY").is_ok_and(|antes| antes != pantalla_x);
         unsafe { std::env::set_var("DISPLAY", &pantalla_x) };
         println!("🪟  XWayland en {pantalla_x}");
+        if cambia && self.sesion.is_some() {
+            // Los servicios y las apps que arranquen a partir de ahora, al sitio nuevo
+            let _ = std::process::Command::new("dbus-update-activation-environment").args(["--systemd", "DISPLAY"]).spawn();
+        }
 
         let dh = self.display_handle.clone();
         let resultado = self.handle.insert_source(xwayland, move |evento, _, kaze| match evento {
@@ -85,9 +102,28 @@ impl Kaze {
             }
             XWaylandEvent::Error => eprintln!("Kaze: XWayland se ha cerrado al arrancar"),
         });
-        if let Err(error) = resultado {
-            eprintln!("Kaze: no se pudo vigilar XWayland: {error}");
+        match resultado {
+            Ok(fuente) => self.xwayland_fuente = Some(fuente),
+            Err(error) => eprintln!("Kaze: no se pudo vigilar XWayland: {error}"),
         }
+    }
+
+    /// XWayland se ha caído (y con él, las apps de X11 que hubiera): se vuelve a
+    /// arrancar para que las siguientes funcionen sin tener que cerrar sesión.
+    fn reponer_xwayland(&mut self) {
+        self.xwayland_caidas.retain(|cuando| cuando.elapsed() < CAIDAS_EN);
+        if self.xwayland_caidas.len() >= CAIDAS {
+            eprintln!("Kaze: XWayland se cae una y otra vez; no se vuelve a arrancar hasta la próxima sesión");
+            return;
+        }
+        self.xwayland_caidas.push(Instant::now());
+        let _ = self.handle.insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, kaze| {
+            if kaze.xwm.is_none() {
+                println!("Kaze: se vuelve a arrancar XWayland");
+                kaze.iniciar_xwayland();
+            }
+            TimeoutAction::Drop
+        });
     }
 
     /// La ventana X11 que está en pantalla (no minimizada).
@@ -594,5 +630,6 @@ impl XwmHandler for Kaze {
     fn disconnected(&mut self, _xwm: XwmId) {
         eprintln!("Kaze: XWayland se ha desconectado");
         self.xwm = None;
+        self.reponer_xwayland();
     }
 }

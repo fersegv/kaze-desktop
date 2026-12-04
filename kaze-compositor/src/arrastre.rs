@@ -25,13 +25,20 @@ const TIEMPO_VISTA_PREVIA: f64 = 0.15;
 /// Una ventana que se está arrastrando.
 pub struct Arrastre {
     pub ventana: Window,
-    inicio: Instant,
+    /// Dónde estaba el ratón al agarrarla
+    agarrada: Point<f64, Logical>,
+    /// Desde cuándo está levantada: desde que el ratón se mueve de verdad (un clic
+    /// en la barra de título sin arrastrar no la levanta)
+    levantada: Option<Instant>,
     /// Dónde encajaría si la soltaras ahora mismo
     zona: Option<Colocacion>,
     zona_desde: Instant,
     /// El tamaño que va a tener (si se ha desencajado y la app aún no lo ha aplicado)
     tamano: Option<Size<i32, Logical>>,
 }
+
+/// Lo que tiene que moverse el ratón (en píxeles) para que cuente como arrastrar.
+const HOLGURA: f64 = 4.0;
 
 /// Cuánto hay que empujar contra el borde (en píxeles de movimiento del ratón)
 /// para pasar a la pantalla de al lado mientras se arrastra una ventana.
@@ -74,9 +81,11 @@ impl Kaze {
     /// Empieza a arrastrar una ventana.
     pub fn empezar_arrastre(&mut self, ventana: &Window) {
         self.aterrizajes.retain(|(v, _)| v != ventana);
+        let agarrada = self.seat.get_pointer().map(|p| p.current_location()).unwrap_or_default();
         self.arrastre = Some(Arrastre {
             ventana: ventana.clone(),
-            inicio: Instant::now(),
+            agarrada,
+            levantada: None,
             zona: None,
             zona_desde: Instant::now(),
             tamano: None,
@@ -87,6 +96,14 @@ impl Kaze {
     /// pantalla donde está? También vale el lado que da a otra pantalla: ahí el
     /// ratón se frena un momento (`frenar_en_borde`) para que dé tiempo a encajar.
     pub fn mover_arrastre(&mut self, puntero: Point<f64, Logical>) {
+        if let Some(arrastre) = self.arrastre.as_mut()
+            && arrastre.levantada.is_none()
+        {
+            let movido = puntero - arrastre.agarrada;
+            if movido.x.abs().max(movido.y.abs()) >= HOLGURA {
+                arrastre.levantada = Some(Instant::now());
+            }
+        }
         let Some(pantalla) = self.salida_en(puntero).and_then(|s| self.space.output_geometry(&s)) else {
             return;
         };
@@ -143,7 +160,9 @@ impl Kaze {
             self.llevar_dentro(&arrastre.ventana, Rectangle::new(donde, tamano));
             self.recordar_luego(&arrastre.ventana);
         }
-        self.aterrizajes.push((arrastre.ventana, Instant::now()));
+        if arrastre.levantada.is_some() {
+            self.aterrizajes.push((arrastre.ventana, Instant::now()));
+        }
     }
 
     /// Si la ventana estaba maximizada o encajada, al empezar a arrastrarla
@@ -175,9 +194,9 @@ impl Kaze {
             .retain(|(_, inicio)| inicio.elapsed() < Duration::from_secs_f64(TIEMPO_ATERRIZAR));
 
         let levantada = match &self.arrastre {
-            Some(arrastre) if &arrastre.ventana == ventana => {
-                frenada(arrastre.inicio.elapsed().as_secs_f64() / TIEMPO_LEVANTAR)
-            }
+            Some(arrastre) if &arrastre.ventana == ventana => arrastre
+                .levantada
+                .map_or(0.0, |desde| frenada(desde.elapsed().as_secs_f64() / TIEMPO_LEVANTAR)),
             _ => match self.aterrizajes.iter().find(|(v, _)| v == ventana) {
                 Some((_, inicio)) => 1.0 - frenada(inicio.elapsed().as_secs_f64() / TIEMPO_ATERRIZAR),
                 None => 0.0,

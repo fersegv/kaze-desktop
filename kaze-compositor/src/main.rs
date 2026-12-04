@@ -167,19 +167,26 @@ fn anunciar_sesion() {
         .args(["--user", "import-environment"])
         .args(&variables)
         .status();
-    // Si los portales seguían en marcha de otra sesión (Plasma), se reinician para que
-    // usen los de Kaze
-    let _ = std::process::Command::new("systemctl")
-        .args(["--user", "try-restart", "xdg-desktop-portal.service"])
-        .status();
     // "La sesión gráfica ha empezado": arranca lo que espera a una (graphical-session.target)
     let _ = std::process::Command::new("systemctl")
         .args(["--user", "start", "--no-block", "kaze-session.target"])
         .status();
+    // Si los portales seguían en marcha de otra sesión (la anterior de Kaze, Plasma…), se
+    // reinician para que usen esta. Sin esperarlos: el escritorio no depende de ellos
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "try-restart", "--no-block"])
+        .args(PORTALES)
+        .status();
 }
+
+/// Los servicios por los que las apps piden abrir archivos, compartir pantalla y demás.
+const PORTALES: [&str; 3] =
+    ["xdg-desktop-portal.service", "xdg-desktop-portal-gtk.service", "xdg-desktop-portal-wlr.service"];
 
 /// Al salir de la sesión: se paran sus servicios y se olvida dónde estaba Kaze.
 fn terminar_sesion() {
+    // Los portales no se quedan colgando de una sesión que ya no existe
+    let _ = std::process::Command::new("systemctl").args(["--user", "stop", "--no-block"]).args(PORTALES).status();
     let _ = std::process::Command::new("systemctl")
         .args(["--user", "stop", "kaze-session.target"])
         .status();
