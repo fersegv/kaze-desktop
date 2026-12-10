@@ -1487,11 +1487,11 @@ fn comprobaciones(internet: &str, discos: &[Disco]) -> Vec<Comprobacion> {
     lista.push(Comprobacion { icono: "candado", titulo: "Arranque del equipo", detalle: detalle.into(), nota, imprescindible: false });
 
     // La gráfica: con una NVIDIA, sus drivers llegan solos después de instalar
-    if nvidia_moderna(std::path::Path::new("/sys/bus/pci/devices")) {
+    if nvidia_con_driver(std::path::Path::new("/sys/bus/pci/devices")) {
         lista.push(Comprobacion {
             icono: "chip",
             titulo: "Gráfica NVIDIA",
-            detalle: "Funciona desde el primer momento. Sus drivers de NVIDIA se descargan solos la primera vez que haya Internet (o cuando quieras, en Configuración → Gráfica).".into(),
+            detalle: "Funciona desde el primer momento. El driver de NVIDIA que le toca a tu tarjeta se descarga solo la primera vez que haya Internet (o cuando quieras, en Configuración → Gráfica).".into(),
             nota: Nota::Bien,
             imprescindible: false,
         });
@@ -1500,15 +1500,16 @@ fn comprobaciones(internet: &str, discos: &[Disco]) -> Vec<Comprobacion> {
     lista
 }
 
-/// ¿Hay una gráfica NVIDIA de las que llevan los drivers nuevos (GTX 16xx, RTX 20xx
-/// o posterior)? Lo mismo que mira `kaze-grafica` en el sistema instalado.
-fn nvidia_moderna(dispositivos: &std::path::Path) -> bool {
+/// ¿Hay una gráfica NVIDIA de las que tienen driver de NVIDIA en Kaze OS (de las
+/// GTX 745/750 y GTX 9xx en adelante)? Lo mismo que mira `kaze-grafica` en el
+/// sistema instalado.
+fn nvidia_con_driver(dispositivos: &std::path::Path) -> bool {
     let Ok(entradas) = std::fs::read_dir(dispositivos) else { return false };
     entradas.flatten().any(|entrada| {
         let leer = |nombre: &str| std::fs::read_to_string(entrada.path().join(nombre)).unwrap_or_default();
         let numero = |texto: &str| u32::from_str_radix(texto.trim().trim_start_matches("0x"), 16).unwrap_or(0);
-        // Fabricante NVIDIA, de tipo "pantalla" y de 2018 en adelante
-        numero(&leer("vendor")) == 0x10de && numero(&leer("class")) >> 16 == 0x03 && numero(&leer("device")) >= 0x1e00
+        // Fabricante NVIDIA, de tipo "pantalla" y de 2014 en adelante
+        numero(&leer("vendor")) == 0x10de && numero(&leer("class")) >> 16 == 0x03 && numero(&leer("device")) >= 0x1340
     })
 }
 
@@ -1570,7 +1571,7 @@ fn escrito(ruta: &str) -> u64 {
 
 #[cfg(test)]
 mod pruebas {
-    use super::nvidia_moderna;
+    use super::nvidia_con_driver;
 
     fn tarjeta(carpeta: &std::path::Path, nombre: &str, fabricante: &str, clase: &str, modelo: &str) {
         let ruta = carpeta.join(nombre);
@@ -1581,24 +1582,28 @@ mod pruebas {
     }
 
     #[test]
-    fn reconoce_las_nvidia_modernas() {
+    fn reconoce_las_nvidia_con_driver() {
         let base = std::env::temp_dir().join(format!("kaze-prueba-pci-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         // Una RTX 4060 de portátil (la del LOQ) y su tarjeta de sonido
         let rtx = base.join("rtx");
         tarjeta(&rtx, "0000:01:00.0", "0x10de", "0x030000", "0x28e0");
         tarjeta(&rtx, "0000:01:00.1", "0x10de", "0x040300", "0x22be");
-        assert!(nvidia_moderna(&rtx));
-        // Una GTX 1050 (anterior a los drivers nuevos) y una integrada de Intel
+        assert!(nvidia_con_driver(&rtx));
+        // Una GTX 1050 (la del driver 580) con una integrada de Intel
+        let de_antes = base.join("de-antes");
+        tarjeta(&de_antes, "0000:01:00.0", "0x10de", "0x030000", "0x1c8d");
+        tarjeta(&de_antes, "0000:00:02.0", "0x8086", "0x030000", "0x9a49");
+        assert!(nvidia_con_driver(&de_antes));
+        // Una GT 710: para esa ya no hay driver de NVIDIA
         let vieja = base.join("vieja");
-        tarjeta(&vieja, "0000:01:00.0", "0x10de", "0x030000", "0x1c8d");
-        tarjeta(&vieja, "0000:00:02.0", "0x8086", "0x030000", "0x9a49");
-        assert!(!nvidia_moderna(&vieja));
+        tarjeta(&vieja, "0000:01:00.0", "0x10de", "0x030000", "0x128b");
+        assert!(!nvidia_con_driver(&vieja));
         // Solo el sonido de una NVIDIA moderna no cuenta
         let sonido = base.join("sonido");
         tarjeta(&sonido, "0000:01:00.1", "0x10de", "0x040300", "0x2e00");
-        assert!(!nvidia_moderna(&sonido));
-        assert!(!nvidia_moderna(&base.join("no-existe")));
+        assert!(!nvidia_con_driver(&sonido));
+        assert!(!nvidia_con_driver(&base.join("no-existe")));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

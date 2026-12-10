@@ -1,19 +1,28 @@
 #!/usr/bin/bash
 # Kaze OS: los drivers de la gráfica NVIDIA.
 #
-# Kaze OS se publica en dos versiones: la normal y otra igual pero con los
-# drivers de NVIDIA dentro (kaze-os-nvidia). Con una gráfica NVIDIA moderna (GTX
-# 16xx, RTX 20xx o posterior), el sistema se pasa a la versión con drivers: se
-# descarga en segundo plano la primera vez que hay Internet (o cuando lo pidas en
-# Configuración → Gráfica) y se activa al reiniciar. Mientras tanto, y siempre
-# que los drivers de NVIDIA no puedan cargar, se usa el driver libre (nouveau).
+# Kaze OS se publica en tres versiones iguales salvo por el driver de NVIDIA:
 #
-#   kaze-grafica cambiar    En la versión normal: si hay una NVIDIA moderna, pasar
-#                           a la versión con drivers (kaze-grafica-cambiar.service)
-#   kaze-grafica arranque   En la versión con drivers: comprobar, antes de la
-#                           pantalla de inicio, que han cargado. Si no (suele ser
-#                           por el arranque seguro), se usa el driver libre para
-#                           que todo vaya bien igualmente (kaze-grafica.service)
+#   kaze-os              sin drivers de NVIDIA (Intel y AMD llevan el suyo en el
+#                        sistema; las NVIDIA sin driver van con el libre, nouveau)
+#   kaze-os-nvidia       el driver actual: GTX 16xx, RTX 20xx y posteriores
+#   kaze-os-nvidia-580   el driver 580: GTX 745/750, GTX 9xx, GTX 10xx, GT 1030…
+#
+# Nadie tiene que elegir: el sistema mira qué tarjeta hay y se pasa solo a la
+# versión que le toca. Se descarga en segundo plano la primera vez que hay
+# Internet (o cuando lo pidas en Configuración → Gráfica) y se activa al
+# reiniciar. Si cambias de tarjeta o llevas el disco a otro equipo, se vuelve a
+# mirar. Mientras tanto, y siempre que el driver de NVIDIA no pueda cargar, se
+# usa el driver libre.
+#
+#   kaze-grafica cambiar    Pasar a la versión que le toca a la tarjeta, si no es
+#                           la que hay (kaze-grafica-cambiar.service)
+#   kaze-grafica arranque   En una versión con drivers: comprobar, antes de la
+#                           pantalla de inicio, que han cargado. Si no, se usa el
+#                           driver libre y se paran los servicios de NVIDIA, que
+#                           sin su driver se quedan reintentando sin fin
+#                           (kaze-grafica.service)
+#   kaze-grafica familia    Dice qué driver le toca a la tarjeta del equipo
 #
 # Con el arranque seguro, el equipo solo carga drivers firmados con una llave
 # que tú hayas aceptado. La llave se deja pedida en cuanto se descargan los
@@ -27,6 +36,10 @@ set -u
 
 estado=/run/kaze-grafica/estado
 llave=/etc/pki/akmods/certs/akmods-ublue.der
+pci=${KAZE_PCI:-/sys/bus/pci/devices}
+marca=${KAZE_MARCA:-/usr/share/kaze/nvidia}
+# Sin el driver cargado no hacen nada útil, y alguno se reinicia en bucle
+servicios="nvidia-cdi-refresh.path nvidia-cdi-refresh.service nvidia-persistenced.service nvidia-powerd.service"
 # La contraseña que se pide una sola vez en la pantalla azul del arranque seguro
 clave_llave=kazeos
 
@@ -39,34 +52,56 @@ decir() {
     echo "Kaze: gráfica: $*"
 }
 
-# ¿Hay una tarjeta NVIDIA? Con "moderna", solo las que valen para los drivers
-# abiertos de NVIDIA: de la serie GTX 16xx / RTX 20xx (2018) en adelante.
-hay_nvidia() {
-    local tarjeta numero
-    for tarjeta in /sys/bus/pci/devices/*; do
+# Qué driver le toca a la tarjeta NVIDIA del equipo (nada si no hay ninguna):
+#   moderna   de la serie GTX 16xx / RTX 20xx (2018) en adelante: el driver actual
+#   580       GTX 745/750, GTX 9xx, GTX 10xx, GT 1030 y sus hermanas de portátil
+#   antigua   anteriores: NVIDIA ya no publica driver que valga para este sistema
+# Con varias tarjetas manda la más nueva.
+familia_nvidia() {
+    local tarjeta numero mejor=""
+    for tarjeta in "$pci"/*; do
         [ "$(cat "$tarjeta/vendor" 2>/dev/null)" = 0x10de ] || continue
         case "$(cat "$tarjeta/class" 2>/dev/null)" in
             0x03*) ;;
             *) continue ;;
         esac
-        [ "${1:-}" = moderna ] || return 0
         numero=$(cat "$tarjeta/device" 2>/dev/null)
-        [ $((numero)) -ge $((0x1e00)) ] && return 0
+        if [ $((numero)) -ge $((0x1e00)) ]; then
+            echo moderna
+            return 0
+        elif [ $((numero)) -ge $((0x1340)) ]; then
+            mejor=580
+        elif [ -z "$mejor" ]; then
+            mejor=antigua
+        fi
     done
-    return 1
+    echo "$mejor"
 }
 
-# ghcr.io/fersegv/kaze-os:latest -> ghcr.io/fersegv/kaze-os-nvidia:latest
-con_drivers() {
-    local imagen=$1 ultimo nombre etiqueta
+# El driver que trae esta versión del sistema (nada en la versión sin drivers)
+de_esta_version() {
+    [ -e "$marca" ] || return 0
+    case "$(cat "$marca" 2>/dev/null)" in
+        580) echo 580 ;;
+        *) echo moderna ;;
+    esac
+}
+
+# La versión que le toca a una tarjeta:
+#   ghcr.io/fersegv/kaze-os-nvidia:latest + 580 -> ghcr.io/fersegv/kaze-os-nvidia-580:latest
+version_para() {
+    local imagen=$1 familia=$2 ultimo nombre etiqueta
     ultimo=${imagen##*/}
     case "$ultimo" in
         *:*) nombre=${imagen%:*} etiqueta=${imagen##*:} ;;
         *) nombre=$imagen etiqueta=latest ;;
     esac
-    case "$nombre" in
-        *-nvidia) echo "$nombre:$etiqueta" ;;
-        *) echo "$nombre-nvidia:$etiqueta" ;;
+    nombre=${nombre%-nvidia-580}
+    nombre=${nombre%-nvidia}
+    case "$familia" in
+        moderna) echo "$nombre-nvidia:$etiqueta" ;;
+        580) echo "$nombre-nvidia-580:$etiqueta" ;;
+        *) echo "$nombre:$etiqueta" ;;
     esac
 }
 
@@ -102,38 +137,53 @@ llave_descargada() {
 
 case "${1:-}" in
     cambiar)
-        [ -e /usr/share/kaze/nvidia ] && exit 0
         [ -e /usr/share/kaze/vivo ] && exit 0
-        hay_nvidia moderna || exit 0
         command -v bootc >/dev/null && command -v jq >/dev/null || exit 0
         # De uno en uno: si ya hay una descarga en marcha, no se empieza otra
         mkdir -p "$(dirname "$estado")"
         exec 9>"$(dirname "$estado")/cambiar.lock"
         flock -n 9 || exit 0
 
+        familia=$(familia_nvidia)
         situacion=$(bootc status --format=json 2>/dev/null)
         actual=$(echo "$situacion" | jq -r '.spec.image.image // empty')
         [ -n "$actual" ] || exit 0
-        destino=$(con_drivers "$actual")
+        case "$actual" in
+            *:*) ;;
+            *) actual="$actual:latest" ;;
+        esac
+        destino=$(version_para "$actual" "$familia")
         pendiente=$(echo "$situacion" | jq -r '.status.staged.image.image.image // empty')
+        # Solo se cuenta lo que pasa cuando lo que llega es un driver: volver a la
+        # versión sin drivers (ya no hay una NVIDIA que los use) se hace en silencio
+        case "$familia" in
+            moderna | 580) contar=decir ;;
+            *) contar=: ;;
+        esac
 
         # Ya está descargada y esperando al reinicio
         if [ -n "$pendiente" ] && [ "$pendiente" = "$destino" ]; then
             if cert=$(llave_descargada) && falta_llave "$cert" && pedir_llave "$cert"; then
-                decir "listo llave"
+                $contar "listo llave"
             else
-                decir listo
+                $contar listo
             fi
             exit 0
         fi
-        [ "$destino" = "$actual" ] && exit 0
+        if [ "$destino" = "$actual" ]; then
+            [ "${2:-}" = ahora ] && [ "$familia" = antigua ] && decir sin-version
+            exit 0
+        fi
 
-        # Si ya se intentó y el equipo sigue en la versión normal, el cambio se
+        # Si ya se intentó y el equipo sigue en la misma versión, el cambio se
         # perdió al reiniciar: se repite, pero no indefinidamente
-        intentos=$(sed -n 's/^intentos=//p' /var/lib/kaze/nvidia-cambiado 2>/dev/null | head -n1)
-        intentos=${intentos:-0}
+        intentos=0
+        if [ "$(sed -n 's/^imagen=//p' /var/lib/kaze/nvidia-cambiado 2>/dev/null | head -n1)" = "$destino" ]; then
+            intentos=$(sed -n 's/^intentos=//p' /var/lib/kaze/nvidia-cambiado 2>/dev/null | head -n1)
+            intentos=${intentos:-0}
+        fi
         if [ "$intentos" -ge 3 ] && [ "${2:-}" != ahora ]; then
-            decir fallo
+            $contar fallo
             exit 0
         fi
 
@@ -149,44 +199,79 @@ case "${1:-}" in
             sleep 20
         done
         if [ "$encontrada" != 1 ]; then
-            [ "${2:-}" = ahora ] && decir sin-internet
+            [ "${2:-}" = ahora ] && $contar sin-internet
             exit 0
         fi
 
-        decir descargando
+        $contar descargando
         if bootc switch "$destino"; then
             mkdir -p /var/lib/kaze
             printf 'imagen=%s\nintentos=%s\n' "$destino" "$((intentos + 1))" >/var/lib/kaze/nvidia-cambiado
             if cert=$(llave_descargada) && falta_llave "$cert" && pedir_llave "$cert"; then
-                decir "listo llave"
+                $contar "listo llave"
             else
-                decir listo
+                $contar listo
             fi
         else
-            decir fallo
+            $contar fallo
             exit 1
         fi
         ;;
 
     arranque)
-        [ -e /usr/share/kaze/nvidia ] || exit 0
-        hay_nvidia || exit 0
-        modprobe nvidia-drm 2>/dev/null
-        [ -d /sys/module/nvidia ] && exit 0
-
-        # No han cargado. Si es por el arranque seguro, la llave se deja pedida
-        motivo=sin-driver
-        if falta_llave "$llave" && pedir_llave "$llave"; then
-            motivo=llave
+        [ -e "$marca" ] || exit 0
+        familia=$(familia_nvidia)
+        # Solo se intenta cargar el driver si es el de esta tarjeta
+        if [ "$familia" = "$(de_esta_version)" ]; then
+            modprobe nvidia-drm 2>/dev/null
         fi
-        decir "$motivo"
+        if [ -d /sys/module/nvidia ]; then
+            # Con el driver puesto, sus servicios tienen que poder arrancar (por si
+            # se apagaron a mano mientras no había driver)
+            quitado=0
+            for servicio in $servicios; do
+                if [ "$(readlink "/etc/systemd/system/$servicio" 2>/dev/null)" = /dev/null ]; then
+                    rm -f "/etc/systemd/system/$servicio"
+                    quitado=1
+                fi
+            done
+            [ "$quitado" = 1 ] && systemctl daemon-reload
+            exit 0
+        fi
+
+        # No hay driver de NVIDIA en este arranque: sus servicios, parados hasta
+        # el siguiente (lo de /run se olvida al apagar)
+        # shellcheck disable=SC2086
+        systemctl mask --runtime --now $servicios >/dev/null 2>&1
+        [ -n "$familia" ] || exit 0
+
+        if [ "$familia" != "$(de_esta_version)" ]; then
+            # Esta versión trae el driver de otra generación de tarjetas:
+            # `kaze-grafica cambiar` se encarga de traer la que toca
+            decir otro-driver
+        else
+            # Si es por el arranque seguro, la llave se deja pedida
+            motivo=sin-driver
+            if falta_llave "$llave" && pedir_llave "$llave"; then
+                motivo=llave
+            fi
+            decir "$motivo"
+        fi
         # Mientras tanto, el driver libre, con todo lo que sabe hacer (la versión
         # con drivers lo trae apagado: aquí se enciende a propósito)
         modprobe nouveau modeset=1 2>/dev/null
         ;;
 
+    familia)
+        familia_nvidia
+        ;;
+
+    version-para)
+        version_para "${2:?}" "${3:-}"
+        ;;
+
     *)
-        echo "Uso: kaze-grafica cambiar [ahora] | arranque" >&2
+        echo "Uso: kaze-grafica cambiar [ahora] | arranque | familia" >&2
         exit 2
         ;;
 esac

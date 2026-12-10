@@ -147,7 +147,11 @@ fn kaze() -> String {
         .find_map(|linea| linea.strip_prefix("PRETTY_NAME="))
         .map(|nombre| nombre.trim_matches('"').to_string())
         .unwrap_or_default();
-    let con_drivers = if Path::new("/usr/share/kaze/nvidia").exists() { "sí" } else { "no" };
+    let con_drivers = match std::fs::read_to_string("/usr/share/kaze/nvidia") {
+        Ok(cual) if cual.trim() == "580" => "sí, el 580",
+        Ok(_) => "sí, el actual",
+        Err(_) => "no",
+    };
     let resumen = datos(&[
         ("Sistema", nombre),
         ("Kaze Desktop", leer("/usr/share/kaze/version")),

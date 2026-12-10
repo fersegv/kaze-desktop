@@ -3,9 +3,10 @@
 //! Kaze tiene que ir suelto en cualquier equipo. Si la gráfica va con un driver
 //! con el que no rinde (una NVIDIA de antes de las GTX 16xx con el driver libre:
 //! se queda a su velocidad mínima y las apps que la usan se atascan o salen en
-//! blanco), las apps y la propia shell pintan con el procesador y Kaze solo usa
-//! la gráfica para juntar las ventanas, que es lo poco que hace bien así. Se
-//! decide al arrancar y en Configuración → Gráfica se puede forzar una cosa u otra.
+//! blanco), todo se pinta con el procesador, igual que en una máquina virtual:
+//! las apps, la shell y también Kaze al juntar las ventanas y mover el puntero.
+//! La tarjeta solo enseña la imagen ya hecha. Se decide al arrancar, antes de
+//! preparar la tarjeta, y en Configuración → Gráfica se puede forzar una cosa u otra.
 
 use std::path::Path;
 

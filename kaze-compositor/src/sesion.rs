@@ -182,11 +182,10 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
     )?;
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let (drm, avisos_drm) = DrmDevice::new(fd.clone(), true)?;
-    let gbm = GbmDevice::new(fd)?;
 
     let tarjeta = nombre_tarjeta(&drm);
     kaze.preparar_pintado(&primario.dev_path().unwrap_or(ruta.clone()), &tarjeta);
-    let renderer = crear_renderer(&gbm)?;
+    let (gbm, renderer) = crear_pintor(&fd, kaze.grafica.con_procesador.is_some())?;
     let por_software = smithay::backend::egl::EGLDevice::device_for_display(renderer.egl_context().display())
         .map(|d| d.is_software())
         .unwrap_or(true)
@@ -362,6 +361,45 @@ fn nombre_tarjeta(drm: &DrmDevice) -> String {
     drm.get_driver()
         .map(|d| d.name().to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// Con esto Mesa prepara la pantalla para pintarla con el procesador, aunque la
+/// tarjeta tenga aceleración.
+const SIN_GRAFICA: [&str; 2] = ["GBM_ALWAYS_SOFTWARE", "LIBGL_ALWAYS_SOFTWARE"];
+
+/// Prepara la tarjeta y su "pintor". `con_procesador`: la gráfica no rinde con
+/// el driver que tiene (o se ha elegido así) y Kaze junta las ventanas con el
+/// procesador, como en una máquina virtual. Si eso no arranca, se usa la gráfica
+/// como siempre: mejor lento que sin pantalla.
+fn crear_pintor(
+    fd: &DrmDeviceFd,
+    con_procesador: bool,
+) -> Result<(GbmDevice<DrmDeviceFd>, GlesRenderer), Box<dyn std::error::Error>> {
+    if con_procesador {
+        let puestas: Vec<&str> = SIN_GRAFICA.into_iter().filter(|v| std::env::var_os(v).is_none()).collect();
+        for variable in &puestas {
+            unsafe { std::env::set_var(variable, "1") };
+        }
+        let intento = GbmDevice::new(fd.clone())
+            .map_err(Box::<dyn std::error::Error>::from)
+            .and_then(|gbm| crear_renderer(&gbm).map(|renderer| (gbm, renderer)));
+        // Lo de preparar la pantalla es solo para Kaze: que no lo hereden las apps
+        if puestas.contains(&SIN_GRAFICA[0]) {
+            unsafe { std::env::remove_var(SIN_GRAFICA[0]) };
+        }
+        match intento {
+            Ok(pintor) => return Ok(pintor),
+            Err(error) => {
+                eprintln!("Kaze: no se puede pintar la pantalla con el procesador ({error}): se usa la gráfica");
+                for variable in &puestas {
+                    unsafe { std::env::remove_var(variable) };
+                }
+            }
+        }
+    }
+    let gbm = GbmDevice::new(fd.clone())?;
+    let renderer = crear_renderer(&gbm)?;
+    Ok((gbm, renderer))
 }
 
 /// Crea el "pintor" de la GPU. Si la tarjeta no tiene aceleración, lo intenta por software.

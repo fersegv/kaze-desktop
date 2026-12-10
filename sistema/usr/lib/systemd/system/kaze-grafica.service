@@ -1,10 +1,11 @@
 [Unit]
 Description=Kaze OS: comprobar los drivers de la gráfica NVIDIA
 Documentation=https://github.com/fersegv/kaze-desktop
-# Solo en la versión de Kaze OS con drivers de NVIDIA, y antes de la pantalla de inicio
+# Solo en las versiones de Kaze OS con drivers de NVIDIA, y antes de la pantalla
+# de inicio y de los servicios de NVIDIA (sin driver cargado, se quedan parados)
 ConditionPathExists=/usr/share/kaze/nvidia
 After=systemd-modules-load.service
-Before=display-manager.service
+Before=display-manager.service nvidia-cdi-refresh.service nvidia-cdi-refresh.path nvidia-persistenced.service nvidia-powerd.service
 
 [Service]
 Type=oneshot

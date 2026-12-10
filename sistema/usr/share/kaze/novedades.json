@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.9.4",
+      "nombre": "Mistral",
+      "titulo": "A cada gráfica, su driver",
+      "fecha": "2026-12-10",
+      "cambios": [
+        "Las NVIDIA GTX 9xx, GTX 10xx y GT 1030 ya tienen su driver de NVIDIA: Kaze mira qué tarjeta hay, descarga el que le toca y se activa al reiniciar. Si cambias de tarjeta, se corrige solo.",
+        "Configuración → Gráfica: botón para buscar el driver de tu gráfica, y la versión instalada con sus avisos también para estas tarjetas.",
+        "Sin driver bueno, Kaze pinta toda la pantalla con el procesador y para los servicios de NVIDIA que se quedaban reintentando: el ratón deja de ir a tirones."
+      ]
+    },
+    {
       "version": "0.9.3",
       "nombre": "Mistral",
       "titulo": "Suelto en cualquier equipo",

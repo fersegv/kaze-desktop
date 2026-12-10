@@ -48,6 +48,10 @@ pub enum Estado {
     Llave,
     /// Los drivers no han cargado: se usa el driver libre
     SinDriver,
+    /// Esta versión de Kaze OS trae el driver de otra generación de tarjetas
+    OtroDriver,
+    /// Se ha buscado y no hay driver de NVIDIA para esta tarjeta
+    SinVersion,
     /// No se han podido descargar
     Fallo,
     /// Se han pedido y no hay Internet (o la descarga no está disponible)
@@ -61,6 +65,8 @@ pub fn leer(texto: &str) -> Option<Estado> {
         "listo" => Some(Estado::Listo { llave: palabras.next() == Some("llave") }),
         "llave" => Some(Estado::Llave),
         "sin-driver" => Some(Estado::SinDriver),
+        "otro-driver" => Some(Estado::OtroDriver),
+        "sin-version" => Some(Estado::SinVersion),
         "fallo" => Some(Estado::Fallo),
         "sin-internet" => Some(Estado::SinInternet),
         _ => None,
@@ -115,27 +121,82 @@ fn paso_de_actualizar() -> Option<Paso> {
     std::fs::read_to_string(archivo).ok().and_then(|texto| crate::actualizaciones::leer_paso(&texto))
 }
 
+/// El driver de NVIDIA que le toca a una tarjeta, según su generación. Lo mismo
+/// que decide `kaze-grafica familia` en el sistema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Familia {
+    /// GTX 16xx, RTX 20xx y posteriores: el driver actual
+    Moderna,
+    /// GTX 745/750, GTX 9xx, GTX 10xx, GT 1030…: el driver 580
+    Lts,
+    /// Anteriores: NVIDIA ya no publica un driver que valga
+    Antigua,
+}
+
+pub fn familia_de(modelo: u32) -> Familia {
+    match modelo {
+        0x1e00.. => Familia::Moderna,
+        0x1340.. => Familia::Lts,
+        _ => Familia::Antigua,
+    }
+}
+
+/// El driver de NVIDIA que trae esta versión de Kaze OS (lo que pone en
+/// /usr/share/kaze/nvidia), si trae alguno.
+pub fn de_esta_version(marca: Option<&str>) -> Option<Familia> {
+    match marca?.trim() {
+        "580" => Some(Familia::Lts),
+        _ => Some(Familia::Moderna),
+    }
+}
+
+fn version_del_sistema() -> Option<Familia> {
+    let archivo = de_prueba().map(|c| c.join("nvidia")).unwrap_or_else(|| PathBuf::from("/usr/share/kaze/nvidia"));
+    de_esta_version(std::fs::read_to_string(archivo).ok().as_deref())
+}
+
 /// Lo que se dice de los drivers de NVIDIA cuando la tarjeta va con el driver
-/// libre y no hay nada descargándose ni esperando: (título, detalle).
-pub fn sin_sus_drivers(moderna: bool, con_drivers: bool) -> (&'static str, &'static str) {
-    match (moderna, con_drivers) {
-        (false, _) => (
-            "Esta tarjeta necesita otros drivers",
-            "Los drivers de NVIDIA de esta versión de Kaze OS son para las GTX 16xx, RTX 20xx y \
-             posteriores, y no valen para esta. Va con el driver libre: el escritorio funciona, pero los \
-             juegos y el vídeo pesado rinden poco. Los drivers para esta tarjeta llegarán en una próxima \
-             versión de Kaze OS.",
-        ),
-        (true, true) => (
-            "Los drivers no han podido cargar",
-            "Mientras tanto la gráfica va con el driver libre y rinde menos. Reinicia el equipo; si sigue \
-             igual, crea un informe del equipo en Configuración → Actualizaciones para ver qué pasa.",
-        ),
-        (true, false) => (
-            "Instalar los drivers de NVIDIA",
-            "Tu gráfica va ahora con el driver libre. Con los de NVIDIA rinde mucho más en juegos y \
-             vídeo. Se descargan (unos 5 GB) mientras sigues usando el equipo y se activan al reiniciar.",
-        ),
+/// libre y no hay nada descargándose ni esperando.
+pub struct SinDrivers {
+    pub titulo: &'static str,
+    pub detalle: &'static str,
+    /// Si se ofrece buscar el driver ahora
+    pub buscar: bool,
+}
+
+pub fn sin_sus_drivers(familia: Familia, version: Option<Familia>) -> SinDrivers {
+    if familia == Familia::Antigua {
+        return SinDrivers {
+            titulo: "No hay driver de NVIDIA para esta tarjeta",
+            detalle: "NVIDIA dejó de publicar drivers para esta generación y los últimos no funcionan con \
+                      los sistemas actuales. Va con el driver libre, y Kaze pinta con el procesador para ir \
+                      suelto: vale para trabajar, navegar y ver vídeo, no para juegos exigentes.",
+            buscar: false,
+        };
+    }
+    if version == Some(familia) {
+        return SinDrivers {
+            titulo: "El driver no ha podido cargar",
+            detalle: "Mientras tanto la gráfica va con el driver libre y Kaze pinta con el procesador. \
+                      Reinicia el equipo; si sigue igual, crea un informe del equipo en Configuración → \
+                      Actualizaciones para ver qué pasa.",
+            buscar: false,
+        };
+    }
+    SinDrivers {
+        titulo: "Tu gráfica todavía no tiene su driver de NVIDIA",
+        detalle: match familia {
+            Familia::Lts => {
+                "A esta tarjeta le toca el driver 580 de NVIDIA, el último para su generación. Kaze lo \
+                 descarga solo cuando hay Internet (unos 5 GB) y se activa al reiniciar; también puedes \
+                 buscarlo ahora. Con él rinde mucho más."
+            }
+            _ => {
+                "Kaze descarga solo el driver de NVIDIA cuando hay Internet (unos 5 GB) y se activa al \
+                 reiniciar; también puedes buscarlo ahora. Con él rinde mucho más en juegos y vídeo."
+            }
+        },
+        buscar: true,
     }
 }
 
@@ -158,8 +219,8 @@ pub fn texto_pintado(grafica: &InfoGrafica) -> &'static str {
 pub struct Tarjeta {
     pub nombre: String,
     pub nvidia: bool,
-    /// De las que valen para los drivers actuales de NVIDIA (GTX 16xx, RTX 20xx o posterior)
-    pub moderna: bool,
+    /// Si es de NVIDIA, el driver que le toca por su generación
+    pub familia: Option<Familia>,
     /// El driver que la lleva ahora ("nvidia", "nouveau", "amdgpu", "i915"…); vacío si ninguno
     pub driver: String,
 }
@@ -226,7 +287,7 @@ pub fn tarjetas(carpeta: &Path, lista: &str) -> Vec<Tarjeta> {
             0x8086 => "Gráfica Intel".into(),
             _ => "Tarjeta gráfica".into(),
         });
-        todas.push(Tarjeta { nombre, nvidia, moderna: nvidia && modelo >= 0x1e00, driver });
+        todas.push(Tarjeta { nombre, nvidia, familia: nvidia.then(|| familia_de(modelo)), driver });
     }
     todas.sort_by_key(|t| !t.nvidia);
     todas
@@ -274,6 +335,11 @@ pub fn leer_medidas(linea: &str) -> Option<Medidas> {
 }
 
 fn medir() -> Option<Medidas> {
+    // Sin su driver cargado, `nvidia-smi` solo consigue que el sistema intente
+    // cargarlo otra vez (y vuelva a fallar)
+    if !Path::new("/sys/module/nvidia").exists() {
+        return None;
+    }
     let salida = std::process::Command::new("nvidia-smi")
         .args([
             "--query-gpu=name,driver_version,temperature.gpu,utilization.gpu,memory.used,memory.total,power.draw,clocks.current.graphics",
@@ -294,6 +360,8 @@ fn primera_vez(estado: Estado) -> bool {
         Estado::Listo { .. } => "listo",
         Estado::Llave => "llave",
         Estado::SinDriver => "sin-driver",
+        Estado::OtroDriver => "otro-driver",
+        Estado::SinVersion => "sin-version",
         Estado::Fallo => "fallo",
         Estado::SinInternet => "sin-internet",
     };
@@ -385,7 +453,7 @@ pub fn vigilar(avisos: Avisos, abrir: impl Fn() + Clone + 'static) {
                     "Kaze",
                     "chip",
                     "Preparando tu gráfica NVIDIA",
-                    "Se están descargando sus drivers. Puedes seguir usando el equipo; te aviso cuando estén.",
+                    "Se está descargando su driver. Puedes seguir usando el equipo; te aviso cuando estén.",
                     false,
                     &[("ver", "Ver cómo va")],
                     al_pulsar,
@@ -415,23 +483,18 @@ pub fn vigilar(avisos: Avisos, abrir: impl Fn() + Clone + 'static) {
                 );
             }
             Estado::SinDriver => {
-                let moderna = tarjetas_del_equipo().iter().find(|t| t.nvidia).is_none_or(|t| t.moderna);
-                let (titulo, cuerpo) = if moderna {
-                    (
-                        "Los drivers de NVIDIA no han cargado",
-                        "La gráfica va con el driver libre mientras tanto: todo funciona, pero los juegos \
-                         irán peor. Prueba a reiniciar el equipo.",
-                    )
-                } else {
-                    (
-                        "Tu gráfica va con el driver libre",
-                        "Los drivers de NVIDIA de esta versión no valen para tu tarjeta. El escritorio \
-                         funciona; los juegos y el vídeo pesado rinden poco.",
-                    )
-                };
-                avisos.publicar_sistema("Kaze", "chip", titulo, cuerpo, false, &[("ver", "Ver la gráfica")], al_pulsar);
+                avisos.publicar_sistema(
+                    "Kaze",
+                    "chip",
+                    "El driver de NVIDIA no ha cargado",
+                    "La gráfica va con el driver libre mientras tanto y Kaze pinta con el procesador. \
+                     Prueba a reiniciar el equipo.",
+                    false,
+                    &[("ver", "Ver la gráfica")],
+                    al_pulsar,
+                );
             }
-            Estado::Fallo | Estado::SinInternet => {}
+            Estado::Fallo | Estado::SinInternet | Estado::OtroDriver | Estado::SinVersion => {}
         }
         glib::ControlFlow::Continue
     });
@@ -731,9 +794,22 @@ pub fn pagina(canal: crate::ipc::Canal) -> (gtk::Box, crate::juegos::AlDia) {
             }
 
             let Some(nvidia) = tarjetas.iter().find(|t| t.nvidia) else {
+                if !tarjetas.is_empty() {
+                    let caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                    caja.add_css_class("ajustes-tarjeta");
+                    caja.append(&izquierda(gtk::Label::new(Some("El driver viene con Kaze"))));
+                    caja.append(&nota(
+                        "Las gráficas de Intel y AMD llevan su driver dentro del sistema: no hay nada que \
+                         instalar y se pone al día solo con cada actualización de Kaze OS.",
+                    ));
+                    contenido.append(&subtitulo("Driver"));
+                    contenido.append(&caja);
+                }
                 al_final(&contenido);
                 return;
             };
+            let familia = nvidia.familia.unwrap_or(Familia::Moderna);
+            let version = version_del_sistema();
             let falta_llave = matches!(estado, Some(Estado::Listo { llave: true } | Estado::Llave));
             let boton_reiniciar = || {
                 let boton = gtk::Button::with_label("Reiniciar ahora");
@@ -811,57 +887,61 @@ pub fn pagina(canal: crate::ipc::Canal) -> (gtk::Box, crate::juegos::AlDia) {
             contenido.append(&subtitulo("Drivers de NVIDIA"));
             if falta_llave {
                 contenido.append(&aviso(
-                    "Ya están descargados: falta darles permiso",
+                    "Ya está descargado: falta darle permiso",
                     "Lee los cuatro pasos de abajo y reinicia cuando quieras.",
                     Some(boton_reiniciar()),
                 ));
                 contenido.append(&guia_llave());
             } else if estado == Some(Estado::Listo { llave: false }) {
                 contenido.append(&aviso(
-                    "Ya están descargados",
-                    "Se activan al reiniciar el equipo.",
+                    "Ya está descargado",
+                    "Se activa al reiniciar el equipo.",
                     Some(boton_reiniciar()),
                 ));
             } else if estado == Some(Estado::Descargando) || (pedido.get() && estado.is_none()) {
                 let girando = gtk::Spinner::new();
                 girando.start();
                 let fila = aviso(
-                    "Descargando los drivers…",
+                    "Descargando el driver…",
                     "Son unos 5 GB: tarda según tu conexión. Puedes seguir usando el equipo y cerrar esta \
-                     ventana; Kaze te avisa cuando estén.",
+                     ventana; Kaze te avisa cuando esté.",
                     None,
                 );
                 fila.append(&girando);
                 contenido.append(&fila);
-            } else if nvidia.moderna && !con_drivers {
-                let instalar = gtk::Button::with_label("Instalar drivers de NVIDIA");
-                instalar.add_css_class("ajustes-opcion");
-                instalar.add_css_class("elegida");
-                instalar.set_valign(gtk::Align::Center);
-                let al_pedir = pedido.clone();
-                instalar.connect_clicked(move |boton| {
-                    boton.set_sensitive(false);
-                    al_pedir.set(true);
-                    let _ = std::fs::remove_file(glib::user_runtime_dir().join("kaze-grafica-listo"));
-                    let _ = std::process::Command::new("systemctl")
-                        .args(["start", "--no-block", "kaze-grafica-ahora.service"])
-                        .spawn()
-                        .map(|mut hijo| std::thread::spawn(move || hijo.wait()));
+            } else {
+                let que = sin_sus_drivers(familia, version);
+                let buscar = que.buscar.then(|| {
+                    let buscar = gtk::Button::with_label("Buscar driver para mi gráfica");
+                    buscar.add_css_class("ajustes-opcion");
+                    buscar.add_css_class("elegida");
+                    buscar.set_valign(gtk::Align::Center);
+                    let al_pedir = pedido.clone();
+                    buscar.connect_clicked(move |boton| {
+                        boton.set_sensitive(false);
+                        al_pedir.set(true);
+                        let _ = std::fs::remove_file(glib::user_runtime_dir().join("kaze-grafica-listo"));
+                        let _ = std::process::Command::new("systemctl")
+                            .args(["start", "--no-block", "kaze-grafica-ahora.service"])
+                            .spawn()
+                            .map(|mut hijo| std::thread::spawn(move || hijo.wait()));
+                    });
+                    buscar
                 });
                 let detalle = match estado {
-                    Some(Estado::SinInternet) => {
-                        "No se han podido descargar: comprueba que hay Internet y vuelve a intentarlo."
+                    Some(Estado::SinInternet) if que.buscar => {
+                        "No se ha podido descargar: comprueba que hay Internet y vuelve a intentarlo. Si lo \
+                         hay, puede que esa versión de Kaze OS aún no esté publicada: prueba más tarde."
                     }
-                    Some(Estado::Fallo) => "La última descarga no terminó bien. Puedes volver a intentarlo.",
-                    _ => sin_sus_drivers(true, false).1,
+                    Some(Estado::Fallo) if que.buscar => {
+                        "La última descarga no terminó bien. Puedes volver a intentarlo."
+                    }
+                    _ => que.detalle,
                 };
-                if matches!(estado, Some(Estado::SinInternet | Estado::Fallo)) {
+                if matches!(estado, Some(Estado::SinInternet | Estado::Fallo | Estado::SinVersion)) {
                     pedido.set(false);
                 }
-                contenido.append(&aviso(sin_sus_drivers(true, false).0, detalle, Some(instalar)));
-            } else {
-                let (nombre, detalle) = sin_sus_drivers(nvidia.moderna, con_drivers);
-                contenido.append(&aviso(nombre, detalle, None));
+                contenido.append(&aviso(que.titulo, detalle, buscar));
             }
             al_final(&contenido);
         })
@@ -921,14 +1001,41 @@ mod pruebas {
 
     #[test]
     fn lo_que_se_dice_sin_sus_drivers() {
-        // Una tarjeta anterior a las GTX 16xx: ni con la versión normal ni con la de drivers
-        assert_eq!(sin_sus_drivers(false, true).0, "Esta tarjeta necesita otros drivers");
-        assert_eq!(sin_sus_drivers(false, false), sin_sus_drivers(false, true));
-        assert_eq!(sin_sus_drivers(true, true).0, "Los drivers no han podido cargar");
-        assert_eq!(sin_sus_drivers(true, false).0, "Instalar los drivers de NVIDIA");
-        for (moderna, con_drivers) in [(false, true), (true, true), (true, false)] {
-            assert!(!sin_sus_drivers(moderna, con_drivers).1.contains("Suele arreglarse"));
+        // La GT 1030 en la versión normal o en la del driver actual: se le busca el suyo
+        for version in [None, Some(Familia::Moderna)] {
+            let que = sin_sus_drivers(Familia::Lts, version);
+            assert!(que.buscar && que.detalle.contains("580"));
         }
+        // En la suya y sin cargar: reiniciar, no hay nada que buscar
+        let que = sin_sus_drivers(Familia::Lts, Some(Familia::Lts));
+        assert!(!que.buscar && que.titulo == "El driver no ha podido cargar");
+        assert!(sin_sus_drivers(Familia::Moderna, None).buscar);
+        assert!(!sin_sus_drivers(Familia::Moderna, Some(Familia::Moderna)).buscar);
+        // Para las anteriores no hay driver, esté la versión que esté
+        for version in [None, Some(Familia::Moderna), Some(Familia::Lts)] {
+            let que = sin_sus_drivers(Familia::Antigua, version);
+            assert!(!que.buscar && que.titulo.starts_with("No hay driver"));
+        }
+    }
+
+    #[test]
+    fn a_cada_tarjeta_su_driver() {
+        // RTX 4060 de portátil, GTX 1650, RTX 2080
+        for modelo in [0x28e0, 0x1f82, 0x1e87] {
+            assert_eq!(familia_de(modelo), Familia::Moderna, "{modelo:04x}");
+        }
+        // GT 1030, GTX 1080 Ti, GTX 970, GTX 750 Ti, 840M, Titan V
+        for modelo in [0x1d01, 0x1b06, 0x13c2, 0x1380, 0x1341, 0x1d81] {
+            assert_eq!(familia_de(modelo), Familia::Lts, "{modelo:04x}");
+        }
+        // GT 710, GTX 680, GTX 780
+        for modelo in [0x128b, 0x1180, 0x1004] {
+            assert_eq!(familia_de(modelo), Familia::Antigua, "{modelo:04x}");
+        }
+        assert_eq!(de_esta_version(None), None);
+        assert_eq!(de_esta_version(Some("")), Some(Familia::Moderna));
+        assert_eq!(de_esta_version(Some("moderna\n")), Some(Familia::Moderna));
+        assert_eq!(de_esta_version(Some("580\n")), Some(Familia::Lts));
     }
 
     #[test]
@@ -980,7 +1087,7 @@ mod pruebas {
         poner("0000:01:00.1", "0x040300\n", "0x10de\n", "0x22be\n");
         let todas = tarjetas(&base, LISTA);
         assert_eq!(todas.len(), 2);
-        assert!(todas[0].nvidia && todas[0].moderna);
+        assert!(todas[0].nvidia && todas[0].familia == Some(Familia::Moderna));
         assert_eq!(todas[0].nombre, "NVIDIA GeForce RTX 4060 Max-Q / Mobile");
         assert!(!todas[1].nvidia);
         assert_eq!(todas[1].driver, "");
