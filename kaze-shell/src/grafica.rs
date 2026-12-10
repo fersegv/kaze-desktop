@@ -5,6 +5,10 @@
 //! cuando se le pide desde aquí. Mientras tanto se usa el driver libre. Aquí se
 //! enseña qué gráfica hay, con qué driver va y cómo está rindiendo, y se avisa
 //! de cuándo toca reiniciar o aceptar la llave del arranque seguro.
+//!
+//! El driver de NVIDIA viene dentro de Kaze OS y se pone al día con él: aquí se
+//! ve cuál hay puesto, se puede buscar uno nuevo y se avisa cuando llega.
+//! También se elige con qué se pinta (la gráfica o el procesador) y el modo ligero.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,12 +17,18 @@ use std::{
 
 use gtk::{glib, prelude::*};
 
+use kaze_ipc::{InfoEfectos, InfoGrafica, Ligero, MotivoProcesador, Orden, Pintado};
+
 use crate::{
+    actualizaciones::{Paso, Que},
     avisos::Avisos,
     widgets::pagina::{izquierda, nota, subtitulo, titulo},
 };
 
 const ESTADO: &str = "/run/kaze-grafica/estado";
+/// Lo que apunta `kaze-actualizar`: el driver puesto y el de la versión descargada.
+const DRIVER: &str = "/run/kaze-actualizar/driver";
+const ACTUALIZAR: &str = "/run/kaze-actualizar/estado";
 const TARJETAS: &str = "/sys/bus/pci/devices";
 /// La lista de hardware del sistema, para saber cómo se llama cada tarjeta.
 const NOMBRES: [&str; 2] = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"];
@@ -66,6 +76,81 @@ fn de_prueba() -> Option<PathBuf> {
 fn estado_actual() -> Option<Estado> {
     let archivo = de_prueba().map(|c| c.join("estado")).unwrap_or_else(|| PathBuf::from(ESTADO));
     std::fs::read_to_string(archivo).ok().and_then(|texto| leer(&texto))
+}
+
+/// El driver de NVIDIA que hay puesto y el que trae la versión de Kaze OS ya
+/// descargada (vacío si no lo trae o no hay ninguna).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Driver {
+    pub puesto: String,
+    pub preparado: String,
+}
+
+impl Driver {
+    /// La versión que se activará al reiniciar, si es otra que la puesta.
+    pub fn nuevo(&self) -> Option<&str> {
+        (!self.preparado.is_empty() && !self.puesto.is_empty() && self.preparado != self.puesto)
+            .then_some(self.preparado.as_str())
+    }
+}
+
+pub fn leer_driver(texto: &str) -> Driver {
+    let valor = |clave: &str| {
+        texto
+            .lines()
+            .find_map(|linea| linea.strip_prefix(clave)?.strip_prefix('='))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default()
+    };
+    Driver { puesto: valor("puesto"), preparado: valor("preparado") }
+}
+
+fn driver_actual() -> Driver {
+    let archivo = de_prueba().map(|c| c.join("driver")).unwrap_or_else(|| PathBuf::from(DRIVER));
+    std::fs::read_to_string(archivo).map(|texto| leer_driver(&texto)).unwrap_or_default()
+}
+
+fn paso_de_actualizar() -> Option<Paso> {
+    let archivo = de_prueba().map(|c| c.join("actualizar")).unwrap_or_else(|| PathBuf::from(ACTUALIZAR));
+    std::fs::read_to_string(archivo).ok().and_then(|texto| crate::actualizaciones::leer_paso(&texto))
+}
+
+/// Lo que se dice de los drivers de NVIDIA cuando la tarjeta va con el driver
+/// libre y no hay nada descargándose ni esperando: (título, detalle).
+pub fn sin_sus_drivers(moderna: bool, con_drivers: bool) -> (&'static str, &'static str) {
+    match (moderna, con_drivers) {
+        (false, _) => (
+            "Esta tarjeta necesita otros drivers",
+            "Los drivers de NVIDIA de esta versión de Kaze OS son para las GTX 16xx, RTX 20xx y \
+             posteriores, y no valen para esta. Va con el driver libre: el escritorio funciona, pero los \
+             juegos y el vídeo pesado rinden poco. Los drivers para esta tarjeta llegarán en una próxima \
+             versión de Kaze OS.",
+        ),
+        (true, true) => (
+            "Los drivers no han podido cargar",
+            "Mientras tanto la gráfica va con el driver libre y rinde menos. Reinicia el equipo; si sigue \
+             igual, crea un informe del equipo en Configuración → Actualizaciones para ver qué pasa.",
+        ),
+        (true, false) => (
+            "Instalar los drivers de NVIDIA",
+            "Tu gráfica va ahora con el driver libre. Con los de NVIDIA rinde mucho más en juegos y \
+             vídeo. Se descargan (unos 5 GB) mientras sigues usando el equipo y se activan al reiniciar.",
+        ),
+    }
+}
+
+/// Con qué se está pintando ahora, en una frase.
+pub fn texto_pintado(grafica: &InfoGrafica) -> &'static str {
+    match grafica.con_procesador {
+        None => "Ahora: con la gráfica.",
+        Some(MotivoProcesador::Elegido) => "Ahora: con el procesador, porque lo has elegido.",
+        Some(MotivoProcesador::DriverFlojo) => {
+            "Ahora: con el procesador, porque esta gráfica no rinde con el driver libre."
+        }
+        Some(MotivoProcesador::SinAceleracion) => {
+            "Ahora: con el procesador, porque este equipo no tiene aceleración gráfica."
+        }
+    }
 }
 
 /// Una tarjeta gráfica del equipo.
@@ -224,8 +309,64 @@ fn reiniciar() {
     let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
 }
 
+/// Cada cuánto se mira si la versión de Kaze OS descargada trae un driver nuevo.
+const MIRAR_DRIVER: Duration = Duration::from_secs(30 * 60);
+
+/// La versión de driver de la que ya se avisó (para no repetirlo en cada sesión).
+fn driver_avisado() -> PathBuf {
+    glib::user_data_dir().join("kaze/driver-avisado")
+}
+
+/// Avisa cuando la versión de Kaze OS descargada trae un driver de NVIDIA nuevo.
+fn vigilar_driver(avisos: Avisos, abrir: impl Fn() + Clone + 'static) {
+    let mirar = move || {
+        let Some(nuevo) = driver_actual().nuevo().map(str::to_string) else { return };
+        let marca = driver_avisado();
+        if std::fs::read_to_string(&marca).is_ok_and(|avisado| avisado.trim() == nuevo) {
+            return;
+        }
+        if let Some(carpeta) = marca.parent() {
+            let _ = std::fs::create_dir_all(carpeta);
+        }
+        let _ = std::fs::write(&marca, &nuevo);
+        let abrir = abrir.clone();
+        avisos.publicar_sistema(
+            "Kaze",
+            "chip",
+            &format!("Driver nuevo de NVIDIA: versión {nuevo}"),
+            "Ya está descargado con la última versión de Kaze OS. Se activa al reiniciar el equipo.",
+            false,
+            &[("reiniciar", "Reiniciar ahora"), ("ver", "Ver la gráfica")],
+            move |accion: &str| match accion {
+                "reiniciar" => reiniciar(),
+                _ => abrir(),
+            },
+        );
+    };
+    // Se pide a `kaze-actualizar` que apunte cómo está el sistema y, un momento
+    // después, se lee lo que ha apuntado
+    let ronda = move || {
+        if !tarjetas_del_equipo().iter().any(|t| t.driver == "nvidia") {
+            return;
+        }
+        crate::actualizaciones::pedir("info");
+        let mirar = mirar.clone();
+        let espera = if de_prueba().is_some() { 1 } else { 15 };
+        glib::timeout_add_local_once(Duration::from_secs(espera), mirar);
+    };
+    // La primera, cuando el equipo ya ha terminado de arrancar
+    let primera = ronda.clone();
+    let espera = if de_prueba().is_some() { 5 } else { 120 };
+    glib::timeout_add_local_once(Duration::from_secs(espera), primera);
+    glib::timeout_add_local(MIRAR_DRIVER, move || {
+        ronda();
+        glib::ControlFlow::Continue
+    });
+}
+
 /// Avisa de lo que va pasando con los drivers. `abrir` enseña Configuración → Gráfica.
 pub fn vigilar(avisos: Avisos, abrir: impl Fn() + Clone + 'static) {
+    vigilar_driver(avisos.clone(), abrir.clone());
     glib::timeout_add_local(Duration::from_secs(8), move || {
         let Some(estado) = estado_actual() else {
             return glib::ControlFlow::Continue;
@@ -274,16 +415,21 @@ pub fn vigilar(avisos: Avisos, abrir: impl Fn() + Clone + 'static) {
                 );
             }
             Estado::SinDriver => {
-                avisos.publicar_sistema(
-                    "Kaze",
-                    "chip",
-                    "Los drivers de NVIDIA no han cargado",
-                    "Kaze está usando el driver libre, así que todo funciona, pero los juegos irán peor. \
-                     Suele arreglarse con la siguiente actualización.",
-                    false,
-                    &[("ver", "Ver la gráfica")],
-                    al_pulsar,
-                );
+                let moderna = tarjetas_del_equipo().iter().find(|t| t.nvidia).is_none_or(|t| t.moderna);
+                let (titulo, cuerpo) = if moderna {
+                    (
+                        "Los drivers de NVIDIA no han cargado",
+                        "La gráfica va con el driver libre mientras tanto: todo funciona, pero los juegos \
+                         irán peor. Prueba a reiniciar el equipo.",
+                    )
+                } else {
+                    (
+                        "Tu gráfica va con el driver libre",
+                        "Los drivers de NVIDIA de esta versión no valen para tu tarjeta. El escritorio \
+                         funciona; los juegos y el vídeo pesado rinden poco.",
+                    )
+                };
+                avisos.publicar_sistema("Kaze", "chip", titulo, cuerpo, false, &[("ver", "Ver la gráfica")], al_pulsar);
             }
             Estado::Fallo | Estado::SinInternet => {}
         }
@@ -355,28 +501,106 @@ fn guia_llave() -> gtk::Box {
     guia
 }
 
-/// La página "Gráfica" de Configuración.
-pub fn pagina() -> gtk::Box {
+/// Una tarjeta con varias opciones, de las que una está elegida.
+fn fila_opciones<T: Copy + PartialEq + 'static>(
+    nombre: &str,
+    detalle: &str,
+    ahora: &str,
+    opciones: &[(T, &str)],
+    elegida: T,
+    al_elegir: impl Fn(T) + Clone + 'static,
+) -> gtk::Box {
+    let caja = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    caja.add_css_class("ajustes-tarjeta");
+    caja.append(&izquierda(gtk::Label::new(Some(nombre))));
+    caja.append(&nota(detalle));
+    let botones = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    botones.add_css_class("ajustes-opciones");
+    for (valor, texto) in opciones {
+        let boton = gtk::Button::with_label(texto);
+        boton.add_css_class("ajustes-opcion");
+        if *valor == elegida {
+            boton.add_css_class("elegida");
+        }
+        let (valor, al_elegir) = (*valor, al_elegir.clone());
+        boton.connect_clicked(move |_| al_elegir(valor));
+        botones.append(&boton);
+    }
+    caja.append(&botones);
+    caja.append(&nota(ahora));
+    caja
+}
+
+/// Cuándo se tocó por última vez lo que cuenta `kaze-actualizar`.
+fn actualizar_tocado() -> Option<std::time::SystemTime> {
+    let archivo = de_prueba().map(|c| c.join("actualizar")).unwrap_or_else(|| PathBuf::from(ACTUALIZAR));
+    std::fs::metadata(archivo).and_then(|datos| datos.modified()).ok()
+}
+
+/// Lo que rehace la página con lo que haya ahora.
+type Pintar = std::rc::Rc<dyn Fn()>;
+
+/// La página "Gráfica" de Configuración y cómo ponerla al día.
+pub fn pagina(canal: crate::ipc::Canal) -> (gtk::Box, crate::juegos::AlDia) {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
     let pagina = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pagina.add_css_class("ajustes-pagina");
     pagina.append(&titulo("Gráfica"));
     let contenido = gtk::Box::new(gtk::Orientation::Vertical, 0);
     pagina.append(&contenido);
 
-    // Lo que cambia mientras se mira: las medidas y el estado de los drivers
-    let medidas: std::rc::Rc<std::cell::RefCell<Option<Medidas>>> = Default::default();
-    let pedido = std::rc::Rc::new(std::cell::Cell::new(false));
-    let pintado: std::rc::Rc<std::cell::RefCell<String>> = Default::default();
+    // Lo que cambia mientras se mira: las medidas, el estado de los drivers y lo
+    // que cuenta Kaze de cómo está pintando
+    let medidas: Rc<RefCell<Option<Medidas>>> = Default::default();
+    let pedido = Rc::new(Cell::new(false));
+    let pintado: Rc<RefCell<String>> = Default::default();
+    let visto: Rc<RefCell<(InfoGrafica, InfoEfectos)>> = Default::default();
+    // Se ha elegido otra forma de pintar: vale desde el siguiente inicio de sesión
+    let cambiado = Rc::new(Cell::new(false));
+    // Buscando un driver nuevo (desde cuándo) y cómo acabó la última búsqueda
+    let buscando: Rc<Cell<Option<std::time::SystemTime>>> = Default::default();
+    let comprobado: Rc<Cell<Option<bool>>> = Default::default();
+    let repintar: Rc<RefCell<Option<Pintar>>> = Default::default();
 
-    let pintar = {
+    let pintar: Pintar = {
         let (contenido, medidas, pedido, pintado) = (contenido.clone(), medidas.clone(), pedido.clone(), pintado.clone());
-        std::rc::Rc::new(move || {
+        let (visto, cambiado, buscando, comprobado, repintar) =
+            (visto.clone(), cambiado.clone(), buscando.clone(), comprobado.clone(), repintar.clone());
+        Rc::new(move || {
             let tarjetas = tarjetas_del_equipo();
             let estado = estado_actual();
             let medidas = medidas.borrow().clone();
-            let con_drivers = Path::new("/usr/share/kaze/nvidia").exists();
+            let con_drivers = de_prueba().map(|c| c.join("nvidia")).unwrap_or_else(|| PathBuf::from("/usr/share/kaze/nvidia")).exists();
+            let driver = driver_actual();
+            let (grafica, efectos) = visto.borrow().clone();
+            // La búsqueda de driver termina cuando `kaze-actualizar` dice cómo ha ido
+            if let Some(desde) = buscando.get()
+                && actualizar_tocado().is_some_and(|tocado| tocado >= desde)
+            {
+                match paso_de_actualizar() {
+                    Some(Paso::Lista) => {
+                        buscando.set(None);
+                        comprobado.set(Some(true));
+                    }
+                    Some(Paso::Fallo(Que::Aplicar | Que::Comprobar)) => {
+                        buscando.set(None);
+                        comprobado.set(Some(false));
+                    }
+                    _ => {}
+                }
+            }
             // Solo se rehace la página si cambia algo de lo que enseña
-            let huella = format!("{tarjetas:?}{estado:?}{medidas:?}{}{con_drivers}", pedido.get());
+            let huella = format!(
+                "{tarjetas:?}{estado:?}{medidas:?}{}{con_drivers}{driver:?}{grafica:?}{efectos:?}{}{}{:?}",
+                pedido.get(),
+                cambiado.get(),
+                buscando.get().is_some(),
+                comprobado.get()
+            );
             if *pintado.borrow() == huella {
                 return;
             }
@@ -384,6 +608,55 @@ pub fn pagina() -> gtk::Box {
             while let Some(hijo) = contenido.first_child() {
                 contenido.remove(&hijo);
             }
+            let repintar = repintar.clone();
+            let otra_vez = move || {
+                if let Some(pintar) = repintar.borrow().clone() {
+                    pintar();
+                }
+            };
+
+            // Con qué se pinta y el modo ligero: valen para cualquier gráfica
+            let como_se_pinta = {
+                let (canal, cambiado, otra_vez) = (canal.clone(), cambiado.clone(), otra_vez.clone());
+                let mut ahora = texto_pintado(&grafica).to_string();
+                if cambiado.get() {
+                    ahora.push_str(" Lo que has elegido se aplicará al volver a iniciar sesión.");
+                }
+                fila_opciones(
+                    "Pintar las apps",
+                    "En automático se usa la gráfica, salvo que no rinda con el driver que tiene: entonces las \
+                     apps y Kaze pintan con el procesador, que va más suelto.",
+                    &ahora,
+                    &[
+                        (Pintado::Auto, "Automático"),
+                        (Pintado::Grafica, "Con la gráfica"),
+                        (Pintado::Procesador, "Con el procesador"),
+                    ],
+                    grafica.pintado,
+                    move |modo| {
+                        cambiado.set(true);
+                        canal.enviar(&Orden::Pintado { modo });
+                        otra_vez();
+                    },
+                )
+            };
+            let modo_ligero = {
+                let canal = canal.clone();
+                fila_opciones(
+                    "Modo ligero",
+                    "Animaciones más cortas, para que Kaze vaya suelto con gráficas modestas. En automático \
+                     se activa solo cuando hace falta.",
+                    if efectos.ligero_ahora { "Ahora: activado." } else { "Ahora: apagado." },
+                    &[(Ligero::Auto, "Automático"), (Ligero::Siempre, "Siempre"), (Ligero::Nunca, "Nunca")],
+                    efectos.ligero,
+                    move |modo| canal.enviar(&Orden::Ligero { modo }),
+                )
+            };
+            let al_final = |contenido: &gtk::Box| {
+                contenido.append(&subtitulo("Cómo se pinta"));
+                contenido.append(&como_se_pinta);
+                contenido.append(&modo_ligero);
+            };
 
             if tarjetas.is_empty() {
                 let tarjeta = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -391,6 +664,7 @@ pub fn pagina() -> gtk::Box {
                 tarjeta.append(&izquierda(gtk::Label::new(Some("No se ha encontrado ninguna tarjeta gráfica"))));
                 tarjeta.append(&nota("Kaze está pintando la pantalla con el procesador (pasa en las máquinas virtuales)."));
                 contenido.append(&tarjeta);
+                al_final(&contenido);
                 return;
             }
 
@@ -456,7 +730,10 @@ pub fn pagina() -> gtk::Box {
                 contenido.append(&caja);
             }
 
-            let Some(nvidia) = tarjetas.iter().find(|t| t.nvidia) else { return };
+            let Some(nvidia) = tarjetas.iter().find(|t| t.nvidia) else {
+                al_final(&contenido);
+                return;
+            };
             let falta_llave = matches!(estado, Some(Estado::Listo { llave: true } | Estado::Llave));
             let boton_reiniciar = || {
                 let boton = gtk::Button::with_label("Reiniciar ahora");
@@ -481,6 +758,54 @@ pub fn pagina() -> gtk::Box {
             };
 
             if nvidia.driver == "nvidia" {
+                // El driver viene con Kaze OS: cuál hay, si ha llegado uno nuevo, y buscarlo
+                contenido.append(&subtitulo("Drivers de NVIDIA"));
+                let version = medidas.as_ref().map(|m| m.version.clone()).filter(|v| !v.is_empty()).unwrap_or(driver.puesto.clone());
+                if let Some(nuevo) = driver.nuevo() {
+                    contenido.append(&aviso(
+                        &format!("Driver nuevo descargado: versión {nuevo}"),
+                        &format!("Ahora tienes la {}. La nueva se activa al reiniciar el equipo.", driver.puesto),
+                        Some(boton_reiniciar()),
+                    ));
+                } else if buscando.get().is_some() {
+                    let girando = gtk::Spinner::new();
+                    girando.start();
+                    let fila = aviso(
+                        "Buscando un driver nuevo…",
+                        "El driver viene dentro de Kaze OS: se mira si hay una versión nueva del sistema y, \
+                         si la hay, se descarga. Puedes seguir usando el equipo.",
+                        None,
+                    );
+                    fila.append(&girando);
+                    contenido.append(&fila);
+                } else {
+                    let buscar = gtk::Button::with_label("Buscar actualización");
+                    buscar.add_css_class("ajustes-opcion");
+                    buscar.set_valign(gtk::Align::Center);
+                    let ya_comprobado = comprobado.get();
+                    let (buscando, comprobado, otra_vez) = (buscando.clone(), comprobado.clone(), otra_vez.clone());
+                    buscar.connect_clicked(move |_| {
+                        buscando.set(Some(std::time::SystemTime::now()));
+                        comprobado.set(None);
+                        crate::actualizaciones::pedir("aplicar");
+                        otra_vez();
+                    });
+                    let detalle = match ya_comprobado {
+                        Some(true) => "Está al día: no hay un driver más nuevo publicado para Kaze OS.",
+                        Some(false) => "No se ha podido comprobar. Mira que haya Internet y vuelve a intentarlo.",
+                        None => {
+                            "El driver se pone al día junto con Kaze OS, y Kaze te avisa cuando llega uno \
+                             nuevo. También puedes buscarlo ahora."
+                        }
+                    };
+                    let nombre = if version.is_empty() {
+                        "Driver de NVIDIA instalado".to_string()
+                    } else {
+                        format!("Versión instalada: {version}")
+                    };
+                    contenido.append(&aviso(&nombre, detalle, Some(buscar)));
+                }
+                al_final(&contenido);
                 return;
             }
             contenido.append(&subtitulo("Drivers de NVIDIA"));
@@ -508,14 +833,7 @@ pub fn pagina() -> gtk::Box {
                 );
                 fila.append(&girando);
                 contenido.append(&fila);
-            } else if con_drivers {
-                contenido.append(&aviso(
-                    "No han podido cargar",
-                    "Kaze está usando el driver libre: todo funciona, pero los juegos y el vídeo rinden menos. \
-                     Suele arreglarse con la siguiente actualización del sistema.",
-                    None,
-                ));
-            } else if nvidia.moderna {
+            } else if nvidia.moderna && !con_drivers {
                 let instalar = gtk::Button::with_label("Instalar drivers de NVIDIA");
                 instalar.add_css_class("ajustes-opcion");
                 instalar.add_css_class("elegida");
@@ -535,37 +853,36 @@ pub fn pagina() -> gtk::Box {
                         "No se han podido descargar: comprueba que hay Internet y vuelve a intentarlo."
                     }
                     Some(Estado::Fallo) => "La última descarga no terminó bien. Puedes volver a intentarlo.",
-                    _ => {
-                        "Tu gráfica va ahora con el driver libre. Con los de NVIDIA rinde mucho más en juegos y \
-                         vídeo. Se descargan (unos 5 GB) mientras sigues usando el equipo y se activan al reiniciar."
-                    }
+                    _ => sin_sus_drivers(true, false).1,
                 };
                 if matches!(estado, Some(Estado::SinInternet | Estado::Fallo)) {
                     pedido.set(false);
                 }
-                contenido.append(&aviso("Instalar los drivers de NVIDIA", detalle, Some(instalar)));
+                contenido.append(&aviso(sin_sus_drivers(true, false).0, detalle, Some(instalar)));
             } else {
-                contenido.append(&aviso(
-                    "Esta gráfica usa el driver libre",
-                    "Los drivers de NVIDIA que trae Kaze OS son para las GTX 16xx, RTX 20xx y posteriores. \
-                     Los de tarjetas anteriores llegarán más adelante.",
-                    None,
-                ));
+                let (nombre, detalle) = sin_sus_drivers(nvidia.moderna, con_drivers);
+                contenido.append(&aviso(nombre, detalle, None));
             }
+            al_final(&contenido);
         })
     };
+    repintar.replace(Some(pintar.clone()));
 
     // Mientras la página se ve: medidas nuevas cada tres segundos (en otro hilo,
-    // `nvidia-smi` tarda un momento) y el estado de los drivers
-    let viva = std::rc::Rc::new(std::cell::Cell::new(false));
+    // `nvidia-smi` tarda un momento) y el estado de los drivers. La primera
+    // medida espera a que la página haya terminado de aparecer: si no, mide el
+    // trabajo de enseñarla
+    let viva = Rc::new(Cell::new(false));
     let (al_ver, viva_al_ver, medidas_al_ver) = (pintar.clone(), viva.clone(), medidas.clone());
     pagina.connect_map(move |_| {
         if viva_al_ver.replace(true) {
             return;
         }
         al_ver();
+        crate::actualizaciones::pedir("info");
         let (pintar, viva, medidas) = (al_ver.clone(), viva_al_ver.clone(), medidas_al_ver.clone());
         glib::spawn_future_local(async move {
+            glib::timeout_future(Duration::from_millis(700)).await;
             while viva.get() {
                 let nuevas = gtk::gio::spawn_blocking(medir).await.ok().flatten();
                 if !viva.get() {
@@ -579,12 +896,48 @@ pub fn pagina() -> gtk::Box {
     });
     pagina.connect_unmap(move |_| viva.set(false));
 
-    pagina
+    let al_dia: crate::juegos::AlDia = Rc::new(move |info: &kaze_ipc::InfoPantalla| {
+        visto.replace((info.grafica.clone(), info.efectos.clone()));
+        pintar();
+    });
+    (pagina, al_dia)
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn el_driver_puesto_y_el_que_viene() {
+        let igual = leer_driver("puesto=595.58.03\npreparado=595.58.03\n");
+        assert_eq!(igual.puesto, "595.58.03");
+        assert_eq!(igual.nuevo(), None);
+        assert_eq!(leer_driver("puesto=595.58.03\npreparado=595.71.05\n").nuevo(), Some("595.71.05"));
+        // Nada descargado, o un equipo sin el driver de NVIDIA cargado
+        assert_eq!(leer_driver("puesto=595.58.03\npreparado=\n").nuevo(), None);
+        assert_eq!(leer_driver("puesto=\npreparado=595.71.05\n").nuevo(), None);
+        assert_eq!(leer_driver(""), Driver::default());
+    }
+
+    #[test]
+    fn lo_que_se_dice_sin_sus_drivers() {
+        // Una tarjeta anterior a las GTX 16xx: ni con la versión normal ni con la de drivers
+        assert_eq!(sin_sus_drivers(false, true).0, "Esta tarjeta necesita otros drivers");
+        assert_eq!(sin_sus_drivers(false, false), sin_sus_drivers(false, true));
+        assert_eq!(sin_sus_drivers(true, true).0, "Los drivers no han podido cargar");
+        assert_eq!(sin_sus_drivers(true, false).0, "Instalar los drivers de NVIDIA");
+        for (moderna, con_drivers) in [(false, true), (true, true), (true, false)] {
+            assert!(!sin_sus_drivers(moderna, con_drivers).1.contains("Suele arreglarse"));
+        }
+    }
+
+    #[test]
+    fn con_que_se_pinta() {
+        let mut grafica = InfoGrafica::default();
+        assert_eq!(texto_pintado(&grafica), "Ahora: con la gráfica.");
+        grafica.con_procesador = Some(MotivoProcesador::DriverFlojo);
+        assert!(texto_pintado(&grafica).contains("no rinde con el driver libre"));
+    }
 
     #[test]
     fn estados() {

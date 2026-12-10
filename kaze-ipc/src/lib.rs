@@ -330,6 +330,123 @@ pub struct InfoPantalla {
     /// Con un juego a pantalla completa, el monitor va a su ritmo
     #[serde(default = "encendido")]
     pub variable: bool,
+    /// Cuánto se mueve Kaze: el estilo elegido y lo que está encendido
+    #[serde(default)]
+    pub efectos: InfoEfectos,
+    /// Con qué se pinta la pantalla: con la gráfica o con el procesador
+    #[serde(default)]
+    pub grafica: InfoGrafica,
+}
+
+/// Con qué pinta Kaze (y las apps) la pantalla.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Pintado {
+    /// Con la gráfica, salvo que no rinda: entonces, con el procesador
+    #[default]
+    Auto,
+    /// Siempre con el procesador
+    Procesador,
+    /// Siempre con la gráfica
+    Grafica,
+}
+
+/// Por qué se está pintando con el procesador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotivoProcesador {
+    /// Se ha elegido en Configuración
+    Elegido,
+    /// La gráfica va con un driver con el que no rinde
+    DriverFlojo,
+    /// No hay aceleración (una máquina virtual, por ejemplo)
+    SinAceleracion,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct InfoGrafica {
+    /// Lo elegido (se aplica al volver a iniciar sesión)
+    pub pintado: Pintado,
+    /// Si ahora se pinta con el procesador, por qué
+    pub con_procesador: Option<MotivoProcesador>,
+    /// El driver que lleva la pantalla ("nvidia", "nouveau", "amdgpu", "i915"…)
+    pub driver: String,
+}
+
+/// Cuánto se mueve Kaze.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Estilo {
+    /// Todo lo que hace a Kaze suyo
+    #[default]
+    Tinta,
+    /// El mismo aspecto, con movimientos cortos
+    Sencillo,
+    /// Todo al instante
+    SinEfectos,
+}
+
+/// Cuándo se usa el modo ligero (los efectos, en su versión barata).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Ligero {
+    /// Lo decide Kaze según la gráfica del equipo
+    #[default]
+    Auto,
+    Siempre,
+    Nunca,
+}
+
+/// Cada cosa que se puede encender o apagar por separado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Efecto {
+    /// Las ventanas se animan al abrirse y al cerrarse
+    Ventanas,
+    /// La ventana se levanta un poco mientras se arrastra
+    Arrastre,
+    /// Los efectos siguen igual con el equipo desenchufado
+    ConBateria,
+}
+
+/// Por qué están los efectos a medio gas ahora mismo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pausa {
+    /// Hay un juego a pantalla completa
+    Juego,
+    /// El equipo va con batería
+    Bateria,
+}
+
+/// El estilo elegido, lo que está encendido y cómo está la cosa ahora.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InfoEfectos {
+    pub estilo: Estilo,
+    pub ventanas: bool,
+    pub arrastre: bool,
+    pub con_bateria: bool,
+    pub ligero: Ligero,
+    /// Si el modo ligero está puesto ahora (lo haya elegido alguien o Kaze)
+    pub ligero_ahora: bool,
+    /// Si el equipo tiene batería (un portátil)
+    pub hay_bateria: bool,
+    pub pausa: Option<Pausa>,
+}
+
+impl Default for InfoEfectos {
+    fn default() -> Self {
+        InfoEfectos {
+            estilo: Estilo::Tinta,
+            ventanas: true,
+            arrastre: true,
+            con_bateria: false,
+            ligero: Ligero::Auto,
+            ligero_ahora: false,
+            hay_bateria: false,
+            pausa: None,
+        }
+    }
 }
 
 fn escala_normal() -> f64 {
@@ -429,6 +546,11 @@ pub enum Evento {
     /// Hay (o ya no hay) un juego delante: mientras tanto la shell no gasta en
     /// lo que no se ve. Se repite al conectar.
     Juego { activo: bool },
+    /// A la gráfica le cuesta pintar el escritorio: Kaze ha pasado al modo ligero
+    GraficaJusta,
+    /// Cuántas imágenes ha pintado Kaze en el último segundo, entre todas las
+    /// pantallas (solo mientras se pide con `MedirRitmo`)
+    Ritmo { imagenes: u32 },
     /// Se ha hecho una captura de pantalla. `ruta` es la imagen de la pantalla entera
     /// (PNG, en píxeles de verdad); `escala` pasa de píxeles lógicos a reales.
     /// `ventanas`: las ventanas visibles, de la de arriba a la de abajo (para elegir
@@ -488,6 +610,16 @@ pub enum Orden {
         #[serde(default)]
         pantalla: Option<String>,
     },
+    /// Elegir cuánto se mueve Kaze
+    Estilo { estilo: Estilo },
+    /// Encender o apagar una cosa concreta
+    Efecto { efecto: Efecto, activar: bool },
+    /// Cuándo usar el modo ligero
+    Ligero { modo: Ligero },
+    /// Con qué pintar la pantalla (vale desde el siguiente inicio de sesión)
+    Pintado { modo: Pintado },
+    /// Empezar a contar (o dejar de contar) las imágenes que pinta Kaze por segundo
+    MedirRitmo { activar: bool },
     /// Que el juego a pantalla completa vaya (o no) directo al monitor
     PintadoDirecto { activar: bool },
     /// Que el monitor vaya (o no) al ritmo del juego a pantalla completa
@@ -541,6 +673,19 @@ pub fn de_linea<'a, T: Deserialize<'a>>(linea: &'a str) -> Option<T> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn como_se_pinta_y_cuanto_se_mueve() {
+        let orden = Orden::Pintado { modo: Pintado::Procesador };
+        assert_eq!(a_linea(&orden), "{\"orden\":\"pintado\",\"modo\":\"procesador\"}\n");
+        assert_eq!(de_linea::<Orden>("{\"orden\":\"ligero\",\"modo\":\"nunca\"}\n"), Some(Orden::Ligero { modo: Ligero::Nunca }));
+        assert_eq!(a_linea(&Evento::GraficaJusta), "{\"evento\":\"grafica_justa\"}\n");
+        // Lo que no cuenta un Kaze anterior se da por lo de siempre
+        let grafica = InfoGrafica::default();
+        assert_eq!((grafica.pintado, grafica.con_procesador), (Pintado::Auto, None));
+        let efectos = InfoEfectos::default();
+        assert_eq!((efectos.estilo, efectos.ligero, efectos.ligero_ahora), (Estilo::Tinta, Ligero::Auto, false));
+    }
 
     #[test]
     fn ida_y_vuelta() {

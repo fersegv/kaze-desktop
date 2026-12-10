@@ -57,7 +57,7 @@ pub fn registrar(conexion: &gio::DBusConnection) {
                         crate::RUTA,
                         "org.freedesktop.impl.portal.Settings",
                         "SettingChanged",
-                        Some(&(*espacio, clave.as_str(), valor.to_variant()).to_variant()),
+                        Some(&(*espacio, clave.as_str(), valor.clone()).to_variant()),
                     );
                 }
             }
@@ -86,7 +86,7 @@ fn atender(metodo: &str, parametros: &glib::Variant, invocacion: gio::DBusMethod
                 return;
             };
             match todo.get_mut(&espacio).and_then(|valores| valores.remove(&clave)) {
-                Some(valor) => invocacion.return_value(Some(&(valor.to_variant(),).to_variant())),
+                Some(valor) => invocacion.return_value(Some(&(valor,).to_variant())),
                 None => invocacion.return_dbus_error("org.freedesktop.portal.Error.NotFound", "Ese ajuste no existe"),
             }
         }

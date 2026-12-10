@@ -13,6 +13,8 @@ set -u
 
 carpeta=/run/kaze-actualizar
 estado=$carpeta/estado
+modulos_cargados=/sys/module
+versiones=/sysroot/ostree/deploy
 
 decir() {
     echo "$*" >"$estado.nuevo"
@@ -21,10 +23,34 @@ decir() {
     echo "Kaze: actualizaciones: $*"
 }
 
+# El driver de NVIDIA viene dentro del sistema: se apunta cuál hay puesto y cuál
+# trae la versión descargada (la que se activa al reiniciar), para avisar cuando
+# llega uno nuevo. Sin NVIDIA o sin nada descargado, queda vacío.
+apuntar_driver() {
+    local puesto="" preparado="" huella serie raiz modulo
+    [ -r "$modulos_cargados/nvidia/version" ] && puesto=$(cat "$modulos_cargados/nvidia/version")
+    if [ -n "$puesto" ] && command -v jq >/dev/null; then
+        huella=$(jq -r '.status.staged.ostree.checksum // empty' "$carpeta/sistema.json" 2>/dev/null)
+        serie=$(jq -r '.status.staged.ostree.deploySerial // 0' "$carpeta/sistema.json" 2>/dev/null)
+        if [ -n "$huella" ]; then
+            for raiz in "$versiones"/*/deploy/"$huella.$serie"; do
+                [ -d "$raiz/usr/lib/modules" ] || continue
+                modulo=$(find "$raiz/usr/lib/modules" -name 'nvidia.ko*' -print -quit 2>/dev/null)
+                [ -n "$modulo" ] && preparado=$(modinfo -F version "$modulo" 2>/dev/null)
+                break
+            done
+        fi
+    fi
+    printf 'puesto=%s\npreparado=%s\n' "$puesto" "$preparado" >"$carpeta/driver.nuevo"
+    chmod 644 "$carpeta/driver.nuevo"
+    mv -f "$carpeta/driver.nuevo" "$carpeta/driver"
+}
+
 apuntar() {
     bootc status --format=json >"$carpeta/sistema.nuevo" 2>/dev/null || return 1
     chmod 644 "$carpeta/sistema.nuevo"
     mv -f "$carpeta/sistema.nuevo" "$carpeta/sistema.json"
+    apuntar_driver
 }
 
 command -v bootc >/dev/null || exit 0

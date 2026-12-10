@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.9.3",
+      "nombre": "Mistral",
+      "titulo": "Suelto en cualquier equipo",
+      "fecha": "2026-12-07",
+      "cambios": [
+        "Si la gráfica no rinde con el driver que tiene, Kaze y las apps pintan con el procesador y pasan solos al modo ligero. Se elige en Configuración → Gráfica.",
+        "Gráfica: se ve la versión del driver de NVIDIA, se puede buscar una nueva y Kaze avisa cuando llega. Y con ventanas abiertas, el escritorio en reposo gasta mucho menos.",
+        "Aviso si Kaze está en un USB lento, actualizaciones que no frenan el equipo y un informe del equipo en un clic en Configuración → Actualizaciones."
+      ]
+    },
+    {
       "version": "0.9.2",
       "nombre": "Mistral",
       "titulo": "Más firme al cambiar de pantalla y al jugar",

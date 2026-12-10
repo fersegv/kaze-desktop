@@ -164,6 +164,9 @@ impl Kaze {
     /// Hace palpitar una ventana un momento.
     pub fn palpitar(&mut self, ventana: &Window) {
         self.dialogos.latidos.retain(|(v, _)| v != ventana);
+        if self.efectos.elegido.estilo == kaze_ipc::Estilo::SinEfectos {
+            return;
+        }
         self.dialogos.latidos.push((ventana.clone(), Instant::now()));
         self.pedir_fotograma();
     }

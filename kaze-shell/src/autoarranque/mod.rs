@@ -36,6 +36,34 @@ const YA_LO_HACE_KAZE: &[&str] = &[
     "kded5",
 ];
 
+/// Programas que en Kaze no hacen nada: el llavero de KDE (Kaze usa otro) y el
+/// panel de NVIDIA, que al iniciar sesión solo sabe ajustar el escritorio antiguo (X11).
+const NO_HACEN_NADA: &[&str] = &["pam_kwallet_init", "nvidia-settings"];
+
+/// Ayudantes de máquinas virtuales (portapapeles y pantalla compartidos con el
+/// equipo anfitrión): solo tienen sentido dentro de una.
+const DE_MAQUINA_VIRTUAL: &[&str] = &["spice-vdagent", "vboxclient", "vmware-user"];
+
+/// ¿Sobra este programa al iniciar sesión en este equipo?
+pub fn sobra(programa: &str, en_maquina_virtual: bool) -> bool {
+    let programa = programa.to_lowercase();
+    NO_HACEN_NADA.contains(&programa.as_str())
+        || (!en_maquina_virtual && DE_MAQUINA_VIRTUAL.iter().any(|ayudante| programa.starts_with(ayudante)))
+}
+
+/// Dentro de una máquina virtual el procesador lo dice (la marca "hypervisor").
+pub fn es_maquina_virtual(procesador: &str) -> bool {
+    procesador
+        .lines()
+        .filter(|linea| linea.starts_with("flags"))
+        .any(|linea| linea.split_whitespace().any(|marca| marca == "hypervisor"))
+}
+
+fn en_maquina_virtual() -> bool {
+    static VIRTUAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VIRTUAL.get_or_init(|| std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|texto| es_maquina_virtual(&texto)))
+}
+
 /// Una app de inicio.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entrada {
@@ -135,7 +163,7 @@ fn entrada_de(archivo: &str, campos: &HashMap<String, String>, del_sistema: bool
     };
     let programa = crate::apps::separar_comando(&comando).into_iter().next().unwrap_or_default();
     let nombre_programa = Path::new(&programa).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    if YA_LO_HACE_KAZE.contains(&nombre_programa.as_str()) {
+    if YA_LO_HACE_KAZE.contains(&nombre_programa.as_str()) || sobra(&nombre_programa, en_maquina_virtual()) {
         return None;
     }
     let mut nombre = traducido("Name");
@@ -374,6 +402,23 @@ fn lanzar(entrada: &Entrada) {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn lo_que_sobra_en_cada_equipo() {
+        // En un equipo de verdad, fuera los ayudantes de máquinas virtuales
+        for programa in ["spice-vdagent", "VBoxClient-all", "vmware-user-suid-wrapper"] {
+            assert!(sobra(programa, false), "{programa}");
+            assert!(!sobra(programa, true), "{programa}");
+        }
+        // Nunca hacen nada en Kaze
+        assert!(sobra("pam_kwallet_init", true));
+        assert!(sobra("nvidia-settings", false));
+        // Lo demás se queda
+        assert!(!sobra("xdg-user-dirs-update", false));
+        assert!(!sobra("discord", false));
+        assert!(es_maquina_virtual("processor\t: 0\nflags\t\t: fpu vme hypervisor lahf_lm\n"));
+        assert!(!es_maquina_virtual("processor\t: 0\nflags\t\t: fpu vme lahf_lm\nmodel name\t: hypervisor\n"));
+    }
 
     #[test]
     fn solo_las_de_kaze() {

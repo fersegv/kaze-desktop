@@ -120,6 +120,8 @@ impl Kaze {
             fondo: self.fondos.eleccion.clone(),
             directo: self.pantalla.directo,
             variable: self.pantalla.variable,
+            efectos: self.info_efectos(),
+            grafica: self.info_grafica(),
             en_ventana: self.modo_ventana,
             pantalla_completa: self.pantalla.completa,
         }

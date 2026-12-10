@@ -27,13 +27,16 @@ use smithay::{
     utils::{Logical, Physical, Point, Size, Transform},
 };
 
-use crate::Kaze;
+use crate::{Kaze, efectos::Animacion};
 
 /// Cuánto dura la animación de cerrar. Cerrar debe ser más rápido que abrir:
 /// cuando quieres que algo se vaya, que se vaya ya.
 const DURACION_CIERRE: Duration = Duration::from_millis(200);
 /// Tamaño final de la ventana al desaparecer (0.92 = se encoge hasta el 92%).
 const ESCALA_FINAL: f64 = 0.92;
+/// El cierre corto (estilo sencillo, modo ligero, con batería o jugando).
+const CIERRE_CORTO: Duration = Duration::from_millis(110);
+const ESCALA_CORTA: f64 = 0.97;
 
 /// Una ventana que se está cerrando: su foto y desde cuándo.
 pub struct Cierre {
@@ -45,6 +48,9 @@ pub struct Cierre {
     /// Centro de la ventana: se encoge hacia aquí
     centro: Point<i32, Physical>,
     inicio: Instant,
+    /// Lo que dura y hasta qué tamaño se encoge
+    dura: Duration,
+    hasta: f64,
     /// La pantalla donde estaba (la foto se pinta solo en ella)
     pub salida: Option<smithay::output::Output>,
 }
@@ -93,22 +99,24 @@ impl Cierre {
             posicion: esquina.to_physical_precise_round::<f64, i32>(escala).to_f64(),
             centro: centro.to_physical_precise_round(escala),
             inicio: Instant::now(),
+            dura: DURACION_CIERRE,
+            hasta: ESCALA_FINAL,
             salida: None,
         })
     }
 
     /// ¿Ha terminado ya la animación?
     pub fn terminado(&self) -> bool {
-        self.inicio.elapsed() >= DURACION_CIERRE
+        self.inicio.elapsed() >= self.dura
     }
 
     /// Cómo se ve la foto en este fotograma: cada vez más pequeña y transparente.
     pub fn elemento(&self) -> RescaleRenderElement<TextureRenderElement<GlesTexture>> {
-        let t = (self.inicio.elapsed().as_secs_f64() / DURACION_CIERRE.as_secs_f64()).clamp(0.0, 1.0);
+        let t = (self.inicio.elapsed().as_secs_f64() / self.dura.as_secs_f64()).clamp(0.0, 1.0);
         // Empieza rápido y frena al final
         let avance = 1.0 - (1.0 - t).powi(3);
         let opacidad = (1.0 - avance) as f32;
-        let escala = 1.0 + (ESCALA_FINAL - 1.0) * avance;
+        let escala = 1.0 + (self.hasta - 1.0) * avance;
 
         let imagen = TextureRenderElement::from_texture_buffer(
             self.posicion,
@@ -125,6 +133,10 @@ impl Cierre {
 impl Kaze {
     /// Hace la foto de despedida de la ventana de `superficie` y empieza su animación de cierre.
     pub fn fotografiar_cierre(&mut self, superficie: &WlSurface) {
+        let animacion = self.animacion_ventanas();
+        if animacion == Animacion::Ninguna {
+            return;
+        }
         let Some(ventana) = self
             .space
             .elements()
@@ -153,6 +165,10 @@ impl Kaze {
         };
         if let Some(mut cierre) = foto {
             cierre.salida = salida;
+            if animacion == Animacion::Corta {
+                cierre.dura = CIERRE_CORTO;
+                cierre.hasta = ESCALA_CORTA;
+            }
             self.cierres.push(cierre);
         }
     }

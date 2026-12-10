@@ -115,6 +115,10 @@ pub struct Kaze {
     pub dialogos: crate::dialogos::Dialogos,
     /// Qué ventanas son juegos y si hay uno delante
     pub juegos: crate::juegos::Juegos,
+    /// Cuánto se mueve Kaze: lo elegido en Configuración y cómo está el equipo
+    pub efectos: crate::efectos::Efectos,
+    /// Con qué se pinta: con la gráfica o con el procesador
+    pub grafica: crate::suelo::Grafica,
     /// Modo ventana: dónde estaba el ratón de tu escritorio la última vez (para
     /// saber cuánto se ha movido cuando un juego se queda con él)
     pub raton_anterior: Option<Point<f64, Logical>>,
@@ -286,6 +290,8 @@ impl Kaze {
             compartir: Default::default(),
             dialogos: Default::default(),
             juegos: Default::default(),
+            efectos: crate::efectos::Efectos::nuevos(),
+            grafica: Default::default(),
             raton_anterior: None,
             memoria: Default::default(),
             activacion,

@@ -172,7 +172,10 @@ impl Kaze {
         let pantalla_logica = pantalla.to_f64().to_logical(escala);
         let mut elementos = Vec::new();
         let Some((_, desde)) = &self.fondos.actual else { return elementos };
-        let t = (desde.elapsed().as_secs_f64() / TIEMPO_FUNDIDO.as_secs_f64()).min(1.0);
+        let mut t = (desde.elapsed().as_secs_f64() / TIEMPO_FUNDIDO.as_secs_f64()).min(1.0);
+        if self.efectos.elegido.estilo == kaze_ipc::Estilo::SinEfectos {
+            t = 1.0;
+        }
         // Suave al principio y al final
         let opacidad = (t * t * (3.0 - 2.0 * t)) as f32;
         if t >= 1.0 {

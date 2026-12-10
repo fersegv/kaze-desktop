@@ -204,7 +204,7 @@ fn carpeta() -> PathBuf {
     de_prueba().unwrap_or_else(|| PathBuf::from(CARPETA))
 }
 
-fn pedir(que: &'static str) {
+pub(crate) fn pedir(que: &'static str) {
     if de_prueba().is_some() {
         return;
     }

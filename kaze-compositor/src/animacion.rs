@@ -11,7 +11,7 @@ use std::{
 
 use smithay::desktop::{Space, Window};
 
-use crate::ventana::Ventana;
+use crate::{efectos::Animacion, ventana::Ventana};
 
 /// Cuánto dura como mucho la animación de abrir una ventana.
 const DURACION_APERTURA: Duration = Duration::from_millis(700);
@@ -23,6 +23,9 @@ const TIEMPO_FUNDIDO: f64 = 0.16;
 /// (1.0 = sin rebote, valores menores = más rebote).
 const MUELLE_FRECUENCIA_HZ: f64 = 2.4;
 const MUELLE_AMORTIGUACION: f64 = 0.62;
+/// La apertura corta (estilo sencillo, modo ligero, con batería o jugando).
+const APERTURA_CORTA: Duration = Duration::from_millis(140);
+const ESCALA_CORTA: f64 = 0.97;
 
 /// Posición de un muelle amortiguado que sale de 0 y se asienta en 1.
 /// `t` es el tiempo en segundos desde que empezó el movimiento.
@@ -63,7 +66,7 @@ pub struct Aperturas {
 impl Aperturas {
     /// Devuelve el estado de una ventana en este fotograma.
     /// La primera vez que vemos una ventana con contenido, empieza su animación.
-    pub fn progreso(&mut self, ventana: &Window) -> Estado {
+    pub fn progreso(&mut self, ventana: &Window, animacion: Animacion) -> Estado {
         // Los menús sueltos de X11 salen tal cual, sin animación
         if ventana.es_suelta() {
             return Estado { opacidad: 1.0, escala: 1.0, recien_abierta: false };
@@ -85,10 +88,24 @@ impl Aperturas {
         };
 
         let t = inicio.elapsed();
-        if t >= DURACION_APERTURA {
+        let dura = match animacion {
+            Animacion::Completa => DURACION_APERTURA,
+            Animacion::Corta => APERTURA_CORTA,
+            Animacion::Ninguna => Duration::ZERO,
+        };
+        if t >= dura {
             return Estado { opacidad: 1.0, escala: 1.0, recien_abierta: false };
         }
         let t = t.as_secs_f64();
+        if animacion == Animacion::Corta {
+            // Sin rebote: aparece y se asienta a la vez
+            let avance = suave(t / APERTURA_CORTA.as_secs_f64());
+            return Estado {
+                opacidad: avance as f32,
+                escala: ESCALA_CORTA + (1.0 - ESCALA_CORTA) * avance,
+                recien_abierta: false,
+            };
+        }
         let opacidad = suave(t / TIEMPO_FUNDIDO) as f32;
         let escala = ESCALA_INICIAL
             + (1.0 - ESCALA_INICIAL) * muelle(t, MUELLE_FRECUENCIA_HZ, MUELLE_AMORTIGUACION);
@@ -111,7 +128,14 @@ impl Aperturas {
 
 #[cfg(test)]
 mod pruebas {
-    use super::muelle;
+    use super::{muelle, suave};
+
+    #[test]
+    fn la_apertura_corta_no_se_pasa() {
+        let maximo = (0..=100).map(|paso| suave(paso as f64 / 100.0)).fold(0.0, f64::max);
+        assert!(maximo <= 1.0);
+        assert_eq!(suave(1.0), 1.0);
+    }
 
     #[test]
     fn el_muelle_empieza_en_cero_y_acaba_en_uno() {

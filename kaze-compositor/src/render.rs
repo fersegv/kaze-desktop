@@ -91,8 +91,9 @@ impl Kaze {
         self.refrescar_puntero();
 
         let ventanas: Vec<Window> = self.space.elements().cloned().collect();
+        let animacion = self.animacion_ventanas();
         for ventana in ventanas {
-            if !self.aperturas.progreso(&ventana).recien_abierta {
+            if !self.aperturas.progreso(&ventana, animacion).recien_abierta {
                 continue;
             }
             // A pantalla completa o maximizada ya está en su sitio: solo le damos el teclado
@@ -250,6 +251,7 @@ impl Kaze {
         // sus menús sueltos); si otra ventana se le pone delante, vuelve a su sitio
         let arriba = self.completa_arriba(salida);
         let mut pasada = false;
+        let animacion = self.animacion_ventanas();
         let ventanas: Vec<Window> = self.space.elements().rev().cloned().collect();
         for ventana in ventanas {
             let es_la_completa = arriba.as_ref() == Some(&ventana);
@@ -267,7 +269,7 @@ impl Kaze {
             if !caja.overlaps(zona) {
                 continue;
             }
-            let estado = self.aperturas.progreso(&ventana);
+            let estado = self.aperturas.progreso(&ventana, animacion);
             // Apertura × efecto de levantar/aterrizar al arrastrar
             let (opacidad_arrastre, escala_arrastre) = self.efecto_arrastre(&ventana);
             let opacidad = estado.opacidad * opacidad_arrastre;

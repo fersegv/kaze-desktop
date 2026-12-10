@@ -136,6 +136,7 @@ struct Partes {
     nota_raton: gtk::Label,
     /// Pone al día la página de Juegos con lo que cuenta el compositor
     juegos: crate::juegos::AlDia,
+    grafica: crate::juegos::AlDia,
 }
 
 impl Personalizar {
@@ -439,11 +440,14 @@ impl Personalizar {
         pila.add_named(&desplazable(&crate::energia::pagina::crear()), Some("energia"));
         pila.add_named(&desplazable(&crate::autoarranque::pagina::crear()), Some("autoarranque"));
         pila.add_named(&desplazable(&crate::cuenta::crear(&ventana)), Some("cuenta"));
-        pila.add_named(&desplazable(&crate::grafica::pagina()), Some("grafica"));
+        let (pagina_grafica, grafica) = crate::grafica::pagina(self.i.canal.clone());
+        pila.add_named(&desplazable(&pagina_grafica), Some("grafica"));
         let (pagina_juegos, juegos) = crate::juegos::pagina(self.i.canal.clone());
         pila.add_named(&desplazable(&pagina_juegos), Some("juegos"));
         pila.add_named(&desplazable(&crate::sonido::pagina()), Some("sonido"));
-        pila.add_named(&desplazable(&crate::actualizaciones::pagina()), Some("actualizaciones"));
+        let pagina_actualizaciones = crate::actualizaciones::pagina();
+        pagina_actualizaciones.append(&crate::informe::seccion());
+        pila.add_named(&desplazable(&pagina_actualizaciones), Some("actualizaciones"));
 
         // Barra lateral
         let lateral_caja = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -551,6 +555,7 @@ impl Personalizar {
             monitores,
             nota_raton,
             juegos,
+            grafica,
         }
     }
 
@@ -988,6 +993,7 @@ impl Personalizar {
         // Varias pantallas: el dibujo, y a partir de aquí todo es de la elegida en él
         partes.monitores.pintar(&info.monitores, &info.modo_pantallas);
         (partes.juegos)(&info);
+        (partes.grafica)(&info);
         let elegido = partes.monitores.elegida().and_then(|n| info.monitores.iter().find(|m| m.nombre == n).cloned());
         let pantalla = elegido.as_ref().map(|m| m.nombre.clone());
         let (actual, modos, frecuencia, frecuencias) = match &elegido {

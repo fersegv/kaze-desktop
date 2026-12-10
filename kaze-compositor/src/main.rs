@@ -18,6 +18,7 @@ mod cursor;
 mod decoracion;
 mod dialogos;
 mod disposicion;
+mod efectos;
 mod energia;
 mod espia;
 mod foco;
@@ -37,6 +38,7 @@ mod xwayland;
 mod grabs;
 mod input;
 mod state;
+mod suelo;
 pub mod winit;
 
 use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
@@ -91,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         smithay::reexports::calloop::timer::Timer::from_duration(energia::REVISION),
         |_, _, state| {
             state.revisar_inactividad();
+            state.revisar_corriente();
             smithay::reexports::calloop::timer::TimeoutAction::ToDuration(energia::REVISION)
         },
     );
@@ -154,6 +157,14 @@ fn anunciar_sesion() {
     .into_iter()
     .map(String::from)
     .collect();
+    // Con qué pintan las apps (si esta vez toca con la gráfica, que no se quede
+    // puesto lo de una sesión anterior)
+    let de_pintar: Vec<&str> = suelo::VARIABLES.iter().map(|(variable, _)| *variable).collect();
+    let sobran: Vec<&str> = de_pintar.iter().copied().filter(|v| std::env::var_os(v).is_none()).collect();
+    if !sobran.is_empty() {
+        let _ = std::process::Command::new("systemctl").args(["--user", "unset-environment"]).args(&sobran).status();
+    }
+    variables.extend(de_pintar.into_iter().map(String::from));
     variables.extend(arrancar_llavero());
     let variables: Vec<String> = variables.into_iter().filter(|v| std::env::var_os(v).is_some()).collect();
 

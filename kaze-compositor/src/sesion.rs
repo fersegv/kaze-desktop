@@ -185,6 +185,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
     let gbm = GbmDevice::new(fd)?;
 
     let tarjeta = nombre_tarjeta(&drm);
+    kaze.preparar_pintado(&primario.dev_path().unwrap_or(ruta.clone()), &tarjeta);
     let renderer = crear_renderer(&gbm)?;
     let por_software = smithay::backend::egl::EGLDevice::device_for_display(renderer.egl_context().display())
         .map(|d| d.is_software())
@@ -235,6 +236,7 @@ pub fn iniciar(event_loop: &mut EventLoop<'static, Kaze>, kaze: &mut Kaze) -> Re
         clave: String::new(),
         disposicion: Disposicion::default(),
     });
+    kaze.aplicar_pintado(por_software || TARJETAS_VIRTUALES.contains(&tarjeta.as_str()));
 
     // Las apps pueden pintar en la GPU y Kaze sabe leer sus imágenes
     if let Some(s) = kaze.sesion.as_mut() {
@@ -1204,6 +1206,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
         elementos.insert(tras_puntero, KazeElemento::Repintar(capa));
     }
     let mut reiniciar = false;
+    let mut pintada = false;
     let opciones = if s.seguro {
         // Todo en una sola imagen, menos el puntero: va en su propia capa del monitor,
         // así en una máquina virtual lo pinta tu ordenador (uno solo y sin retraso)
@@ -1279,6 +1282,7 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     if hay_cambios {
         match pantalla.drm.queue_frame(()) {
             Ok(()) => {
+                pintada = true;
                 pantalla.en_vuelo = true;
                 pantalla.enviado = Instant::now();
             }
@@ -1288,6 +1292,10 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
     // Sube enseguida si un fotograma cuesta más y baja poco a poco
     pantalla.coste = empieza.elapsed().max(pantalla.coste.mul_f64(0.9));
     let enviado = pantalla.en_vuelo;
+    let coste = pantalla.coste;
+    if pintada {
+        kaze.efectos.imagen_pintada();
+    }
     let al_ritmo = pantalla.a_su_ritmo.is_some();
     let avisado = pantalla.avisado;
     let formatos = pantalla.formatos.clone().filter(|_| kaze.pantalla.directo);
@@ -1295,6 +1303,9 @@ fn pintar(kaze: &mut Kaze, crtc: crtc::Handle) {
         eprintln!("Kaze: no se pudo reiniciar la tarjeta gráfica: {error:?}");
     }
     kaze.sesion = Some(s);
+    if pintada {
+        kaze.vigilar_coste(coste, juego.is_some());
+    }
 
     if enviado {
         // Las apps ya pueden preparar su siguiente fotograma mientras el monitor muestra este

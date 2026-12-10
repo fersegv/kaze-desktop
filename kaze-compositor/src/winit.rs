@@ -47,6 +47,7 @@ pub fn init_winit(
 
     state.lienzo = Some(Lienzo {
         pintor: OutputDamageTracker::from_output(&output),
+        contador: OutputDamageTracker::from_output(&output),
         salida: output,
     });
 
@@ -56,7 +57,10 @@ pub fn init_winit(
     state.modo_ventana = true;
     // Las apps pueden darnos sus imágenes directamente en la GPU (solo si hay
     // aceleración gráfica: pintando por software no aporta nada)
-    if std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none() && !pinta_por_software(state) {
+    let por_software = std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_some() || pinta_por_software(state);
+    state.preparar_pintado(std::path::Path::new(""), "");
+    state.aplicar_pintado(por_software);
+    if !por_software {
         state.iniciar_dmabuf();
     }
 
@@ -85,6 +89,8 @@ fn pinta_por_software(state: &mut Kaze) -> bool {
 pub struct Lienzo {
     salida: Output,
     pintor: OutputDamageTracker,
+    /// Para contar las imágenes que cambian de verdad (Configuración → Kaze)
+    contador: OutputDamageTracker,
 }
 
 /// Hay algo que pintar: se lo pedimos a la ventana.
@@ -123,6 +129,8 @@ fn pintar(state: &mut Kaze) {
         state.lienzo = Some(lienzo);
         return;
     };
+    let mut cambiado = false;
+    let midiendo = state.efectos.midiendo();
     let dibujado = 'fotograma: {
         let (renderer, mut framebuffer) = match backend.bind() {
             Ok(enlace) => enlace,
@@ -133,12 +141,20 @@ fn pintar(state: &mut Kaze) {
             }
         };
         let elementos = state.elementos_salida(renderer, &output);
+        // Aquí se pinta siempre entero: lo que ha cambiado de verdad se mira aparte,
+        // y solo mientras alguien lo está midiendo
+        if midiendo {
+            cambiado = lienzo.contador.damage_output(1, &elementos).is_ok_and(|(zonas, _)| zonas.is_some());
+        }
         if let Err(error) = lienzo.pintor.render_output(renderer, &mut framebuffer, 0, &elementos, KAZE_FONDO) {
             eprintln!("Kaze: no se pudo dibujar el fotograma: {error:?}");
             break 'fotograma false;
         }
         true
     };
+    if cambiado {
+        state.efectos.imagen_pintada();
+    }
     // Se manda la imagen entera, sin zonas (la forma más simple y segura)
     let enviado = dibujado && backend.submit(None).is_ok();
     state.backend = Some(backend);

@@ -19,10 +19,12 @@ mod centro;
 mod energia;
 mod equipo;
 mod cuenta;
+mod disco;
 mod escritorio;
 mod grafica;
 mod grabacion;
 mod iconos_apps;
+mod informe;
 mod ipc;
 mod juegos;
 mod menu;
@@ -192,6 +194,7 @@ fn construir_barra(app: &gtk::Application) {
     // Los drivers de la gráfica NVIDIA: avisar de cómo va (y enseñar Configuración → Gráfica)
     let para_grafica = personalizar.clone();
     grafica::vigilar(avisos.clone(), move || para_grafica.mostrar(personalizar::Pagina::Grafica));
+    disco::vigilar(avisos.clone());
     // El contador de FPS y el límite, por si el lanzador de juegos ha cambiado
     juegos::al_arrancar();
     // Lo que Kaze ha ajustado en este equipo (la suspensión)
@@ -354,8 +357,24 @@ fn construir_barra(app: &gtk::Application) {
                 Evento::Captura { ruta, modo, escala, ventanas, activa } => {
                     capturas.recibir(ruta, modo, escala, ventanas, activa)
                 }
-                Evento::Pantalla { info } => personalizar.actualizar(info),
+                Evento::Pantalla { info } => {
+                    informe::recordar(&info);
+                    personalizar.actualizar(info)
+                }
                 Evento::Juego { activo } => juegos::modo(activo),
+                Evento::GraficaJusta => {
+                    let abrir = personalizar.clone();
+                    avisos.publicar_sistema(
+                        "Kaze",
+                        "chip",
+                        "A la gráfica le cuesta pintar el escritorio",
+                        "Kaze ha pasado al modo ligero, con animaciones más cortas, para ir más suelto.",
+                        false,
+                        &[("ver", "Ver la gráfica")],
+                        move |_| abrir.mostrar(personalizar::Pagina::Grafica),
+                    );
+                }
+                Evento::Ritmo { .. } => {}
                 Evento::Grabar { pantalla } => grabacion.alternar(&pantalla),
             }
         }

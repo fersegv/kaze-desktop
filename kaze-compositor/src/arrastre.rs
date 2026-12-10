@@ -190,6 +190,10 @@ impl Kaze {
 
     /// Efecto de levantar/aterrizar para una ventana: (opacidad, escala) a multiplicar.
     pub fn efecto_arrastre(&mut self, ventana: &Window) -> (f32, f64) {
+        if !self.se_levanta_al_arrastrar() {
+            self.aterrizajes.clear();
+            return (1.0, 1.0);
+        }
         self.aterrizajes
             .retain(|(_, inicio)| inicio.elapsed() < Duration::from_secs_f64(TIEMPO_ATERRIZAR));
 

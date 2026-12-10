@@ -27,7 +27,7 @@ static SIGUIENTE_ID: AtomicU64 = AtomicU64::new(1);
 /// Estado del canal: las shells conectadas y lo último que les contamos.
 #[derive(Default)]
 pub struct Ipc {
-    clientes: Vec<UnixStream>,
+    pub clientes: Vec<UnixStream>,
     ultimo_enviado: String,
     ultima_pantalla: String,
     /// Ventanas minimizadas y dónde estaban
@@ -142,17 +142,17 @@ impl Kaze {
                 .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
             self.ipc.ultimo_enviado = linea;
         }
+        let jugando = self.juego_delante();
+        if self.juegos.contado != Some(jugando) {
+            self.juegos.contado = Some(jugando);
+            self.enviar_evento(&Evento::Juego { activo: jugando });
+        }
         let linea = kaze_ipc::a_linea(&Evento::Pantalla { info: self.info_pantalla() });
         if linea != self.ipc.ultima_pantalla {
             self.ipc
                 .clientes
                 .retain_mut(|cliente| cliente.write_all(linea.as_bytes()).is_ok());
             self.ipc.ultima_pantalla = linea;
-        }
-        let jugando = self.juego_delante();
-        if self.juegos.contado != Some(jugando) {
-            self.juegos.contado = Some(jugando);
-            self.enviar_evento(&Evento::Juego { activo: jugando });
         }
         self.olvidar_juegos();
     }
@@ -177,6 +177,11 @@ impl Kaze {
             Orden::CambiarEscala { escala } => self.cambiar_escala(escala),
             Orden::CambiarFrecuencia { hz, pantalla } => self.cambiar_frecuencia(hz, pantalla),
             Orden::PintadoDirecto { activar } => self.cambiar_directo(activar),
+            Orden::Estilo { estilo } => self.cambiar_estilo(estilo),
+            Orden::Efecto { efecto, activar } => self.cambiar_efecto(efecto, activar),
+            Orden::Ligero { modo } => self.cambiar_ligero(modo),
+            Orden::MedirRitmo { activar } => self.medir_ritmo(activar),
+            Orden::Pintado { modo } => self.cambiar_pintado(modo),
             Orden::FrecuenciaVariable { activar } => self.cambiar_variable(activar),
             Orden::ModoPantallas { modo } => crate::sesion::cambiar_modo_pantallas(self, modo),
             Orden::ColocarPantallas { posiciones, principal } => {

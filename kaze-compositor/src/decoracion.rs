@@ -72,6 +72,16 @@ struct Barra {
     imagen: MemoryRenderBuffer,
 }
 
+/// La sombra ya hecha de una ventana. Mientras nada cambie se pinta la misma:
+/// una nueva en cada imagen obligaría a repintar su trozo de pantalla siempre.
+struct Sombra {
+    ventana: Window,
+    marco: Rectangle<i32, Logical>,
+    opacidad: f32,
+    fuerza: f32,
+    elemento: PixelShaderElement,
+}
+
 pub struct Decoraciones {
     pub opciones: Ventanas,
     tema: Tema,
@@ -80,6 +90,7 @@ pub struct Decoraciones {
     fuente: Option<Option<fontdue::Font>>,
     barras: Vec<Barra>,
     sombra: Option<GlesPixelProgram>,
+    sombras: Vec<Sombra>,
     /// Botón (o título) bajo el ratón
     pub encima: Option<(Window, Parte)>,
     /// Botón que se ha pulsado (se ejecuta al soltar encima, como en Windows)
@@ -97,6 +108,7 @@ impl Decoraciones {
             fuente: None,
             barras: Vec::new(),
             sombra: None,
+            sombras: Vec::new(),
             encima: None,
             pulsada: None,
             ultimo_clic: None,
@@ -345,6 +357,7 @@ impl Kaze {
     /// Una ventana se ha cerrado: olvidamos su barra.
     pub fn olvidar_barra(&mut self, ventana: &Window) {
         self.decoraciones.barras.retain(|b| &b.ventana != ventana);
+        self.decoraciones.sombras.retain(|s| &s.ventana != ventana);
         if self.decoraciones.encima.as_ref().is_some_and(|(v, _)| v == ventana) {
             self.decoraciones.encima = None;
         }
@@ -444,18 +457,35 @@ impl Kaze {
                     (Tema::Claro, true) => 0.28,
                     (Tema::Claro, false) => 0.16,
                 };
-                let elemento = PixelShaderElement::new(
-                    programa,
-                    marco,
-                    None,
-                    opacidad,
-                    vec![
-                        Uniform::new("margen", UniformValue::_1f(MARGEN_SOMBRA as f32)),
-                        Uniform::new("radio", UniformValue::_1f(8.0)),
-                        Uniform::new("fuerza", UniformValue::_1f(fuerza)),
-                    ],
-                    Kind::Unspecified,
-                );
+                let hecha = self
+                    .decoraciones
+                    .sombras
+                    .iter()
+                    .find(|s| &s.ventana == ventana && s.marco == marco && s.opacidad == opacidad && s.fuerza == fuerza)
+                    .map(|s| s.elemento.clone());
+                let elemento = hecha.unwrap_or_else(|| {
+                    let elemento = PixelShaderElement::new(
+                        programa,
+                        marco,
+                        None,
+                        opacidad,
+                        vec![
+                            Uniform::new("margen", UniformValue::_1f(MARGEN_SOMBRA as f32)),
+                            Uniform::new("radio", UniformValue::_1f(8.0)),
+                            Uniform::new("fuerza", UniformValue::_1f(fuerza)),
+                        ],
+                        Kind::Unspecified,
+                    );
+                    self.decoraciones.sombras.retain(|s| &s.ventana != ventana && smithay::utils::IsAlive::alive(&s.ventana));
+                    self.decoraciones.sombras.push(Sombra {
+                        ventana: ventana.clone(),
+                        marco,
+                        opacidad,
+                        fuerza,
+                        elemento: elemento.clone(),
+                    });
+                    elemento
+                });
                 detras.push(KazeElemento::Sombra(RescaleRenderElement::from_element(
                     elemento,
                     centro,
