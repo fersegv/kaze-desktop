@@ -5,12 +5,14 @@ ConditionPathExists=!/usr/share/kaze/vivo
 # Sin esperar a la red al arrancar: si hay algo que descargar, espera él a que conecte
 
 [Service]
-# En segundo plano y sin prisa: no retrasa el arranque ni molesta mientras usas el equipo
+# En segundo plano: no retrasa el arranque ni molesta mientras usas el equipo.
+# Pero sin dejarlo el último de la cola: mientras llega el driver la gráfica va
+# a medio gas, y si el equipo anda ocupado no puede quedarse sin empezar
 Type=exec
 ExecStart=/usr/libexec/kaze-grafica cambiar
-Nice=19
-CPUSchedulingPolicy=idle
-IOSchedulingClass=idle
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
 
 [Install]
 WantedBy=multi-user.target

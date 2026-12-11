@@ -51,6 +51,13 @@ pub fn sobra(programa: &str, en_maquina_virtual: bool) -> bool {
         || (!en_maquina_virtual && DE_MAQUINA_VIRTUAL.iter().any(|ayudante| programa.starts_with(ayudante)))
 }
 
+/// Lo mismo, cuando el programa va dentro de otra orden
+/// (`sh -c "nvidia-settings --load-config-only"`).
+pub fn sobra_la_orden(orden: &str) -> bool {
+    let orden = orden.to_lowercase();
+    orden.split(|letra: char| !(letra.is_alphanumeric() || letra == '-' || letra == '_')).any(|palabra| NO_HACEN_NADA.contains(&palabra))
+}
+
 /// Dentro de una máquina virtual el procesador lo dice (la marca "hypervisor").
 pub fn es_maquina_virtual(procesador: &str) -> bool {
     procesador
@@ -163,7 +170,10 @@ fn entrada_de(archivo: &str, campos: &HashMap<String, String>, del_sistema: bool
     };
     let programa = crate::apps::separar_comando(&comando).into_iter().next().unwrap_or_default();
     let nombre_programa = Path::new(&programa).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    if YA_LO_HACE_KAZE.contains(&nombre_programa.as_str()) || sobra(&nombre_programa, en_maquina_virtual()) {
+    if YA_LO_HACE_KAZE.contains(&nombre_programa.as_str())
+        || sobra(&nombre_programa, en_maquina_virtual())
+        || sobra_la_orden(&comando)
+    {
         return None;
     }
     let mut nombre = traducido("Name");
@@ -416,6 +426,11 @@ mod pruebas {
         // Lo demás se queda
         assert!(!sobra("xdg-user-dirs-update", false));
         assert!(!sobra("discord", false));
+        // También envuelto en otra orden, pero no por parecerse
+        assert!(sobra_la_orden("/usr/bin/sh -c \"/usr/bin/nvidia-settings --load-config-only\""));
+        assert!(sobra_la_orden("nvidia-settings --load-config-only"));
+        assert!(!sobra_la_orden("/usr/bin/mi-nvidia-settings-nuevo"));
+        assert!(!sobra_la_orden("discord --start-minimized"));
         assert!(es_maquina_virtual("processor\t: 0\nflags\t\t: fpu vme hypervisor lahf_lm\n"));
         assert!(!es_maquina_virtual("processor\t: 0\nflags\t\t: fpu vme lahf_lm\nmodel name\t: hypervisor\n"));
     }

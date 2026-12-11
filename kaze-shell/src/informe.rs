@@ -37,6 +37,26 @@ pub fn limpiar(texto: &str, usuario: &str, equipo: &str) -> String {
     limpio
 }
 
+/// Quita los códigos de color que algunos programas escriben en el registro.
+pub fn sin_colores(texto: &str) -> String {
+    let mut limpio = String::with_capacity(texto.len());
+    let mut letras = texto.chars().peekable();
+    while let Some(letra) = letras.next() {
+        if letra == '\u{1b}' && letras.peek() == Some(&'[') {
+            letras.next();
+            // Hasta la letra que cierra el código ("m", casi siempre)
+            for dentro in letras.by_ref() {
+                if dentro.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            limpio.push(letra);
+        }
+    }
+    limpio
+}
+
 /// Lo que cabe de una línea del registro.
 const ANCHO: usize = 300;
 
@@ -47,6 +67,7 @@ pub fn resumir_registro(texto: &str, principio: usize, fin: usize) -> String {
         Some((corte, _)) => format!("{}…", &linea[..corte]),
         None => linea.to_string(),
     };
+    let texto = sin_colores(texto);
     let lineas: Vec<&str> = texto.lines().collect();
     if lineas.len() <= principio + fin {
         return lineas.iter().map(|linea| recortar(linea)).collect::<Vec<_>>().join("\n");
@@ -369,6 +390,14 @@ mod pruebas {
         assert_eq!(resumir_registro("una\ndos", 3, 2), "una\ndos");
         let kilometrica = "é".repeat(1000);
         assert_eq!(resumir_registro(&kilometrica, 3, 2).chars().count(), ANCHO + 1);
+    }
+
+    #[test]
+    fn el_registro_sin_codigos_de_color() {
+        let linea = "\u{1b}[2m2026-12-10T20:16:09Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m \u{1b}[1megl\u{1b}[0m listo";
+        assert_eq!(sin_colores(linea), "2026-12-10T20:16:09Z  INFO egl listo");
+        assert_eq!(sin_colores("sin nada [entre corchetes]"), "sin nada [entre corchetes]");
+        assert_eq!(resumir_registro(linea, 3, 2), "2026-12-10T20:16:09Z  INFO egl listo");
     }
 
     #[test]

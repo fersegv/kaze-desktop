@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.9.5",
+      "nombre": "Mistral",
+      "titulo": "Mientras llega el driver",
+      "fecha": "2026-12-10",
+      "cambios": [
+        "Kaze ya no pinta toda la pantalla con el procesador mientras la gráfica espera su driver: eso dejaba el equipo atascado.",
+        "La descarga del driver de NVIDIA empieza sola aunque el equipo esté ocupado.",
+        "La página Gráfica mide la tarjeta más de tarde en tarde, el panel de NVIDIA ya no arranca al iniciar sesión y el informe del equipo sale limpio."
+      ]
+    },
+    {
       "version": "0.9.4",
       "nombre": "Mistral",
       "titulo": "A cada gráfica, su driver",

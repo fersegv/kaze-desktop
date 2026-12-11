@@ -169,15 +169,15 @@ pub fn sin_sus_drivers(familia: Familia, version: Option<Familia>) -> SinDrivers
         return SinDrivers {
             titulo: "No hay driver de NVIDIA para esta tarjeta",
             detalle: "NVIDIA dejó de publicar drivers para esta generación y los últimos no funcionan con \
-                      los sistemas actuales. Va con el driver libre, y Kaze pinta con el procesador para ir \
-                      suelto: vale para trabajar, navegar y ver vídeo, no para juegos exigentes.",
+                      los sistemas actuales. Va con el driver libre: vale para trabajar, navegar y ver vídeo, \
+                      no para juegos exigentes.",
             buscar: false,
         };
     }
     if version == Some(familia) {
         return SinDrivers {
             titulo: "El driver no ha podido cargar",
-            detalle: "Mientras tanto la gráfica va con el driver libre y Kaze pinta con el procesador. \
+            detalle: "Mientras tanto la gráfica va con el driver libre y rinde poco. \
                       Reinicia el equipo; si sigue igual, crea un informe del equipo en Configuración → \
                       Actualizaciones para ver qué pasa.",
             buscar: false,
@@ -377,6 +377,11 @@ fn reiniciar() {
     let _ = std::process::Command::new("systemctl").arg("reboot").spawn();
 }
 
+/// Cada cuánto se mide la gráfica con la página abierta. Preguntarle a
+/// `nvidia-smi` no sale gratis: en tarjetas modestas cada pregunta puede dar un
+/// pequeño tirón, así que se pregunta poco.
+const MEDIR_CADA: Duration = Duration::from_secs(10);
+
 /// Cada cuánto se mira si la versión de Kaze OS descargada trae un driver nuevo.
 const MIRAR_DRIVER: Duration = Duration::from_secs(30 * 60);
 
@@ -487,8 +492,8 @@ pub fn vigilar(avisos: Avisos, abrir: impl Fn() + Clone + 'static) {
                     "Kaze",
                     "chip",
                     "El driver de NVIDIA no ha cargado",
-                    "La gráfica va con el driver libre mientras tanto y Kaze pinta con el procesador. \
-                     Prueba a reiniciar el equipo.",
+                    "La gráfica va con el driver libre mientras tanto y rinde poco. Prueba a reiniciar el \
+                     equipo.",
                     false,
                     &[("ver", "Ver la gráfica")],
                     al_pulsar,
@@ -688,7 +693,7 @@ pub fn pagina(canal: crate::ipc::Canal) -> (gtk::Box, crate::juegos::AlDia) {
                 fila_opciones(
                     "Pintar las apps",
                     "En automático se usa la gráfica, salvo que no rinda con el driver que tiene: entonces las \
-                     apps y Kaze pintan con el procesador, que va más suelto.",
+                     apps pintan con el procesador, que va más suelto.",
                     &ahora,
                     &[
                         (Pintado::Auto, "Automático"),
@@ -948,7 +953,7 @@ pub fn pagina(canal: crate::ipc::Canal) -> (gtk::Box, crate::juegos::AlDia) {
     };
     repintar.replace(Some(pintar.clone()));
 
-    // Mientras la página se ve: medidas nuevas cada tres segundos (en otro hilo,
+    // Mientras la página se ve: medidas nuevas cada diez segundos (en otro hilo,
     // `nvidia-smi` tarda un momento) y el estado de los drivers. La primera
     // medida espera a que la página haya terminado de aparecer: si no, mide el
     // trabajo de enseñarla
@@ -970,7 +975,7 @@ pub fn pagina(canal: crate::ipc::Canal) -> (gtk::Box, crate::juegos::AlDia) {
                 }
                 medidas.replace(nuevas);
                 pintar();
-                glib::timeout_future(Duration::from_secs(3)).await;
+                glib::timeout_future(MEDIR_CADA).await;
             }
         });
     });

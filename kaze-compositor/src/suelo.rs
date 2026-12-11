@@ -3,10 +3,10 @@
 //! Kaze tiene que ir suelto en cualquier equipo. Si la gráfica va con un driver
 //! con el que no rinde (una NVIDIA de antes de las GTX 16xx con el driver libre:
 //! se queda a su velocidad mínima y las apps que la usan se atascan o salen en
-//! blanco), todo se pinta con el procesador, igual que en una máquina virtual:
-//! las apps, la shell y también Kaze al juntar las ventanas y mover el puntero.
-//! La tarjeta solo enseña la imagen ya hecha. Se decide al arrancar, antes de
-//! preparar la tarjeta, y en Configuración → Gráfica se puede forzar una cosa u otra.
+//! blanco), las apps y la shell pintan con el procesador. Kaze sigue juntando
+//! las ventanas con la tarjeta: hacerlo también con el procesador, a pantalla
+//! completa y sin parar, deja el equipo sin fuerzas para nada más. Se decide al
+//! arrancar y en Configuración → Gráfica se puede forzar una cosa u otra.
 
 use std::path::Path;
 
@@ -82,6 +82,9 @@ impl Kaze {
         let nombre = nodo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tarjeta = tarjeta(Path::new("/sys/class/drm"), &nombre, driver);
         let elegido = guardado();
+        if elegido != Pintado::Auto {
+            println!("Kaze: pintado de las apps elegido en Configuración: {elegido:?}");
+        }
         let motivo = decidir(elegido, &tarjeta);
         match motivo {
             Some(MotivoProcesador::DriverFlojo) => println!(
