@@ -7,7 +7,6 @@
 
 use std::{
     collections::HashMap,
-    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -39,6 +38,7 @@ fn leer_usos() -> HashMap<String, u64> {
 
 /// Una app que se acaba de abrir: cuenta para saber cuáles usas más.
 pub fn apuntar_uso(id: &str) {
+    ULTIMA_APERTURA.store(reloj(), std::sync::atomic::Ordering::Relaxed);
     let mut usos = leer_usos();
     *usos.entry(id.to_string()).or_insert(0) += 1;
     let ruta = archivo_usos();
@@ -167,25 +167,44 @@ fn leer(apps: Vec<App>) {
     if archivos.is_empty() {
         return;
     }
-    // Con la prioridad más baja de disco y de procesador: solo en los ratos libres
-    let Ok(mut lector) = Command::new("ionice")
-        .args(["-c", "3", "nice", "-n", "19", "xargs", "-0", "-r", "cat"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return;
-    };
-    if let Some(mut entrada) = lector.stdin.take() {
-        use std::os::unix::ffi::OsStrExt;
-        for archivo in &archivos {
-            if entrada.write_all(archivo.as_os_str().as_bytes()).is_err() || entrada.write_all(&[0]).is_err() {
-                break;
-            }
+    // De pocos en pocos y con la prioridad más baja de disco y de procesador. Si
+    // se abre una app, se para: lo que has pedido tú va antes que lo que quizá pidas
+    for tanda in archivos.chunks(TANDA) {
+        while recien_abierta() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let leido = Command::new("ionice")
+            .args(["-c", "3", "nice", "-n", "19", "cat", "--"])
+            .args(tanda)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if leido.is_err() {
+            return;
         }
     }
-    let _ = lector.wait();
+}
+
+/// Cuántos archivos se leen de una vez.
+const TANDA: usize = 24;
+/// Tras abrir una app, el disco es suyo durante este rato.
+const RESPIRO: Duration = Duration::from_secs(12);
+
+/// Cuándo se abrió la última app (en milisegundos desde que arrancó la barra).
+static ULTIMA_APERTURA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+fn reloj() -> u64 {
+    static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    INICIO.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// Si hay que esperar: se abrió una app en `ultima` y aún no ha pasado el respiro.
+pub fn toca_esperar(ultima: u64, ahora: u64) -> bool {
+    ultima != u64::MAX && ahora.saturating_sub(ultima) < RESPIRO.as_millis() as u64
+}
+
+fn recien_abierta() -> bool {
+    toca_esperar(ULTIMA_APERTURA.load(std::sync::atomic::Ordering::Relaxed), reloj())
 }
 
 /// Una vez por sesión, un rato después de entrar.
@@ -228,6 +247,14 @@ mod pruebas {
             ["kaze:archivos", "com.google.Chrome", "com.spotify.Client", "com.discordapp.Discord"]
         );
         assert_eq!(elegir(&[], &HashMap::new(), 4), Vec::<String>::new());
+    }
+
+    #[test]
+    fn al_abrir_una_app_se_le_deja_el_disco() {
+        assert!(!toca_esperar(u64::MAX, 5_000));
+        assert!(toca_esperar(4_000, 5_000));
+        assert!(toca_esperar(4_000, 15_999));
+        assert!(!toca_esperar(4_000, 16_000));
     }
 
     #[test]

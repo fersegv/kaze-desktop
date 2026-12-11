@@ -1,6 +1,17 @@
 {
   "versiones": [
     {
+      "version": "0.9.6",
+      "nombre": "Mistral",
+      "titulo": "El primer minuto",
+      "fecha": "2026-12-11",
+      "cambios": [
+        "Las apps de Flatpak ya no se actualizan nada más encender: esperan veinte minutos, y el disco queda libre para lo que abras tú.",
+        "La pantalla de inicio ya no espera a la red, y mientras escribes la contraseña Kaze deja leído lo que necesita al entrar.",
+        "Al abrir una app, lo que Kaze prepara de fondo se aparta. Y el informe del equipo cuenta cómo ha ido el arranque y lo que tarda cada app en abrir."
+      ]
+    },
+    {
       "version": "0.9.5",
       "nombre": "Mistral",
       "titulo": "Mientras llega el driver",

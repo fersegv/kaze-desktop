@@ -1,0 +1,19 @@
+[Unit]
+Description=Kaze OS: dejar leído lo que hace falta al entrar, mientras escribes la contraseña
+Documentation=https://github.com/fersegv/kaze-desktop
+ConditionPathExists=!/usr/share/kaze/vivo
+After=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kaze-precalentar
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+# No toca nada: solo lee
+ProtectSystem=strict
+ProtectHome=true
+PrivateNetwork=true
+
+[Install]
+WantedBy=graphical.target

@@ -31,11 +31,47 @@ thread_local! {
     static LEYENDO: Cell<bool> = const { Cell::new(false) };
     /// A quién avisar cuando la lista cambia
     static AL_LEER: RefCell<Vec<AlLeer>> = const { RefCell::new(Vec::new()) };
+    /// Apps que se acaban de pedir y aún no han sacado ventana: (app, nombre, cuándo)
+    static ABRIENDO: RefCell<Vec<(String, String, Instant)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Pasado este rato sin ventana, ya no se cuenta (se abrió sin ventana, o falló).
+const ESPERA_VENTANA: Duration = Duration::from_secs(90);
+
+/// De las apps que se están abriendo, las que ya tienen ventana (se quitan de
+/// la lista, junto con las que llevan demasiado esperando).
+pub fn ya_abiertas<T: Clone>(
+    abriendo: &mut Vec<(String, T, Instant)>,
+    con_ventana: impl Fn(&str) -> bool,
+    ahora: Instant,
+) -> Vec<(T, Duration)> {
+    let mut listas = Vec::new();
+    abriendo.retain(|(app, dato, desde)| {
+        let lleva = ahora.duration_since(*desde);
+        if con_ventana(app) {
+            listas.push((dato.clone(), lleva));
+            return false;
+        }
+        lleva < ESPERA_VENTANA
+    });
+    listas
 }
 
 /// El compositor ha contado qué ventanas hay.
 pub fn actualizar(lista: &[InfoVentana]) {
     ABIERTAS.with(|a| a.replace(lista.to_vec()));
+    if ABRIENDO.with(|abriendo| abriendo.borrow().is_empty()) {
+        return;
+    }
+    // Lo que ha tardado cada app en sacar su ventana queda en el registro: es
+    // la medida de verdad de si Kaze abre rápido o no
+    let apps = instaladas();
+    let con_ventana =
+        |id: &str| lista.iter().any(|ventana| app_de(&ventana.app_id, &apps).is_some_and(|duena| duena.id == id));
+    let listas = ABRIENDO.with(|abriendo| ya_abiertas(&mut abriendo.borrow_mut(), con_ventana, Instant::now()));
+    for (nombre, lleva) in listas {
+        println!("Kaze Shell: abrir {nombre} ha llevado {} ms", lleva.as_millis());
+    }
 }
 
 pub fn abiertas() -> Vec<InfoVentana> {
@@ -181,6 +217,11 @@ pub fn abrir(app: &App, canal: &Canal, otra: bool) -> bool {
         return false;
     }
     app.abrir();
+    ABRIENDO.with(|abriendo| {
+        let mut abriendo = abriendo.borrow_mut();
+        abriendo.retain(|(id, _, _)| id != &app.id);
+        abriendo.push((app.id.clone(), app.nombre.clone(), Instant::now()));
+    });
     crate::precalentar::apuntar_uso(&app.id);
     true
 }
@@ -194,6 +235,23 @@ mod pruebas {
         app.clase = clase.into();
         app.poner_comando(comando);
         app
+    }
+
+    #[test]
+    fn lo_que_tarda_cada_app_en_sacar_ventana() {
+        let inicio = Instant::now();
+        let mut abriendo = vec![
+            ("chrome".to_string(), "Chrome", inicio),
+            ("steam".to_string(), "Steam", inicio),
+            ("vieja".to_string(), "Vieja", inicio),
+        ];
+        let listas = ya_abiertas(&mut abriendo, |id| id == "chrome", inicio + Duration::from_millis(1800));
+        assert_eq!(listas, [("Chrome", Duration::from_millis(1800))]);
+        assert_eq!(abriendo.len(), 2);
+        // La que no saca ventana deja de esperarse
+        let listas = ya_abiertas(&mut abriendo, |id| id == "steam", inicio + Duration::from_secs(120));
+        assert_eq!(listas, [("Steam", Duration::from_secs(120))]);
+        assert!(abriendo.is_empty());
     }
 
     fn instaladas() -> Vec<App> {

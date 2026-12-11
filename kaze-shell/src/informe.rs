@@ -261,6 +261,48 @@ fn disco() -> String {
     [sistema, salida("lsblk", &["-o", "NAME,TRAN,SIZE,MODEL"]), salida("lsusb", &["-t"])].join("\n")
 }
 
+/// De una lista larga, las primeras líneas.
+pub fn primeras(texto: &str, cuantas: usize) -> String {
+    texto.lines().take(cuantas).collect::<Vec<_>>().join("\n")
+}
+
+/// Cómo ha ido el arranque: cuánto ha tardado cada tramo, qué lo ha frenado y
+/// cómo está el disco. Es lo que hace falta para saber por qué un equipo
+/// arranca despacio.
+fn arranque() -> String {
+    let planificadores: Vec<String> = std::fs::read_dir("/sys/block")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|disco| {
+            let nombre = disco.file_name().to_string_lossy().into_owned();
+            if nombre.starts_with("loop") || nombre.starts_with("zram") {
+                return None;
+            }
+            Some(format!("{nombre}: {}", leer(disco.path().join("queue/scheduler"))))
+        })
+        .collect();
+    let sesion = sin_colores(&leer(glib::home_dir().join(".local/state/kaze/sesion.log")));
+    let tiempos: Vec<&str> =
+        sesion.lines().filter(|linea| linea.contains("ha llevado") || linea.contains("parada")).take(30).collect();
+    [
+        salida("systemd-analyze", &[]),
+        format!("-- Lo que más ha tardado --\n{}", primeras(&salida("systemd-analyze", &["blame", "--no-pager"]), 25)),
+        format!(
+            "-- Hasta la pantalla de inicio --\n{}",
+            primeras(&salida("systemd-analyze", &["critical-chain", "--no-pager"]), 30)
+        ),
+        format!(
+            "-- Hasta tener lo básico --\n{}",
+            primeras(&salida("systemd-analyze", &["critical-chain", "--no-pager", "sysinit.target"]), 20)
+        ),
+        format!("-- Reparto del disco --\n{}", planificadores.join("\n")),
+        format!("-- Esperas por el disco --\n{}", leer("/proc/pressure/io")),
+        format!("-- Kaze, por dentro --\n{}", tiempos.join("\n")),
+    ]
+    .join("\n")
+}
+
 fn registro() -> String {
     let carpeta = glib::home_dir().join(".local/state/kaze");
     let mut texto = resumir_registro(&leer(carpeta.join("sesion.log")), 150, 100);
@@ -288,7 +330,8 @@ fn reunir(info: Option<InfoPantalla>) -> String {
             ("Pantallas", pantallas(info.as_ref())),
             ("Disco y USB", disco()),
             ("Red y sonido", aparatos(&lspci, &["Network controller", "Ethernet controller", "Audio device"])),
-            ("Arranque", leer("/proc/cmdline")),
+            ("Opciones de arranque", leer("/proc/cmdline")),
+            ("Arranque", arranque()),
             ("Registro de Kaze", registro()),
         ],
     );
@@ -423,6 +466,12 @@ mod pruebas {
     fn los_datos_sin_valor_no_salen() {
         let texto = datos(&[("Equipo", " ".into()), ("Memoria", "15.5 GB".into()), ("Placa", "ASUS B450".into())]);
         assert_eq!(texto, "Memoria: 15.5 GB\nPlaca: ASUS B450");
+    }
+
+    #[test]
+    fn de_lo_largo_solo_el_principio() {
+        assert_eq!(primeras("uno\ndos\ntres\n", 2), "uno\ndos");
+        assert_eq!(primeras("uno", 5), "uno");
     }
 
     #[test]

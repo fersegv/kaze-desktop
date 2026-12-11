@@ -1,0 +1,22 @@
+#!/usr/bin/bash
+# Kaze OS: mientras escribes la contraseña, el disco no hace nada. Se aprovecha
+# para dejar leído lo que Kaze necesita nada más entrar (sus programas, lo que
+# usan y las letras), y así el escritorio sale antes.
+#
+# Solo lee archivos: el sistema los guarda en la memoria que sobra y los suelta
+# si hace falta. En equipos con poca memoria no se hace.
+
+memoria=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
+[ "${memoria:-0}" -ge 3500000 ] || exit 0
+
+programas="kaze-compositor kaze-shell kaze-portal kaze-archivos Xwayland"
+{
+    for programa in $programas; do
+        ruta=$(command -v "$programa") || continue
+        echo "$ruta"
+        ldd "$ruta" 2>/dev/null | awk '$3 ~ /^\// { print $3 }'
+    done
+    find /usr/share/kaze -maxdepth 2 -type f -size -8M 2>/dev/null
+    fc-list --format '%{file}\n' ':family=Inter' 2>/dev/null
+} | sort -u | xargs -r -d '\n' cat >/dev/null 2>&1
+exit 0
